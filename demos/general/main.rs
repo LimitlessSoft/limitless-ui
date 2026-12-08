@@ -284,7 +284,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     layout.add(&right);
     window.add(&layout);
 
-    run(window)
+    // Draw with the GPU when there is one (Vulkan, then Metal or DX12,
+    // then OpenGL), else with the CPU. LIMITLESS_UI_BACKEND=cpu overrides.
+    run(window, &[Backend::Vulkan, Backend::Metal, Backend::Dx12, Backend::Gl, Backend::Cpu])
 }
 
 /// How many one-second samples the resource charts keep.

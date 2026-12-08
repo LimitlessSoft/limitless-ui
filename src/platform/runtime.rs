@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::error::Error;
 use std::num::NonZeroU32;
-use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use softbuffer::{Context, Surface};
@@ -16,6 +16,7 @@ use winit::keyboard::{Key as OsKey, ModifiersState, NamedKey};
 use winit::window::{CursorIcon, ResizeDirection, Window as OsWindow, WindowId};
 
 use crate::base::geometry::{Point, Size};
+use crate::platform::backend::{self, Backend};
 use crate::render::frame::{Frame, PxRect};
 use crate::render::text::Text;
 use crate::ui::chrome::{ChromeButton, Edge, Hit};
@@ -23,7 +24,7 @@ use crate::ui::{scale, theme};
 use crate::ui::widget::{self, Action, Constraints, Cursor, DragFn, Input, Key, Widget, WidgetClone};
 use crate::ui::window::{take_queued, Layer, PressTarget, Window, WindowIcon};
 
-pub(crate) fn run(main: Window) -> Result<(), Box<dyn Error>> {
+pub(crate) fn run(main: Window, backends: &[Backend]) -> Result<(), Box<dyn Error>> {
     let text = Text::load_default()?;
     let event_loop = EventLoop::new()?;
     event_loop.set_control_flow(ControlFlow::Wait);
@@ -32,6 +33,10 @@ pub(crate) fn run(main: Window) -> Result<(), Box<dyn Error>> {
         main: Some(main),
         main_id: None,
         windows: HashMap::new(),
+        backends: backend::order(backends),
+        chosen: None,
+        #[cfg(feature = "gpu")]
+        gpu: None,
     };
     event_loop.run_app(&mut rt)?;
     Ok(())
@@ -42,20 +47,9 @@ struct WinState {
     window: Window,
     /// Whether the OS window currently has OS decorations.
     os_decorations: bool,
-    os: Rc<OsWindow>,
-    context: Context<Rc<OsWindow>>,
-    surface: Surface<Rc<OsWindow>, Rc<OsWindow>>,
-    /// Largest pixel count `surface` has been sized for. Its buffers never
-    /// shrink, so it is replaced when the window gets much smaller.
-    surface_peak: u64,
-    /// The window's picture, redrawn only where it changes.
-    frame: Frame,
-    /// What each of the last few frames redrew, newest first, to bring
-    /// older softbuffer buffers up to date.
-    damage: Vec<Vec<PxRect>>,
-    /// The windowing system is X11, which may lose the window's contents
-    /// (and then asks for a redraw) when no compositor keeps them.
-    x11: bool,
+    os: Arc<OsWindow>,
+    /// Where the pictures go: the CPU path or the GPU.
+    output: Output,
     input: Input,
     /// Shift/Ctrl/Alt/Super currently held.
     modifiers: ModifiersState,
@@ -73,6 +67,43 @@ struct WinState {
     /// Pointer position in physical pixels, to recompute `input.mouse`
     /// when the scale changes.
     cursor_px: Option<(f32, f32)>,
+}
+
+/// How a window is drawn.
+enum Output {
+    Cpu(CpuOutput),
+    #[cfg(feature = "gpu")]
+    Gpu(crate::render::gpu::WindowSurface),
+}
+
+/// A window drawn by our CPU rasterizer into softbuffer.
+struct CpuOutput {
+    context: Context<Arc<OsWindow>>,
+    surface: Surface<Arc<OsWindow>, Arc<OsWindow>>,
+    /// Largest pixel count `surface` has been sized for. Its buffers never
+    /// shrink, so it is replaced when the window gets much smaller.
+    surface_peak: u64,
+    /// The window's picture, redrawn only where it changes.
+    frame: Frame,
+    /// What each of the last few frames redrew, newest first, to bring
+    /// older softbuffer buffers up to date.
+    damage: Vec<Vec<PxRect>>,
+    /// The windowing system is X11, which may lose the window's contents
+    /// (and then asks for a redraw) when no compositor keeps them.
+    x11: bool,
+}
+
+impl CpuOutput {
+    fn new(os: &Arc<OsWindow>) -> Self {
+        let context = Context::new(os.clone()).expect("failed to create softbuffer context");
+        let surface = Surface::new(&context, os.clone()).expect("failed to create surface");
+        let x11 = {
+            use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            os.window_handle()
+                .is_ok_and(|h| matches!(h.as_raw(), RawWindowHandle::Xlib(_) | RawWindowHandle::Xcb(_)))
+        };
+        CpuOutput { context, surface, surface_peak: 0, frame: Frame::new(), damage: Vec::new(), x11 }
+    }
 }
 
 /// Logical pixels one wheel notch scrolls.
@@ -121,9 +152,67 @@ struct Runtime {
     main: Option<Window>,
     main_id: Option<WindowId>,
     windows: HashMap<WindowId, WinState>,
+    /// Backends to try, most wanted first.
+    backends: Vec<Backend>,
+    /// The backend picked when the first window opened.
+    chosen: Option<Backend>,
+    #[cfg(feature = "gpu")]
+    gpu: Option<crate::render::gpu::Gpu>,
 }
 
 impl Runtime {
+    /// How to draw `os`. The first window tries the backends in order and
+    /// keeps the first that works; later windows use the same one (or the
+    /// CPU if the GPU can't draw them).
+    fn output_for(&mut self, el: &ActiveEventLoop, os: &Arc<OsWindow>) -> Output {
+        #[cfg(feature = "gpu")]
+        {
+            if let Some(gpu) = &mut self.gpu {
+                match gpu.surface(os.clone()) {
+                    Ok(ws) => return Output::Gpu(ws),
+                    Err(e) => {
+                        eprintln!("limitless-ui: GPU can't draw this window ({e}); using the CPU for it");
+                        return Output::Cpu(CpuOutput::new(os));
+                    }
+                }
+            }
+        }
+        if self.chosen.is_none() {
+            let mut failed = Vec::new();
+            for &b in &self.backends.clone() {
+                if b == Backend::Cpu {
+                    self.chosen = Some(b);
+                    break;
+                }
+                #[cfg(feature = "gpu")]
+                match crate::render::gpu::Gpu::new(b, os.clone(), el.owned_display_handle()) {
+                    Ok((gpu, ws)) => {
+                        if !failed.is_empty() {
+                            eprintln!("limitless-ui: drawing with {b} ({})", gpu.name);
+                        }
+                        self.gpu = Some(gpu);
+                        self.chosen = Some(b);
+                        backend::set_active(b);
+                        return Output::Gpu(ws);
+                    }
+                    Err(e) => failed.push(format!("{b}: {e}")),
+                }
+                #[cfg(not(feature = "gpu"))]
+                failed.push(format!("{b}: built without the `gpu` feature"));
+            }
+            let _ = el;
+            if self.chosen.is_none() {
+                failed.push("no backend left; falling back to the CPU".into());
+                self.chosen = Some(Backend::Cpu);
+            }
+            for f in failed {
+                eprintln!("limitless-ui: {f}");
+            }
+            backend::set_active(Backend::Cpu);
+        }
+        Output::Cpu(CpuOutput::new(os))
+    }
+
     fn create_window(&mut self, el: &ActiveEventLoop, window: Window) -> WindowId {
         let size = window.initial_size();
         let ui_scale = scale::scale();
@@ -136,15 +225,9 @@ impl Runtime {
                 (size.w * ui_scale) as f64,
                 (size.h * ui_scale) as f64,
             ));
-        let os = Rc::new(el.create_window(attrs).expect("failed to create window"));
-        let context = Context::new(os.clone()).expect("failed to create softbuffer context");
-        let surface = Surface::new(&context, os.clone()).expect("failed to create surface");
+        let os = Arc::new(el.create_window(attrs).expect("failed to create window"));
+        let output = self.output_for(el, &os);
         let id = os.id();
-        let x11 = {
-            use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-            os.window_handle()
-                .is_ok_and(|h| matches!(h.as_raw(), RawWindowHandle::Xlib(_) | RawWindowHandle::Xcb(_)))
-        };
         let os_decorations = window.decorations_now().is_system();
         self.windows.insert(
             id,
@@ -152,12 +235,7 @@ impl Runtime {
                 window,
                 os_decorations,
                 os,
-                context,
-                surface,
-                surface_peak: 0,
-                frame: Frame::new(),
-                damage: Vec::new(),
-                x11,
+                output,
                 input: Input::default(),
                 modifiers: ModifiersState::empty(),
                 drag: None,
@@ -178,7 +256,7 @@ impl Runtime {
     }
 
     fn close(&mut self, el: &ActiveEventLoop, id: WindowId) {
-        // Dropping the WinState drops the last Rc<OsWindow>, closing it.
+        // Dropping the WinState drops the last Arc<OsWindow>, closing it.
         self.windows.remove(&id);
         if Some(id) == self.main_id || self.windows.is_empty() {
             el.exit();
@@ -226,17 +304,19 @@ impl Runtime {
         let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else {
             return;
         };
-        // softbuffer keeps its pixel buffers at the largest size ever
-        // requested (two of them, ~8 MiB each at 1080p). Once the window is
-        // under half that size, start over with buffers that fit.
-        let pixels = u64::from(w.get()) * u64::from(h.get());
-        if pixels * 2 < win.surface_peak {
-            win.surface = Surface::new(&win.context, win.os.clone()).expect("failed to create surface");
-            win.surface_peak = 0;
-            win.damage.clear();
+        if let Output::Cpu(cpu) = &mut win.output {
+            // softbuffer keeps its pixel buffers at the largest size ever
+            // requested (two of them, ~8 MiB each at 1080p). Once the window
+            // is under half that size, start over with buffers that fit.
+            let pixels = u64::from(w.get()) * u64::from(h.get());
+            if pixels * 2 < cpu.surface_peak {
+                cpu.surface = Surface::new(&cpu.context, win.os.clone()).expect("failed to create surface");
+                cpu.surface_peak = 0;
+                cpu.damage.clear();
+            }
+            cpu.surface_peak = cpu.surface_peak.max(pixels);
+            cpu.surface.resize(w, h).expect("failed to resize surface");
         }
-        win.surface_peak = win.surface_peak.max(pixels);
-        win.surface.resize(w, h).expect("failed to resize surface");
 
         if win.window.take_icon_changed() {
             win.os
@@ -304,7 +384,7 @@ impl Runtime {
         let (width, height) = (size.width as usize, size.height as usize);
         let window = &win.window;
         let (input, chrome_pressed) = (&win.input, win.chrome_pressed);
-        let damage = win.frame.render(width, height, scale, &self.text, |canvas| {
+        let paint = |canvas: &mut crate::render::canvas::Canvas| {
             canvas.clear(theme::current().background);
             canvas.with_clip(area, |c| {
                 root.paint(c, &input_for(None));
@@ -326,9 +406,21 @@ impl Runtime {
                 input.mouse,
                 chrome_pressed,
             );
-        });
-        crate::ui::animation::end_frame();
-        present(win, damage);
+        };
+        match &mut win.output {
+            Output::Cpu(cpu) => {
+                let damage = cpu.frame.render(width, height, scale, &self.text, paint);
+                crate::ui::animation::end_frame();
+                present(cpu, damage);
+            }
+            #[cfg(feature = "gpu")]
+            Output::Gpu(ws) => {
+                if let Some(gpu) = &mut self.gpu {
+                    gpu.render(ws, width as u32, height as u32, scale, &self.text, paint);
+                }
+                crate::ui::animation::end_frame();
+            }
+        }
         // Something is animating: draw again as soon as possible.
         if crate::ui::animation::take_frame_request() {
             win.os.request_redraw();
@@ -629,7 +721,7 @@ impl ApplicationHandler for Runtime {
 
 /// Copy what changed from the window's `Frame` into the next softbuffer
 /// buffer and show it.
-fn present(win: &mut WinState, damage: Vec<PxRect>) {
+fn present(win: &mut CpuOutput, damage: Vec<PxRect>) {
     // Nothing changed. Other systems keep showing the last picture; X11
     // without a compositor may have lost it, so show it again there.
     if damage.is_empty() && !win.x11 && !win.damage.is_empty() {

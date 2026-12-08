@@ -13,6 +13,7 @@ use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect};
 use crate::render::bitmap::Bitmap;
 use crate::render::frame::{FxHasher, Recorder};
+use crate::render::list::{kind, Cmd, DisplayList, Inst, TexKey, Upload};
 use crate::render::text::Text;
 
 pub struct Canvas<'a> {
@@ -20,7 +21,14 @@ pub struct Canvas<'a> {
     buf: &'a mut [u32],
     /// Set while recording instead of drawing.
     rec: Option<&'a mut Recorder>,
+    /// Set while building a GPU display list instead of drawing.
+    list: Option<&'a mut DisplayList>,
     width: usize,
+    height: usize,
+    /// `buf` holds the pixels from (`ox`, `oy`) on, `stride` per row.
+    stride: usize,
+    ox: usize,
+    oy: usize,
     scale: f32,
     text: &'a Text,
     /// Physical pixels outside this box are not touched: (x0, y0, x1, y1), end exclusive.
@@ -202,7 +210,12 @@ impl<'a> Canvas<'a> {
         Self {
             buf,
             rec: None,
+            list: None,
             width,
+            height,
+            stride: width,
+            ox: 0,
+            oy: 0,
             scale,
             text,
             clip: (0, 0, width, height),
@@ -229,12 +242,67 @@ impl<'a> Canvas<'a> {
         Self {
             buf: &mut [],
             rec: Some(rec),
+            list: None,
             width,
+            height,
+            stride: width,
+            ox: 0,
+            oy: 0,
             scale,
             text,
             clip: (0, 0, width, height),
             opacity: 1.0,
         }
+    }
+
+    /// A canvas that draws nothing and adds GPU commands to `list`.
+    pub(crate) fn display_list(
+        list: &'a mut DisplayList,
+        width: usize,
+        height: usize,
+        scale: f32,
+        text: &'a Text,
+    ) -> Self {
+        Self {
+            buf: &mut [],
+            rec: None,
+            list: Some(list),
+            width,
+            height,
+            stride: width,
+            ox: 0,
+            oy: 0,
+            scale,
+            text,
+            clip: (0, 0, width, height),
+            opacity: 1.0,
+        }
+    }
+
+    /// A canvas over just the pixels `x0..x0 + w`, `y0..y0 + h` of a bigger
+    /// picture; `buf` holds only those (`w * h`).
+    pub(crate) fn region(buf: &'a mut [u32], x0: usize, y0: usize, w: usize, h: usize, scale: f32, text: &'a Text) -> Self {
+        assert_eq!(buf.len(), w * h);
+        Self {
+            buf,
+            rec: None,
+            list: None,
+            width: x0 + w,
+            height: y0 + h,
+            stride: w,
+            ox: x0,
+            oy: y0,
+            scale,
+            text,
+            clip: (x0, y0, x0 + w, y0 + h),
+            opacity: 1.0,
+        }
+    }
+
+    /// Index in `buf` of the start of physical row `y` (before `ox`).
+    #[inline(always)]
+    fn row(&self, y: usize) -> usize {
+        (y - self.oy) * self.stride
     }
 
     /// The font, for measuring text before drawing it.
@@ -275,11 +343,17 @@ impl<'a> Canvas<'a> {
     /// (it is clipped to it). A recording notes the key instead of running
     /// `draw`, so this is how closure-based drawing like `fill_shape` keeps
     /// partial redraws working. Icons are drawn this way.
-    pub fn keyed(&mut self, area: Rect, key: impl Hash, draw: impl FnOnce(&mut Self)) {
+    pub fn keyed(&mut self, area: Rect, key: impl Hash, draw: impl Fn(&mut Canvas<'_>)) {
         if self.note_logical(area, |h| key.hash(h)) {
             return;
         }
-        self.with_clip(area, draw);
+        if self.list.is_some() {
+            let s = self.scale;
+            let b = (area.x * s, area.y * s, (area.x + area.w) * s, (area.y + area.h) * s);
+            self.push_mask(b, (21u8, key), |c| c.with_clip(area, |c| draw(c)));
+            return;
+        }
+        self.with_clip(area, |c| draw(c));
     }
 
     pub fn clear(&mut self, c: Color) {
@@ -287,11 +361,79 @@ impl<'a> Canvas<'a> {
         if self.note_px((x0, y0, x1, y1), |h| (10u8, pack(c)).hash(h)) {
             return;
         }
-        let w = self.width;
+        if self.list.is_some() {
+            let r = [x0 as f32, y0 as f32, x1 as f32, y1 as f32];
+            let color = [c.r as f32 / 255.0, c.g as f32 / 255.0, c.b as f32 / 255.0, 1.0];
+            self.push(Inst { rect: r, color, p: r, k: [kind::RECT, 0, 0, 0], ..Inst::default() }, 0);
+            return;
+        }
         let p = c.pack();
         for y in y0..y1 {
-            self.buf[y * w + x0..y * w + x1].fill(p);
+            let row = self.row(y) - self.ox;
+            self.buf[row + x0..row + x1].fill(p);
         }
+    }
+
+    // ----- display lists (GPU) -----
+
+    /// `c` as straight 0..=1 floats, faded by the current opacity.
+    fn rgba(&self, c: Color) -> [f32; 4] {
+        [c.r as f32 / 255.0, c.g as f32 / 255.0, c.b as f32 / 255.0, c.a as f32 / 255.0 * self.opacity]
+    }
+
+    /// Add `inst` to the display list, scissored to the current clip.
+    fn push(&mut self, inst: Inst, tex: TexKey) {
+        let (x0, y0, x1, y1) = self.clip;
+        let r = inst.rect;
+        if x0 >= x1 || y0 >= y1 || r[2] <= x0 as f32 || r[0] >= x1 as f32 || r[3] <= y0 as f32 || r[1] >= y1 as f32 {
+            return;
+        }
+        if let Some(list) = &mut self.list {
+            list.cmds.push(Cmd { inst, tex, clip: (x0 as u32, y0 as u32, x1 as u32, y1 as u32) });
+        }
+    }
+
+    /// For the display list: rasterize `draw` on the CPU into a texture
+    /// covering physical box `b` (cached under `key`) and draw that.
+    fn push_mask(&mut self, b: (f32, f32, f32, f32), key: impl Hash, draw: impl Fn(&mut Canvas<'_>)) {
+        let x0 = (b.0 - 1.0).floor().max(0.0) as usize;
+        let y0 = (b.1 - 1.0).floor().max(0.0) as usize;
+        let x1 = ((b.2 + 1.0).ceil().max(0.0) as usize).min(self.width);
+        let y1 = ((b.3 + 1.0).ceil().max(0.0) as usize).min(self.height);
+        let (cx0, cy0, cx1, cy1) = self.clip;
+        if x0 >= x1 || y0 >= y1 || x1 <= cx0 || x0 >= cx1 || y1 <= cy0 || y0 >= cy1 {
+            return;
+        }
+        let mut h = FxHasher::default();
+        (key, x0, y0, x1, y1, self.scale.to_bits()).hash(&mut h);
+        let key = h.finish() | 1; // never 0, which means "no texture"
+        let (scale, text) = (self.scale, self.text);
+        let Some(list) = &mut self.list else { return };
+        if !list.has_texture(key) {
+            let (w, h) = (x1 - x0, y1 - y0);
+            // Drawn over black and over white: from the two results follow
+            // both the coverage and the (premultiplied) color.
+            let mut black = vec![0u32; w * h];
+            let mut white = vec![0xFF_FFFFu32; w * h];
+            draw(&mut Canvas::region(&mut black, x0, y0, w, h, scale, text));
+            draw(&mut Canvas::region(&mut white, x0, y0, w, h, scale, text));
+            let mut rgba = Vec::with_capacity(w * h * 4);
+            for (&b, &wh) in black.iter().zip(&white) {
+                let ch = |v: u32, sh: u32| ((v >> sh) & 0xFF) as i32;
+                let a = 255 - (ch(wh, 8) - ch(b, 8)).clamp(0, 255);
+                rgba.extend_from_slice(&[ch(b, 16) as u8, ch(b, 8) as u8, ch(b, 0) as u8, a as u8]);
+            }
+            list.add_texture(Upload { key, width: w as u32, height: h as u32, rgba });
+        }
+        let (x0, y0, x1, y1) = (x0 as f32, y0 as f32, x1 as f32, y1 as f32);
+        let inst = Inst {
+            rect: [x0, y0, x1, y1],
+            color: [1.0, 1.0, 1.0, self.opacity],
+            p: [x0, y0, 0.0, 0.0],
+            k: [kind::MASK, 0, 0, 0],
+            ..Inst::default()
+        };
+        self.push(inst, key);
     }
 
     // ----- recording -----
@@ -379,13 +521,13 @@ impl<'a> Canvas<'a> {
         };
         for py in y0..y1 {
             let cy = py as f32 + 0.5;
-            let row = py * self.width;
+            let row = self.row(py);
             for px in x0..x1 {
                 let cx = px as f32 + 0.5;
                 let cov = coverage(cx, cy);
                 if cov > 0.0 {
                     let c = solid.unwrap_or_else(|| paint.at(Point::new(cx / s, cy / s), s));
-                    self.blend_at(row + px, c, cov);
+                    self.blend_at(row + px - self.ox, c, cov);
                 }
             }
         }
@@ -403,6 +545,18 @@ impl<'a> Canvas<'a> {
             self.note_logical(area, |h| (11u8, nonce).hash(h));
             return;
         }
+        if let Some(list) = &self.list {
+            // A closure can't be compared: a new texture every frame.
+            let s = self.scale;
+            let b = (area.x * s, area.y * s, (area.x + area.w) * s, (area.y + area.h) * s);
+            let key = (11u8, list.frame, list.cmds.len());
+            self.push_mask(b, key, |c| c.fill_shape_px(area, color, &inside));
+            return;
+        }
+        self.fill_shape_px(area, color, &inside);
+    }
+
+    fn fill_shape_px(&mut self, area: Rect, color: Color, inside: &dyn Fn(Point) -> bool) {
         let s = self.scale;
         let Some((x0, y0, x1, y1)) = self.px_box(area.x * s, area.y * s, (area.x + area.w) * s, (area.y + area.h) * s)
         else {
@@ -422,7 +576,7 @@ impl<'a> Canvas<'a> {
                     }
                 }
                 if hits > 0 {
-                    self.blend_at(py * self.width + px, color, hits as f32 / (N * N) as f32);
+                    self.blend_at(self.row(py) + px - self.ox, color, hits as f32 / (N * N) as f32);
                 }
             }
         }
@@ -454,6 +608,21 @@ impl<'a> Canvas<'a> {
             });
             return;
         }
+        if self.list.is_some() {
+            let (mut y0, mut y1) = (f32::INFINITY, f32::NEG_INFINITY);
+            for p in top.iter().chain(bottom) {
+                y0 = y0.min(p.y);
+                y1 = y1.max(p.y);
+            }
+            let s = self.scale;
+            let mut h = FxHasher::default();
+            12u8.hash(&mut h);
+            paint.hash_into(&mut h);
+            top.len().hash(&mut h);
+            top.iter().chain(bottom).for_each(|p| bits(*p).hash(&mut h));
+            self.push_mask((x0 * s, y0 * s, x1 * s, y1 * s), h.finish(), |c| c.fill_area(top, bottom, paint));
+            return;
+        }
         let s = self.scale;
         let (cx0, cy0, cx1, cy1) = self.clip;
         let (fx0, fx1) = (x0 * s, x1 * s);
@@ -477,7 +646,7 @@ impl<'a> Canvas<'a> {
             for py in py0..py1 {
                 let cov_y = ((py as f32 + 1.0).min(bt) - (py as f32).max(t)).clamp(0.0, 1.0);
                 let c = solid.unwrap_or_else(|| paint.at(Point::new(x, (py as f32 + 0.5) / s), s));
-                self.blend_at(py * self.width + px, c, cov_x * cov_y);
+                self.blend_at(self.row(py) + px - self.ox, c, cov_x * cov_y);
             }
         }
     }
@@ -493,6 +662,21 @@ impl<'a> Canvas<'a> {
             h: (a.y - b.y).abs() + width,
         };
         if self.note_logical(area, |h| (13u8, bits(a), bits(b), width.to_bits(), pack(color)).hash(h)) {
+            return;
+        }
+        if self.list.is_some() {
+            let s = self.scale;
+            let pr = r * s;
+            let rect = [area.x * s - 1.0, area.y * s - 1.0, (area.x + area.w) * s + 1.0, (area.y + area.h) * s + 1.0];
+            let inst = Inst {
+                rect,
+                color: self.rgba(color),
+                p: [a.x * s, a.y * s, b.x * s, b.y * s],
+                q: [pr, 0.0, 0.0, 0.0],
+                k: [kind::LINE, 0, 0, 0],
+                ..Inst::default()
+            };
+            self.push(inst, 0);
             return;
         }
         let s = self.scale;
@@ -514,14 +698,14 @@ impl<'a> Canvas<'a> {
                 rx0 = rx0.max((mid - reach).floor().max(0.0) as usize);
                 rx1 = rx1.min((mid + reach).ceil().max(0.0) as usize);
             }
-            let row = py * self.width;
+            let row = self.row(py);
             for px in rx0..rx1 {
                 let cx = px as f32 + 0.5;
                 let t = if len2 > 0.0 { (((cx - ax) * dx + (cy - ay) * dy) / len2).clamp(0.0, 1.0) } else { 0.0 };
                 let (qx, qy) = (ax + t * dx - cx, ay + t * dy - cy);
                 let cov = (r - (qx * qx + qy * qy).sqrt() + 0.5).clamp(0.0, 1.0);
                 if cov > 0.0 {
-                    self.blend_at(row + px, color, cov);
+                    self.blend_at(row + px - self.ox, color, cov);
                 }
             }
         }
@@ -531,6 +715,20 @@ impl<'a> Canvas<'a> {
     pub fn fill_triangle(&mut self, a: Point, b: Point, c: Point, color: Color) {
         let area = bounds(&[a, b, c]);
         if self.note_logical(area, |h| (14u8, bits(a), bits(b), bits(c), pack(color)).hash(h)) {
+            return;
+        }
+        if self.list.is_some() {
+            let s = self.scale;
+            let rect = [area.x * s - 1.0, area.y * s - 1.0, (area.x + area.w) * s + 1.0, (area.y + area.h) * s + 1.0];
+            let inst = Inst {
+                rect,
+                color: self.rgba(color),
+                p: [a.x * s, a.y * s, b.x * s, b.y * s],
+                q: [c.x * s, c.y * s, 0.0, 0.0],
+                k: [kind::TRIANGLE, 0, 0, 0],
+                ..Inst::default()
+            };
+            self.push(inst, 0);
             return;
         }
         let s = self.scale;
@@ -574,6 +772,15 @@ impl<'a> Canvas<'a> {
         }) {
             return;
         }
+        if self.list.is_some() {
+            let s = self.scale;
+            let mut h = FxHasher::default();
+            (15u8, pack(color)).hash(&mut h);
+            corners.iter().for_each(|p| bits(*p).hash(&mut h));
+            let b = (area.x * s, area.y * s, (area.x + area.w) * s, (area.y + area.h) * s);
+            self.push_mask(b, h.finish(), |c| c.fill_polygon(corners, color));
+            return;
+        }
         let s = self.scale;
         let Some((x0, y0, x1, y1)) = self.px_box(area.x * s, area.y * s, (area.x + area.w) * s, (area.y + area.h) * s)
         else {
@@ -607,10 +814,10 @@ impl<'a> Canvas<'a> {
                     }
                 }
             }
-            let row = py * self.width;
+            let row = self.row(py);
             for (px, &hit) in (x0..x1).zip(hits.iter()) {
                 if hit > 0 {
-                    self.blend_at(row + px, color, hit as f32 / (N * N) as f32);
+                    self.blend_at(row + px - self.ox, color, hit as f32 / (N * N) as f32);
                 }
             }
         }
@@ -633,6 +840,21 @@ impl<'a> Canvas<'a> {
             (16u8, bits(c), arc.outer.to_bits(), arc.inner.to_bits(), arc.start.to_bits()).hash(h);
             (arc.sweep.to_bits(), arc.round_caps, arc.inset.to_bits(), pack(color)).hash(h);
         }) {
+            return;
+        }
+        if self.list.is_some() {
+            let s = self.scale;
+            let rect = [(c.x - r) * s - 1.0, (c.y - r) * s - 1.0, (c.x + r) * s + 1.0, (c.y + r) * s + 1.0];
+            let full = arc.sweep >= TAU - 1e-4;
+            let inst = Inst {
+                rect,
+                color: self.rgba(color),
+                p: [c.x * s, c.y * s, arc.outer * s, arc.inner * s],
+                q: [arc.start, arc.sweep.min(TAU), arc.inset * s, 0.0],
+                k: [kind::ARC, full as u32, (arc.round_caps && !full) as u32, 0],
+                ..Inst::default()
+            };
+            self.push(inst, 0);
             return;
         }
         let s = self.scale;
@@ -693,6 +915,31 @@ impl<'a> Canvas<'a> {
         let s = self.scale;
         let (x0, y0, x1, y1) = (r.x * s, r.y * s, (r.x + r.w) * s, (r.y + r.h) * s);
         let rad = (radius * s).min((x1 - x0) / 2.0).min((y1 - y0) / 2.0).max(0.0);
+        if self.list.is_some() {
+            if x1 <= x0 || y1 <= y0 {
+                return;
+            }
+            match paint {
+                Paint::Solid(c) => {
+                    let inst = Inst {
+                        rect: [x0 - 1.0, y0 - 1.0, x1 + 1.0, y1 + 1.0],
+                        color: self.rgba(c),
+                        p: [x0, y0, x1, y1],
+                        q: [rad, 0.0, 0.0, 0.0],
+                        k: [kind::RECT, 0, 0, 0],
+                        ..Inst::default()
+                    };
+                    self.push(inst, 0);
+                }
+                _ => {
+                    let mut h = FxHasher::default();
+                    (17u8, bits_rect(r), radius.to_bits()).hash(&mut h);
+                    paint.hash_into(&mut h);
+                    self.push_mask((x0, y0, x1, y1), h.finish(), |c| c.fill_rounded_rect(r, radius, paint));
+                }
+            }
+            return;
+        }
         let Some((px0, py0, px1, py1)) = self.px_box(x0, y0, x1, y1) else {
             return;
         };
@@ -718,11 +965,11 @@ impl<'a> Canvas<'a> {
             } else {
                 0.0
             };
-            let row = py * self.width;
+            let row = self.row(py);
             // The run of this row where coverage is exactly 1.
             let (run0, run1) = if cov_y >= 1.0 && qy <= 0.0 && full_x0 < full_x1 { (full_x0, full_x1) } else { (px1, px1) };
             if let (Some(p), true) = (opaque, run0 < run1) {
-                self.buf[row + run0..row + run1].fill(p);
+                self.buf[row + run0 - self.ox..row + run1 - self.ox].fill(p);
             }
             for px in px0..px1 {
                 if opaque.is_some() && px >= run0 && px < run1 {
@@ -745,7 +992,7 @@ impl<'a> Canvas<'a> {
                 }
                 if cov > 0.0 {
                     let c = solid.unwrap_or_else(|| paint.at(Point::new(cx / s, cy / s), s));
-                    self.blend_at(row + px, c, cov);
+                    self.blend_at(row + px - self.ox, c, cov);
                 }
             }
         }
@@ -770,6 +1017,28 @@ impl<'a> Canvas<'a> {
         let w = (width * s).min((o.2 - o.0) / 2.0).min((o.3 - o.1) / 2.0);
         let i = (o.0 + w, o.1 + w, o.2 - w, o.3 - w);
         let irad = (rad - w).max(0.0);
+        if self.list.is_some() {
+            match paint {
+                Paint::Solid(c) => {
+                    let inst = Inst {
+                        rect: [o.0 - 1.0, o.1 - 1.0, o.2 + 1.0, o.3 + 1.0],
+                        color: self.rgba(c),
+                        p: [o.0, o.1, o.2, o.3],
+                        q: [rad, w, 0.0, 0.0],
+                        k: [kind::STROKE, 0, 0, 0],
+                        ..Inst::default()
+                    };
+                    self.push(inst, 0);
+                }
+                _ => {
+                    let mut h = FxHasher::default();
+                    (18u8, bits_rect(r), radius.to_bits(), width.to_bits()).hash(&mut h);
+                    paint.hash_into(&mut h);
+                    self.push_mask(o, h.finish(), |c| c.stroke_rounded_rect(r, radius, width, paint));
+                }
+            }
+            return;
+        }
         let Some((px0, py0, px1, py1)) = self.px_box(o.0, o.1, o.2, o.3) else {
             return;
         };
@@ -782,7 +1051,7 @@ impl<'a> Canvas<'a> {
         let hole = (i.0 + pad, i.1 + pad, i.2 - pad, i.3 - pad);
         for py in py0..py1 {
             let cy = py as f32 + 0.5;
-            let row = py * self.width;
+            let row = self.row(py);
             let skip = if cy > hole.1 && cy < hole.3 && hole.0 < hole.2 {
                 (hole.0.ceil().max(0.0) as usize, hole.2.floor().max(0.0) as usize)
             } else {
@@ -800,7 +1069,7 @@ impl<'a> Canvas<'a> {
                 let cov = outer.min(inner);
                 if cov > 0.0 {
                     let c = solid.unwrap_or_else(|| paint.at(Point::new(cx / s, cy / s), s));
-                    self.blend_at(row + px, c, cov);
+                    self.blend_at(row + px - self.ox, c, cov);
                 }
                 px += 1;
             }
@@ -832,6 +1101,49 @@ impl<'a> Canvas<'a> {
         if line_bottom < cy0 || line_top >= cy1 {
             return;
         }
+        if self.list.is_some() {
+            let color = self.rgba(c);
+            for ch in s.chars() {
+                if pen as i32 >= cx1 + px as i32 {
+                    break;
+                }
+                let g = text.glyph(ch, px);
+                let m = &g.metrics;
+                let gx = pen.round() as i32 + m.xmin;
+                let gy = baseline - m.height as i32 - m.ymin;
+                pen += m.advance_width;
+                let Some(list) = &mut self.list else { return };
+                let slot = match list.glyphs.get(&(ch, px.to_bits())) {
+                    Some(slot) => *slot,
+                    None => {
+                        let slot = if m.width == 0 || m.height == 0 {
+                            None
+                        } else {
+                            match list.alloc_glyph(m.width as u32, m.height as u32) {
+                                Some(slot) => Some(slot),
+                                None => return, // atlas full: the renderer records again
+                            }
+                        };
+                        if let Some(slot) = slot {
+                            list.glyph_uploads.push((slot, g.coverage.clone()));
+                        }
+                        list.glyphs.insert((ch, px.to_bits()), slot);
+                        slot
+                    }
+                };
+                let Some((ax, ay, w, h)) = slot else { continue };
+                let (gx, gy) = (gx as f32, gy as f32);
+                let inst = Inst {
+                    rect: [gx, gy, gx + w as f32, gy + h as f32],
+                    color,
+                    p: [ax as f32, ay as f32, gx, gy],
+                    k: [kind::GLYPH, 0, 0, 0],
+                    ..Inst::default()
+                };
+                self.push(inst, 0);
+            }
+            return;
+        }
 
         for ch in s.chars() {
             if pen as i32 >= cx1 + px as i32 {
@@ -850,7 +1162,7 @@ impl<'a> Canvas<'a> {
                     let cov = g.coverage[row as usize * m.width + col as usize];
                     if cov > 0 {
                         let x = (gx + col) as usize;
-                        self.blend_at(y * self.width + x, c, cov as f32 / 255.0);
+                        self.blend_at(self.row(y) + x - self.ox, c, cov as f32 / 255.0);
                     }
                 }
             }
@@ -893,6 +1205,33 @@ impl<'a> Canvas<'a> {
         let (sx, sy) = (iw as f32 / (d.2 - d.0), ih as f32 / (d.3 - d.1));
         let taps = |k: f32| if style.smooth { (k.ceil() as usize).clamp(1, 4) } else { 1 };
         let (nx, ny) = (taps(sx), taps(sy));
+        if self.list.is_some() {
+            let key = (image.content_hash() ^ 0x1111_2222_3333_4444) | 1;
+            let Some(list) = &mut self.list else { return };
+            if !list.has_texture(key) {
+                // Premultiplied, as the shader expects.
+                let rgba = image
+                    .pixels()
+                    .chunks_exact(4)
+                    .flat_map(|p| {
+                        let a = p[3] as u32;
+                        let pm = |c: u8| ((c as u32 * a + 127) / 255) as u8;
+                        [pm(p[0]), pm(p[1]), pm(p[2]), p[3]]
+                    })
+                    .collect();
+                list.add_texture(Upload { key, width: iw as u32, height: ih as u32, rgba });
+            }
+            let inst = Inst {
+                rect: [px0 as f32, py0 as f32, px1 as f32, py1 as f32],
+                color: [1.0, 1.0, 1.0, 1.0],
+                p: [d.0, d.1, d.2, d.3],
+                q: [m.0, m.1, m.2, m.3],
+                r: [rad, iw as f32, ih as f32, style.opacity.min(1.0) * self.opacity],
+                k: [kind::IMAGE, style.smooth as u32, nx as u32, ny as u32],
+            };
+            self.push(inst, key);
+            return;
+        }
         let opacity = style.opacity.min(1.0);
 
         // Work out once where each column and row samples (`nx` / `ny`
@@ -926,7 +1265,7 @@ impl<'a> Canvas<'a> {
             for (t, r) in rows.iter_mut().enumerate().take(ny) {
                 *r = at((py as f32 + (t as f32 + 0.5) / ny as f32 - d.1) * sy, ih);
             }
-            let row = py * self.width;
+            let row = self.row(py);
             for (k, px) in (px0..px1).enumerate() {
                 let cx = px as f32 + 0.5;
                 let cov = rect_coverage(cx, cy, d, 0.0).min(rect_coverage(cx, cy, m, rad));
@@ -955,7 +1294,7 @@ impl<'a> Canvas<'a> {
                 }
                 let un = |c: f32| (c / n / a + 0.5).clamp(0.0, 255.0) as u8;
                 let color = Color { r: un(acc[0]), g: un(acc[1]), b: un(acc[2]), a: 255 };
-                self.blend_at(row + px, color, cov * a * opacity);
+                self.blend_at(row + px - self.ox, color, cov * a * opacity);
             }
         }
     }

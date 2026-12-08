@@ -1,0 +1,674 @@
+//! The GPU renderer (feature `gpu`), on wgpu: Vulkan, Metal, DX12 or OpenGL.
+//!
+//! Each frame, widgets paint into a `Canvas` that records a `DisplayList`
+//! (see `render::list`); this module uploads what is new (glyphs, images,
+//! CPU-drawn masks) and draws the list as instanced quads with one shader
+//! (`shader.wgsl`). One `Gpu` serves every window.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use winit::event_loop::OwnedDisplayHandle;
+use winit::window::Window as OsWindow;
+
+use crate::platform::backend::Backend;
+use crate::render::canvas::Canvas;
+use crate::render::list::{DisplayList, Inst, TexKey, ATLAS};
+use crate::render::text::Text;
+
+/// Textures unused for this many frames are freed.
+const KEEP_FRAMES: u64 = 600;
+
+pub(crate) struct Gpu {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    adapter: wgpu::Adapter,
+    instance: wgpu::Instance,
+    pipeline: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
+    globals: wgpu::Buffer,
+    atlas: wgpu::Texture,
+    atlas_view: wgpu::TextureView,
+    /// Bind group for commands without an image (a 1x1 stand-in).
+    plain: wgpu::BindGroup,
+    textures: HashMap<TexKey, (wgpu::Texture, wgpu::BindGroup)>,
+    instances: wgpu::Buffer,
+    list: DisplayList,
+    format: wgpu::TextureFormat,
+    /// Adapter name, for messages.
+    pub(crate) name: String,
+}
+
+/// One window's GPU surface.
+pub(crate) struct WindowSurface {
+    surface: wgpu::Surface<'static>,
+    config: wgpu::SurfaceConfiguration,
+    window: Arc<OsWindow>,
+}
+
+fn backends(b: Backend) -> wgpu::Backends {
+    match b {
+        Backend::Vulkan => wgpu::Backends::VULKAN,
+        Backend::Metal => wgpu::Backends::METAL,
+        Backend::Dx12 => wgpu::Backends::DX12,
+        Backend::Gl => wgpu::Backends::GL,
+        Backend::Cpu => wgpu::Backends::empty(),
+    }
+}
+
+impl Gpu {
+    /// Set up `backend` for drawing into `window`, or say why it can't.
+    pub(crate) fn new(
+        backend: Backend,
+        window: Arc<OsWindow>,
+        display: OwnedDisplayHandle,
+    ) -> Result<(Gpu, WindowSurface), String> {
+        let flags = backends(backend);
+        if flags.is_empty() || (wgpu::Instance::enabled_backend_features() & flags).is_empty() {
+            return Err(format!("{backend} is not supported on this platform"));
+        }
+        let mut desc = wgpu::InstanceDescriptor::new_with_display_handle(Box::new(display));
+        desc.backends = flags;
+        let instance = wgpu::Instance::new(desc);
+        let surface = instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::default(),
+            force_fallback_adapter: false,
+            compatible_surface: Some(&surface),
+            ..Default::default()
+        }))
+        .map_err(|e| e.to_string())?;
+        let info = adapter.get_info();
+        if info.device_type == wgpu::DeviceType::Cpu {
+            return Err(format!("only a software driver ({}) is available", info.name));
+        }
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("limitless-ui"),
+            required_limits: adapter.limits(),
+            ..Default::default()
+        }))
+        .map_err(|e| e.to_string())?;
+
+        let caps = surface.get_capabilities(&adapter);
+        // Blend in the same (non-sRGB) space as the CPU rasterizer, so
+        // antialiased edges come out the same.
+        let format = caps
+            .formats
+            .iter()
+            .copied()
+            .find(|f| matches!(f, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm))
+            .or_else(|| caps.formats.iter().copied().find(|f| f.remove_srgb_suffix() == *f))
+            .or_else(|| caps.formats.first().copied())
+            .ok_or("the surface supports no formats")?;
+        let mut gpu = Gpu::build(instance, adapter, device, queue, format, info.name);
+        let ws = gpu.configure(surface, window)?;
+        Ok((gpu, ws))
+    }
+
+    /// A GPU without a window, drawing into textures (for tests).
+    #[cfg(test)]
+    pub(crate) fn headless(backend: Backend) -> Result<Gpu, String> {
+        let flags = backends(backend);
+        if flags.is_empty() || (wgpu::Instance::enabled_backend_features() & flags).is_empty() {
+            return Err(format!("{backend} is not supported on this platform"));
+        }
+        let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+        desc.backends = flags;
+        let instance = wgpu::Instance::new(desc);
+        let adapter = pollster::block_on(instance.request_adapter(&Default::default())).map_err(|e| e.to_string())?;
+        let info = adapter.get_info();
+        if info.device_type == wgpu::DeviceType::Cpu {
+            return Err(format!("only a software driver ({}) is available", info.name));
+        }
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("limitless-ui"),
+            required_limits: adapter.limits(),
+            ..Default::default()
+        }))
+        .map_err(|e| e.to_string())?;
+        Ok(Gpu::build(instance, adapter, device, queue, wgpu::TextureFormat::Rgba8Unorm, info.name))
+    }
+
+    fn build(
+        instance: wgpu::Instance,
+        adapter: wgpu::Adapter,
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        format: wgpu::TextureFormat,
+        name: String,
+    ) -> Gpu {
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("limitless-ui"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
+        });
+        let texture_entry = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("limitless-ui"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                texture_entry(1),
+                texture_entry(2),
+            ],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("limitless-ui"),
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        });
+        let attrs = wgpu::vertex_attr_array![
+            0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4, 5 => Uint32x4
+        ];
+        let premultiplied = wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::One,
+            dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+            operation: wgpu::BlendOperation::Add,
+        };
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("limitless-ui"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<Inst>() as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &attrs,
+                })],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState { color: premultiplied, alpha: premultiplied }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+
+        let globals = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("limitless-ui globals"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let atlas = device.create_texture(&texture_desc(ATLAS, ATLAS, wgpu::TextureFormat::R8Unorm));
+        let atlas_view = atlas.create_view(&Default::default());
+        let blank = device.create_texture(&texture_desc(1, 1, wgpu::TextureFormat::Rgba8Unorm));
+        let plain = bind_group(&device, &layout, &globals, &atlas_view, &blank.create_view(&Default::default()));
+        let instances = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("limitless-ui instances"),
+            size: 4096 * std::mem::size_of::<Inst>() as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        Gpu {
+            device,
+            queue,
+            adapter,
+            instance,
+            pipeline,
+            layout,
+            globals,
+            atlas,
+            atlas_view,
+            plain,
+            textures: HashMap::new(),
+            instances,
+            list: DisplayList::default(),
+            format,
+            name,
+        }
+    }
+
+    /// A surface for another window on the same GPU.
+    pub(crate) fn surface(&mut self, window: Arc<OsWindow>) -> Result<WindowSurface, String> {
+        let surface = self.instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
+        self.configure(surface, window)
+    }
+
+    fn configure(&mut self, surface: wgpu::Surface<'static>, window: Arc<OsWindow>) -> Result<WindowSurface, String> {
+        let size = window.inner_size();
+        let mut config = surface
+            .get_default_config(&self.adapter, size.width.max(1), size.height.max(1))
+            .ok_or("this GPU can't draw into the window")?;
+        let caps = surface.get_capabilities(&self.adapter);
+        if !caps.formats.contains(&self.format) {
+            return Err("the window needs a different pixel format".into());
+        }
+        config.format = self.format;
+        config.present_mode = wgpu::PresentMode::AutoVsync;
+        if caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::Opaque) {
+            config.alpha_mode = wgpu::CompositeAlphaMode::Opaque;
+        }
+        surface.configure(&self.device, &config);
+        Ok(WindowSurface { surface, config, window })
+    }
+
+    /// Draw one frame of `ws`: `paint` draws it (it may run more than once).
+    pub(crate) fn render(
+        &mut self,
+        ws: &mut WindowSurface,
+        width: u32,
+        height: u32,
+        scale: f32,
+        text: &Text,
+        mut paint: impl FnMut(&mut Canvas),
+    ) {
+        if width == 0 || height == 0 {
+            return;
+        }
+        if ws.config.width != width || ws.config.height != height {
+            ws.config.width = width;
+            ws.config.height = height;
+            ws.surface.configure(&self.device, &ws.config);
+        }
+
+        self.record(width, height, scale, text, &mut paint);
+
+        let frame = match ws.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
+            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                ws.surface.configure(&self.device, &ws.config);
+                ws.window.request_redraw();
+                return;
+            }
+            _ => return, // timeout, hidden window, ...: try next frame
+        };
+        let view = frame.texture.create_view(&Default::default());
+        let encoder = self.encode(&view, width, height);
+        self.queue.submit([encoder.finish()]);
+        ws.window.pre_present_notify();
+        self.queue.present(frame);
+    }
+
+    /// Paint into the display list and upload what it needs.
+    fn record(&mut self, width: u32, height: u32, scale: f32, text: &Text, paint: &mut impl FnMut(&mut Canvas)) {
+        // A full glyph atlas is cleared and the frame recorded again.
+        for _ in 0..2 {
+            self.list.begin();
+            paint(&mut Canvas::display_list(&mut self.list, width as usize, height as usize, scale, text));
+            if !self.list.atlas_full {
+                break;
+            }
+            self.list.reset_atlas();
+        }
+        self.upload();
+    }
+
+    /// Commands drawing the recorded list into `view`.
+    fn encode(&mut self, view: &wgpu::TextureView, width: u32, height: u32) -> wgpu::CommandEncoder {
+        let size = [width as f32, height as f32, 0.0, 0.0];
+        self.queue.write_buffer(&self.globals, 0, as_bytes(&size));
+        let insts: Vec<Inst> = self.list.cmds.iter().map(|c| c.inst).collect();
+        let bytes = as_bytes(&insts);
+        if bytes.len() as u64 > self.instances.size() {
+            self.instances = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("limitless-ui instances"),
+                size: (bytes.len() as u64).next_power_of_two(),
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+        }
+        if !bytes.is_empty() {
+            self.queue.write_buffer(&self.instances, 0, bytes);
+        }
+
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("limitless-ui"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&self.pipeline);
+            pass.set_vertex_buffer(0, self.instances.slice(..));
+            // One draw per run of commands with the same texture and clip.
+            let cmds = &self.list.cmds;
+            let mut start = 0;
+            while start < cmds.len() {
+                let (tex, clip) = (cmds[start].tex, cmds[start].clip);
+                let mut end = start + 1;
+                while end < cmds.len() && cmds[end].tex == tex && cmds[end].clip == clip {
+                    end += 1;
+                }
+                let group = if tex == 0 { Some(&self.plain) } else { self.textures.get(&tex).map(|(_, g)| g) };
+                let (x0, y0) = (clip.0.min(width), clip.1.min(height));
+                let (x1, y1) = (clip.2.min(width), clip.3.min(height));
+                if let (Some(group), true) = (group, x0 < x1 && y0 < y1) {
+                    pass.set_bind_group(0, group, &[]);
+                    pass.set_scissor_rect(x0, y0, x1 - x0, y1 - y0);
+                    pass.draw(0..6, start as u32..end as u32);
+                }
+                start = end;
+            }
+        }
+        encoder
+    }
+
+    /// Draw a frame offscreen and read it back as 0RGB pixels (for tests).
+    #[cfg(test)]
+    pub(crate) fn render_offscreen(
+        &mut self,
+        width: u32,
+        height: u32,
+        scale: f32,
+        text: &Text,
+        mut paint: impl FnMut(&mut Canvas),
+    ) -> Vec<u32> {
+        self.record(width, height, scale, text, &mut paint);
+        let target = self.device.create_texture(&wgpu::TextureDescriptor {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            ..texture_desc(width, height, self.format)
+        });
+        let view = target.create_view(&Default::default());
+        let mut encoder = self.encode(&view, width, height);
+        let row = (width * 4).div_ceil(256) * 256;
+        let readback = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("limitless-ui readback"),
+            size: (row * height) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &target,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &readback,
+                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(height) },
+            },
+            wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        );
+        self.queue.submit([encoder.finish()]);
+        readback.map_async(wgpu::MapMode::Read, .., |r| r.expect("readback failed"));
+        self.device.poll(wgpu::PollType::wait_indefinitely()).expect("GPU poll failed");
+        let data = readback.get_mapped_range(..).expect("readback not mapped");
+        let bgra = self.format == wgpu::TextureFormat::Bgra8Unorm;
+        let mut out = Vec::with_capacity((width * height) as usize);
+        for y in 0..height as usize {
+            for p in data[y * row as usize..][..width as usize * 4].chunks_exact(4) {
+                let (r, b) = if bgra { (p[2], p[0]) } else { (p[0], p[2]) };
+                out.push((r as u32) << 16 | (p[1] as u32) << 8 | b as u32);
+            }
+        }
+        out
+    }
+
+    /// Copy new glyphs and textures to the GPU; free unused textures.
+    fn upload(&mut self) {
+        for ((x, y, w, h), coverage) in self.list.glyph_uploads.drain(..) {
+            self.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.atlas,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d { x, y, z: 0 },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &coverage,
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w), rows_per_image: Some(h) },
+                wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            );
+        }
+        let max = self.device.limits().max_texture_dimension_2d;
+        for up in self.list.uploads.drain(..) {
+            if up.width == 0 || up.height == 0 || up.width > max || up.height > max {
+                continue; // too big for this GPU: not drawn
+            }
+            let texture = self.device.create_texture(&texture_desc(up.width, up.height, wgpu::TextureFormat::Rgba8Unorm));
+            self.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &up.rgba,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(up.width * 4),
+                    rows_per_image: Some(up.height),
+                },
+                wgpu::Extent3d { width: up.width, height: up.height, depth_or_array_layers: 1 },
+            );
+            let view = texture.create_view(&Default::default());
+            let group = bind_group(&self.device, &self.layout, &self.globals, &self.atlas_view, &view);
+            self.textures.insert(up.key, (texture, group));
+        }
+        for key in self.list.evict(KEEP_FRAMES) {
+            self.textures.remove(&key);
+        }
+    }
+}
+
+fn texture_desc(width: u32, height: u32, format: wgpu::TextureFormat) -> wgpu::TextureDescriptor<'static> {
+    wgpu::TextureDescriptor {
+        label: Some("limitless-ui"),
+        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    }
+}
+
+fn bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    globals: &wgpu::Buffer,
+    atlas: &wgpu::TextureView,
+    image: &wgpu::TextureView,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("limitless-ui"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: globals.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(atlas) },
+            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(image) },
+        ],
+    })
+}
+
+/// The bytes of plain-old-data values (floats and integers only).
+fn as_bytes<T: Copy>(v: &[T]) -> &[u8] {
+    // SAFETY: only used with `f32` arrays and `Inst`, which is `repr(C)`
+    // with only 4-byte fields: no padding, every byte initialized.
+    unsafe { std::slice::from_raw_parts(v.as_ptr().cast(), std::mem::size_of_val(v)) }
+}
+
+#[cfg(test)]
+mod tests {
+    //! The GPU must draw what the CPU draws. Skipped (passing) where no
+    //! hardware GPU is available, e.g. on CI without one.
+
+    use super::*;
+    use crate::base::color::Color;
+    use crate::base::geometry::{Point, Rect, Size};
+    use crate::render::bitmap::Bitmap;
+    use crate::render::canvas::{Arc as Ring, ImageStyle, Paint};
+
+    const W: u32 = 320;
+    const H: u32 = 240;
+
+    fn font() -> Text {
+        Text::from_bytes(include_bytes!("../../../tests/fonts/DejaVuSans.ttf").to_vec()).unwrap()
+    }
+
+    /// Every GPU backend that works here.
+    fn gpus() -> Vec<(Backend, Gpu)> {
+        let all: Vec<(Backend, Gpu)> = [Backend::Vulkan, Backend::Metal, Backend::Dx12, Backend::Gl]
+            .into_iter()
+            .filter_map(|b| Gpu::headless(b).map_err(|e| eprintln!("{b}: {e}")).ok().map(|g| (b, g)))
+            .collect();
+        if all.is_empty() {
+            eprintln!("no GPU: skipping");
+        }
+        all
+    }
+
+    /// Draw `scene` on both and compare: (largest channel difference,
+    /// pixels differing by more than 8).
+    fn compare(gpu: &mut Gpu, scale: f32, scene: impl Fn(&mut Canvas)) -> (u32, usize) {
+        let text = font();
+        let got = gpu.render_offscreen(W, H, scale, &text, |c| scene(c));
+        let mut want = vec![0u32; (W * H) as usize];
+        scene(&mut Canvas::new(&mut want, W as usize, H as usize, scale, &text));
+        let mut worst = 0;
+        let mut bad = 0;
+        for (a, b) in got.iter().zip(&want) {
+            let d = [16, 8, 0].iter().map(|s| ((a >> s) & 0xFF).abs_diff((b >> s) & 0xFF)).max().unwrap();
+            worst = worst.max(d);
+            if d > 8 {
+                bad += 1;
+            }
+        }
+        (worst, bad)
+    }
+
+    fn check(name: &str, gpu: &mut Gpu, scene: impl Fn(&mut Canvas)) {
+        for scale in [1.0, 1.5] {
+            let (worst, bad) = compare(gpu, scale, &scene);
+            eprintln!("{name} at {scale}: {bad} pixels differ by more than 8, worst by {worst} ({})", gpu.name);
+            assert!(bad <= 4, "{name} at scale {scale}: {bad} pixels differ, worst by {worst}");
+        }
+    }
+
+    fn bg(c: &mut Canvas) {
+        c.clear(Color::rgb(0x202830));
+    }
+
+    #[test]
+    fn gpu_matches_cpu() {
+        for (backend, mut g) in gpus() {
+            eprintln!("-- {backend}");
+            scenes(&mut g);
+        }
+    }
+
+    fn scenes(g: &mut Gpu) {
+        let r = |x, y, w, h| Rect::new(Point::new(x, y), Size::new(w, h));
+        check("rects", g, |c| {
+            bg(c);
+            c.fill_rect(r(10.3, 10.6, 80.0, 30.2), Color::rgb(0xFF8800));
+            c.fill_rounded_rect(r(100.0, 10.0, 90.0, 50.0), 12.0, Color::rgba(0x3366FF, 180));
+            c.stroke_rounded_rect(r(200.0, 10.0, 100.0, 60.0), 10.0, 2.0, Color::rgb(0xFFFFFF));
+            c.with_opacity(0.5, |c| c.fill_rect(r(20.0, 50.0, 60.0, 60.0), Color::rgb(0x00FF00)));
+            c.with_clip(r(0.0, 80.0, 150.0, 40.0), |c| c.fill_rounded_rect(r(10.0, 70.0, 200.0, 80.0), 20.0, Color::rgb(0xAA00AA)));
+        });
+        check("arcs", g, |c| {
+            bg(c);
+            c.fill_circle(Point::new(40.0, 40.0), 25.0, Color::rgb(0xFF0000));
+            c.fill_arc(Ring::ring(Point::new(120.0, 50.0), 30.0, 6.0), Color::rgb(0x00FFAA));
+            c.fill_arc(Ring::stroke(Point::new(220.0, 60.0), 35.0, 8.0, 0.3, 4.0).with_round_caps(), Color::rgba(0xFFFF00, 200));
+            let slice = Ring { center: Point::new(80.0, 160.0), outer: 60.0, inner: 20.0, start: -1.0, sweep: 2.0, round_caps: false, inset: 3.0 };
+            c.fill_arc(slice, Color::rgb(0x8888FF));
+        });
+        check("lines and triangles", g, |c| {
+            bg(c);
+            c.stroke_line(Point::new(10.0, 10.0), Point::new(300.0, 200.0), 2.5, Color::rgb(0xFFFFFF));
+            c.stroke_line(Point::new(10.0, 200.0), Point::new(150.0, 20.0), 1.0, Color::rgb(0x00FF00));
+            c.fill_triangle(Point::new(200.0, 30.0), Point::new(300.0, 120.0), Point::new(180.0, 150.0), Color::rgb(0xFF00FF));
+        });
+        check("text", g, |c| {
+            bg(c);
+            c.draw_text("Hello, GPU! gjpqy 0123", Point::new(10.0, 10.0), 16.0, Color::rgb(0xFFFFFF));
+            c.draw_text("Smaller text", Point::new(10.4, 50.7), 11.0, Color::rgba(0xFFCC00, 200));
+        });
+        check("masks", g, |c| {
+            bg(c);
+            let paint = Paint::linear(Point::new(10.0, 0.0), Point::new(200.0, 0.0), Color::rgb(0xFF0000), Color::rgba(0x0000FF, 128));
+            c.fill_rounded_rect(r(10.0, 10.0, 190.0, 60.0), 8.0, paint);
+            c.fill_polygon(&[Point::new(20.0, 100.0), Point::new(120.0, 90.0), Point::new(80.0, 200.0)], Color::rgb(0x00FFFF));
+            let top = [Point::new(150.0, 150.0), Point::new(200.0, 100.0), Point::new(300.0, 130.0)];
+            c.fill_area(&top, &[Point::new(150.0, 220.0), Point::new(300.0, 220.0)], Color::rgba(0x88FF88, 160));
+            c.keyed(r(220.0, 20.0, 40.0, 40.0), 7u8, |c| {
+                c.fill_shape(r(220.0, 20.0, 40.0, 40.0), Color::rgb(0xFFFFFF), |p| (p.x - 240.0).hypot(p.y - 40.0) < 15.0)
+            });
+        });
+        let image = Bitmap::from_fn(64, 48, |x, y| Color { r: (x * 4) as u8, g: (y * 5) as u8, b: 128, a: if (x + y) % 7 == 0 { 80 } else { 255 } });
+        check("images", g, |c| {
+            bg(c);
+            c.draw_image(&image, r(10.0, 10.0, 64.0, 48.0), ImageStyle { smooth: false, ..ImageStyle::default() });
+            c.draw_image(&image, r(90.0, 10.0, 128.0, 96.0), ImageStyle::default());
+            c.draw_image(&image, r(230.0, 10.0, 30.0, 22.0), ImageStyle::default());
+            let style = ImageStyle { radius: 12.0, opacity: 0.7, ..ImageStyle::default() };
+            c.draw_image(&image, r(20.0, 120.0, 100.0, 80.0), style);
+        });
+    }
+}
+
+#[cfg(test)]
+mod timing {
+    use super::*;
+    use crate::prelude::*;
+
+    #[test]
+    #[ignore]
+    fn time_dashboard() {
+        let Ok(mut g) = Gpu::headless(Backend::Vulkan) else { return };
+        let text = Text::from_bytes(include_bytes!("../../../tests/fonts/DejaVuSans.ttf").to_vec()).unwrap();
+        let page = Stack::vertical().spacing(12.0).padding(16.0);
+        let toolbar = Flow::new().spacing(8.0);
+        for i in 0..12 { toolbar.add(&Button::new(format!("Action {i}"))); }
+        page.add(&toolbar);
+        let rows: Vec<[String; 3]> = (0..500).map(|i| [format!("row {i}"), format!("{}", i * 7), "ok".into()]).collect();
+        page.add(&Table::new(["Name", "Value", "Status"]).rows(rows));
+        page.layout(&text, Point::ZERO, Constraints::tight(Size::new(1920.0, 1080.0)));
+        let paint = |c: &mut Canvas| { c.clear(Color::rgb(0xffffff)); page.paint(c, &Input::default()); };
+        let _ = g.render_offscreen(1920, 1080, 1.0, &text, paint);
+        let t = std::time::Instant::now();
+        for _ in 0..20 { g.record(1920, 1080, 1.0, &text, &mut |c: &mut Canvas| paint(c)); }
+        let rec = t.elapsed() / 20;
+        let t = std::time::Instant::now();
+        for _ in 0..20 { let _ = g.render_offscreen(1920, 1080, 1.0, &text, paint); }
+        let full = t.elapsed() / 20;
+        let mut buf = vec![0u32; 1920 * 1080];
+        let t = std::time::Instant::now();
+        for _ in 0..20 { paint(&mut Canvas::new(&mut buf, 1920, 1080, 1.0, &text)); }
+        eprintln!("GPU record {rec:?}, GPU frame incl. 8MB readback {full:?}, CPU full frame {:?}", t.elapsed() / 20);
+    }
+}

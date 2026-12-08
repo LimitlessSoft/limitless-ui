@@ -1,13 +1,20 @@
 # GPU rendering backend
 
-How the whole app could pick, at startup, between today's CPU rasterizer and a GPU renderer.
-This is a design; the GPU renderer itself is not started. CPU stays the default and the reference.
+How the whole app picks, at startup, between the CPU rasterizer and a GPU renderer.
 
-**Done already** (branch `perf/dirty-regions-shapes`): every widget draws with plain-data primitives
-(`Arc`, `fill_circle`, `stroke_rounded_rect`, `fill_polygon`, `fill_area`, `Paint` gradients/checker/stripes);
-only icons still use `fill_shape` closures, inside `Canvas::keyed` with a cache key. `Canvas` can record
-instead of draw (`render/frame.rs` hashes each operation into screen tiles for partial redraws), and
-`Bitmap::content_hash` identifies images. The call counts in the table below are from before that work.
+**Status: built** (branch `gpu-backend`). What differs from the design below:
+- The switch is in `run(window, &[Backend::Vulkan, .., Backend::Cpu])`: an ordered list, first that works wins,
+  not a `Window::backend(..)` option. `LIMITLESS_UI_BACKEND=gl,cpu` overrides it.
+- Backends are named one by one (`Vulkan`, `Metal`, `Dx12`, `Gl`, `Cpu`) instead of `Gpu`/`Auto`.
+- `Canvas` has a display-list mode (`render/list.rs`) next to its pixel and record modes, instead of a separate CPU
+  executor; widgets did not change.
+- Gradients, checker/stripes, polygons, chart areas and closure drawing (icons via `keyed`) are rasterized once on the
+  CPU into small textures, cached by the same key the partial redraws use. Everything else is drawn by `gpu/shader.wgsl`
+  with the CPU's coverage math, so both match within 1-2 color levels (test in `gpu/mod.rs`).
+- Images are sampled in the shader like the CPU does (bilinear plus averaging when shrinking); no mipmaps.
+- Not done yet: switching a window to the CPU when the GPU device is lost at runtime; a GPU job in CI.
+- OpenGL could not be checked on the development machine (NVIDIA driver on Wayland): it fails there and the next
+  backend is used.
 
 ## 1. Library: wgpu
 
