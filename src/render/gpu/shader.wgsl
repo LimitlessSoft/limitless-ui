@@ -9,10 +9,13 @@ struct Globals {
 };
 
 @group(0) @binding(0) var<uniform> globals: Globals;
-// Glyph coverage, one byte per pixel.
-@group(0) @binding(1) var atlas: texture_2d<f32>;
-// The instance's image or mask, premultiplied RGBA.
-@group(0) @binding(2) var image: texture_2d<f32>;
+// The draw's one texture: the glyph atlas (one byte of coverage per pixel)
+// for glyphs and plain shapes, else the image or mask (premultiplied RGBA).
+// One texture, not two: wgpu (31) on OpenGL contexts older than 4.2 that
+// offer compute shaders (NVIDIA's 3.3 context) binds every texture to unit
+// 0, so a second one would read the first. (It likewise binds every
+// uniform buffer to binding point 0: keep to one.)
+@group(0) @binding(1) var image: texture_2d<f32>;
 
 struct Inst {
     @location(0) rect: vec4<f32>,
@@ -300,7 +303,7 @@ fn fs(in: Varying) -> @location(0) vec4<f32> {
         }
         case 7u: { // GLYPH
             let t = vec2<i32>(in.p.xy) + vec2<i32>(floor(c - in.p.zw));
-            cov = textureLoad(atlas, t, 0).r;
+            cov = textureLoad(image, t, 0).r;
         }
         case 8u: { // AREA
             return area_color(c, in);

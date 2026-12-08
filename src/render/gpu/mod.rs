@@ -30,8 +30,7 @@ pub(crate) struct Gpu {
     layout: wgpu::BindGroupLayout,
     globals: wgpu::Buffer,
     atlas: wgpu::Texture,
-    atlas_view: wgpu::TextureView,
-    /// Bind group for commands without an image (a 1x1 stand-in).
+    /// Bind group for commands without an image: the glyph atlas.
     plain: wgpu::BindGroup,
     textures: HashMap<TexKey, (wgpu::Texture, wgpu::BindGroup)>,
     instances: wgpu::Buffer,
@@ -61,6 +60,14 @@ fn backends(b: Backend) -> wgpu::Backends {
     }
 }
 
+/// wgpu's default instance flags, minus checks of indirect draws: we make
+/// none, and on OpenGL contexts without compute shaders in GLSL (NVIDIA's
+/// GL 3.3 core context) setting those checks up fails, losing the device
+/// as it is created ("Parent device is lost").
+fn instance_flags(flags: wgpu::InstanceFlags) -> wgpu::InstanceFlags {
+    flags - wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL
+}
+
 impl Gpu {
     /// Set up `backend` for drawing into `window`, or say why it can't.
     pub(crate) fn new(
@@ -74,6 +81,7 @@ impl Gpu {
         }
         let mut desc = wgpu::InstanceDescriptor::new_with_display_handle(Box::new(display));
         desc.backends = flags;
+        desc.flags = instance_flags(desc.flags);
         let instance = wgpu::Instance::new(desc);
         let surface = instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
@@ -119,6 +127,7 @@ impl Gpu {
         }
         let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
         desc.backends = flags;
+        desc.flags = instance_flags(desc.flags);
         let instance = wgpu::Instance::new(desc);
         let adapter = pollster::block_on(instance.request_adapter(&Default::default())).map_err(|e| e.to_string())?;
         let info = adapter.get_info();
@@ -181,7 +190,6 @@ impl Gpu {
                     count: None,
                 },
                 texture_entry(1),
-                texture_entry(2),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -235,8 +243,7 @@ impl Gpu {
         });
         let atlas = device.create_texture(&texture_desc(ATLAS, ATLAS, wgpu::TextureFormat::R8Unorm));
         let atlas_view = atlas.create_view(&Default::default());
-        let blank = device.create_texture(&texture_desc(1, 1, wgpu::TextureFormat::Rgba8Unorm));
-        let plain = bind_group(&device, &layout, &globals, &atlas_view, &blank.create_view(&Default::default()));
+        let plain = bind_group(&device, &layout, &globals, &atlas_view);
         let instances = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("limitless-ui instances"),
             size: 4096 * std::mem::size_of::<Inst>() as u64,
@@ -253,7 +260,6 @@ impl Gpu {
             layout,
             globals,
             atlas,
-            atlas_view,
             plain,
             textures: HashMap::new(),
             instances,
@@ -519,7 +525,7 @@ impl Gpu {
                 wgpu::Extent3d { width: up.width, height: up.height, depth_or_array_layers: 1 },
             );
             let view = texture.create_view(&Default::default());
-            let group = bind_group(&self.device, &self.layout, &self.globals, &self.atlas_view, &view);
+            let group = bind_group(&self.device, &self.layout, &self.globals, &view);
             self.textures.insert(up.key, (texture, group));
         }
         for key in self.list.evict(KEEP_FRAMES, TEXTURE_BUDGET) {
@@ -546,16 +552,14 @@ fn bind_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     globals: &wgpu::Buffer,
-    atlas: &wgpu::TextureView,
-    image: &wgpu::TextureView,
+    texture: &wgpu::TextureView,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("limitless-ui"),
         layout,
         entries: &[
             wgpu::BindGroupEntry { binding: 0, resource: globals.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(atlas) },
-            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(image) },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(texture) },
         ],
     })
 }
