@@ -25,7 +25,7 @@ env:
 jobs:
   compare:
     name: Compare ${{ matrix.suite }}
-    runs-on: limitless-runners
+    runs-on: limitless-public
     continue-on-error: true
     strategy:
       fail-fast: false

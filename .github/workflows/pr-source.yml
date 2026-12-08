@@ -9,7 +9,7 @@ on:
 jobs:
   from-develop:
     name: from-develop
-    runs-on: limitless-runners
+    runs-on: limitless-public
     steps:
       - name: Only develop may be merged into master
         env:
