@@ -3,6 +3,10 @@ name: Tests
 on:
   pull_request:
     branches: [develop, master]
+  # Also after merges: checks the merged result and fills the build cache
+  # that PRs into these branches restore from.
+  push:
+    branches: [develop, master]
   workflow_dispatch:
 
 concurrency:
@@ -24,6 +28,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # Only develop/master runs save; PRs restore from their base branch.
+          save-if: ${{ github.event_name != 'pull_request' }}
       - uses: taiki-e/install-action@nextest
       - run: cargo nextest archive --workspace --archive-file nextest.tar.zst
       - uses: actions/upload-artifact@v4
@@ -62,6 +70,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # Only develop/master runs save; PRs restore from their base branch.
+          save-if: ${{ github.event_name != 'pull_request' }}
       - run: cargo test --workspace --doc
 
   features:
@@ -70,6 +82,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # Only develop/master runs save; PRs restore from their base branch.
+          save-if: ${{ github.event_name != 'pull_request' }}
       - run: cargo test --features png --lib
 
   demos:
@@ -78,6 +94,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # Only develop/master runs save; PRs restore from their base branch.
+          save-if: ${{ github.event_name != 'pull_request' }}
       - run: cargo build --examples --benches
 
   # Not required yet: the code isn't rustfmt-clean and has clippy errors.
@@ -102,6 +122,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # Only develop/master runs save; PRs restore from their base branch.
+          save-if: ${{ github.event_name != 'pull_request' }}
       - run: cargo clippy --workspace --all-targets -- -D warnings
 
   # Single required status check for branch protection.

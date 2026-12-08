@@ -42,6 +42,13 @@ jobs:
           path: base
 
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: bench
+          # Both checkouts build into one target dir next to them.
+          workspaces: pr -> ../target
+          # Only develop/master runs save; PRs restore from their base branch.
+          save-if: ${{ github.event_name != 'pull_request' }}
 
       # The base may not have this benchmark yet (or any benchmarks); then
       # there is nothing to compare against and the PR numbers stand alone.

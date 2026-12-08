@@ -98,7 +98,12 @@ and return `Some(self)` from `Widget::as_container()`.
 CI runs on our own **ci-runners** host machines (self-hosted runners), not GitHub-hosted runners.
 Jobs use `runs-on: limitless-runners`.
 
-**Tests** (`.github/workflows/tests.yml`) run on every PR into `develop` or `master`:
+Builds are cached with `Swatinem/rust-cache`. Only runs on `develop` and `master` save the
+cache; PRs restore from their base branch (or `master`) and never save, so they can't push
+out the good caches. Benchmarks share one cache (`shared-key: bench`), filled by the nightly run.
+
+**Tests** (`.github/workflows/tests.yml`) run on every PR into `develop` or `master`, and on
+pushes to them (to check the merged result and fill the cache):
 
 - **Build tests**: compiles the tests once with `cargo nextest archive`.
 - **Tests (shard 1–4)**: four runners each run a quarter of the prebuilt tests
