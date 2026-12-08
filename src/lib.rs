@@ -37,11 +37,11 @@ pub mod prelude {
     };
     pub use crate::ui::modifiers::{self, Modifiers};
     pub use crate::ui::widgets::{
-        Accordion, Axis, Button, Candle, Chart, CheckBox, ComboBox, Dialog, Dock, DockPanel, Flow,
-        Grid, IconPosition, Image, ImageFit, Label, ListView, Menu, MenuItem, NumberBox, Panel,
-        ProgressBar, RadioGroup, ScrollView, SelectionMode, Separator, Series, Slider, SortOrder,
-        Stack, Switch, SwitchSide, TabPanel, Table, TextArea, TextBox, Toast, ToastKind, Tooltip,
-        TreeId, TreeItem, TreeView,
+        Accordion, Axis, Button, Candle, CellKind, CellStyle, Chart, CheckBox, ComboBox, Dialog,
+        Dock, DockPanel, Editor, Flow, Grid, IconPosition, Image, ImageFit, Label, ListView, Menu,
+        MenuItem, NumberBox, Panel, ProgressBar, RadioGroup, ScrollView, SelectionMode,
+        SelectionUnit, Separator, Series, Slider, SortOrder, Stack, Switch, SwitchSide, TabPanel,
+        Table, TextArea, TextBox, Toast, ToastKind, Tooltip, TreeId, TreeItem, TreeView,
     };
     pub use crate::ui::window::{run, show, Window, WindowIcon, WindowRef};
 }

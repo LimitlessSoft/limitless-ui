@@ -303,6 +303,22 @@ impl Rows {
         self.0.reveal.set(Some(i));
     }
 
+    /// Scroll sideways just enough to show content `left..right` (measured
+    /// from the content's left edge). Uses the last layout's view.
+    pub fn reveal_x(&self, left: f32, right: f32) {
+        let s = &self.0;
+        let w = self.view().w;
+        let x = s.scroll_x.get();
+        let x = if right - left > w || left < x {
+            left
+        } else if right > x + w {
+            right - w
+        } else {
+            x
+        };
+        s.scroll_x.set(x.clamp(0.0, self.max_x()));
+    }
+
     /// The row at `p`, if `p` is over one.
     pub fn row_at(&self, p: Point) -> Option<usize> {
         let view = self.view();
@@ -456,7 +472,7 @@ impl Rows {
     }
 
     /// Rows PageUp/PageDown move: one view's worth, less one, at least one.
-    fn page(&self) -> usize {
+    pub fn page(&self) -> usize {
         let h = self.row_h();
         if h <= 0.0 {
             return 1;
