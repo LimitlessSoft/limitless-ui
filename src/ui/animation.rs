@@ -28,6 +28,13 @@ pub fn ease_out(t: f32) -> f32 {
 thread_local! {
     /// The time the frame being drawn is drawn at; `None` between frames.
     static FRAME_TIME: Cell<Option<Instant>> = const { Cell::new(None) };
+    static FRAMES: Cell<u64> = const { Cell::new(0) };
+}
+
+/// How many frames have been drawn so far, all windows together. Sample it
+/// twice to get frames per second.
+pub fn frames_drawn() -> u64 {
+    FRAMES.with(|f| f.get())
 }
 
 /// The current time for animations. While a frame is drawn it stays fixed
@@ -40,6 +47,7 @@ pub fn now() -> Instant {
 /// Fix `now()` at `at` until `end_frame`.
 pub(crate) fn begin_frame(at: Instant) {
     FRAME_TIME.with(|t| t.set(Some(at)));
+    FRAMES.with(|f| f.set(f.get() + 1));
 }
 
 pub(crate) fn end_frame() {

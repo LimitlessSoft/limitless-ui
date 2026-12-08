@@ -437,6 +437,16 @@ fn cpu_ticks() -> Option<(u64, u64)> {
 /// widgets to a panel and returns its own code.
 type Variant = (&'static str, fn(&Panel) -> &'static str);
 
+thread_local! {
+    /// Timers of the example on screen, stopped when another is picked.
+    static PAGE_TIMERS: std::cell::RefCell<Vec<Timer>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Keep `timer` running only while its example is shown.
+fn page_timer(timer: Timer) {
+    PAGE_TIMERS.with(|t| t.borrow_mut().push(timer));
+}
+
 /// The code view used for every example.
 fn code_area() -> TextArea {
     TextArea::new().syntax(Syntax::rust())
@@ -473,6 +483,7 @@ fn example_button(
         }
         preview.clear();
         code.clear();
+        PAGE_TIMERS.with(|t| t.borrow_mut().drain(..).for_each(|t| t.stop()));
         if let [(_, build)] = variants {
             // The example scrolls when it is taller than the preview.
             let (host, panel) = (Panel::new().surface(), Panel::new());

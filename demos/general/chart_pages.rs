@@ -3,6 +3,7 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use limitless_ui::prelude::*;
 
@@ -19,6 +20,7 @@ pub const CHART_PAGES: &[(&str, Icon, &[Variant])] = &[
     ("Gauge", Icon::Loader, GAUGE),
     ("Heatmap", Icon::Table, HEATMAP),
     ("Line Chart", Icon::LineChart, LINES),
+    ("Live Chart", Icon::Sparkline, LIVE),
     ("Pie Chart", Icon::PieChart, PIE),
     ("Radar Chart", Icon::RadarChart, RADAR),
     ("Scatter Chart", Icon::ScatterChart, SCATTER),
@@ -1581,4 +1583,98 @@ for speed in [50.0, 130.0, 200.0] {
 }
 panel.add_at(&gauge, 16.0, 16.0);
 panel.add_at(&buttons, 16.0, 248.0);"#
+}
+
+// ---------------------------------------------------------------- Live
+
+const LIVE: &[Variant] = &[("Live", live)];
+
+/// Three signals scrolling past, updated as often as picked, with the
+/// frames per second actually drawn and the renderer drawing them.
+fn live(panel: &Panel) -> &'static str {
+    const POINTS: usize = 240;
+    let chart = chart()
+        .width(Sizing::Fixed(720.0))
+        .y_min(-1.6)
+        .y_max(1.6)
+        .y_format(|v| format!("{v:.1}"))
+        .legend(true);
+    let fps = Label::new("FPS: …");
+    let rates: [(&str, u64); 4] = [("60 updates/s", 16), ("120 updates/s", 8), ("250 updates/s", 4), ("As fast as possible", 1)];
+    let rate = ComboBox::new(rates.iter().map(|(name, _)| *name)).selected(0);
+    let bar = Stack::horizontal().spacing(12.0);
+    bar.add(&rate);
+    bar.add(&fps);
+    panel.add_at(&bar, 16.0, 16.0);
+    panel.add_at(&chart, 16.0, 64.0);
+
+    // The signals: a sine, a faster one with a wobble, and noise.
+    let t = Rc::new(Cell::new(0u64));
+    let update = {
+        let (chart, t) = (chart.clone(), t.clone());
+        move || {
+            let start = t.get();
+            t.set(start + 1);
+            let at = |i: usize| (start + i as u64) as f32 * 0.05;
+            let noise = |i: usize| {
+                let mut x = (start + i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+                x ^= x >> 29;
+                (x % 1000) as f32 / 1000.0 - 0.5
+            };
+            let wave: Vec<f32> = (0..POINTS).map(|i| at(i).sin()).collect();
+            let fast: Vec<f32> = (0..POINTS).map(|i| (at(i) * 3.1).sin() * 0.6 + (at(i) * 0.4).cos() * 0.3).collect();
+            let rough: Vec<f32> = (0..POINTS).map(|i| noise(i) * 0.8 - 1.0).collect();
+            chart.clear_series();
+            chart.add_series(Series::line("Sine", wave));
+            chart.add_series(Series::line("Wobble", fast));
+            chart.add_series(Series::area("Noise", rough));
+        }
+    };
+    update();
+    let ticker = Rc::new(std::cell::RefCell::new(None::<Timer>));
+    let start_ticker = {
+        let ticker = ticker.clone();
+        move |ms: u64| {
+            if let Some(old) = ticker.borrow_mut().take() {
+                old.stop();
+            }
+            let timer = every(Duration::from_millis(ms), update.clone());
+            super::page_timer(timer.clone());
+            *ticker.borrow_mut() = Some(timer);
+        }
+    };
+    start_ticker(rates[0].1);
+    rate.on_change(move |combo| {
+        if let Some(i) = combo.selected_index() {
+            start_ticker(rates[i].1);
+        }
+    });
+
+    // Frames drawn over the last half second.
+    let mut last = (Instant::now(), frames_drawn());
+    super::page_timer(every(Duration::from_millis(500), move || {
+        let (now, frames) = (Instant::now(), frames_drawn());
+        let per_second = (frames - last.1) as f32 / (now - last.0).as_secs_f32();
+        last = (now, frames);
+        let backend = active_backend().map_or("…".to_string(), |b| b.to_string());
+        fps.set_text(format!("{per_second:.0} FPS · {backend}"));
+    }));
+
+    r#"// Redraw the series on a timer; count frames to show FPS.
+let chart = Chart::new().width(Sizing::Fixed(720.0)).height(Sizing::Fixed(300.0)).y_min(-1.6).y_max(1.6);
+let fps = Label::new("FPS: …");
+let mut t = 0u64;
+every(Duration::from_millis(16), move || {
+    t += 1;
+    let wave: Vec<f32> = (0..240).map(|i| ((t + i) as f32 * 0.05).sin()).collect();
+    chart.clear_series();
+    chart.add_series(Series::line("Sine", wave));
+});
+let mut last = (Instant::now(), frames_drawn());
+every(Duration::from_millis(500), move || {
+    let (now, frames) = (Instant::now(), frames_drawn());
+    let per_second = (frames - last.1) as f32 / (now - last.0).as_secs_f32();
+    last = (now, frames);
+    fps.set_text(format!("{per_second:.0} FPS"));
+});"#
 }
