@@ -93,6 +93,7 @@ pub enum Key {
     Backspace,
     Delete,
     Enter,
+    /// Also Shift+Tab and Ctrl+Tab: check `modifiers::current()`.
     Tab,
     Escape,
     Left,
@@ -101,6 +102,10 @@ pub enum Key {
     Down,
     Home,
     End,
+    PageUp,
+    PageDown,
+    /// Ctrl+A (Command+A on macOS).
+    SelectAll,
 }
 
 /// Follows the pointer during a drag: called with its position on every
@@ -239,8 +244,20 @@ pub trait Widget: WidgetClone {
         true
     }
 
-    /// A key was pressed while this widget has focus.
-    fn key(&self, _key: &Key) {}
+    /// A key was pressed while this widget has focus. Return true if you
+    /// used it; the window acts on keys nobody used (Escape drops focus,
+    /// Tab moves it).
+    fn key(&self, _key: &Key) -> bool {
+        false
+    }
+
+    /// Focus moved away from this widget (to another one, or to none).
+    fn blur(&self) {}
+
+    /// Whether Tab can move focus to this widget.
+    fn focusable(&self) -> bool {
+        false
+    }
 
     /// Containers return `Some(self)`.
     fn as_container(&self) -> Option<&dyn Container> {

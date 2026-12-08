@@ -278,10 +278,10 @@ impl Widget for RadioGroup {
         }));
     }
 
-    fn key(&self, key: &Key) {
+    fn key(&self, key: &Key) -> bool {
         let len = self.len();
         if len == 0 {
-            return;
+            return false;
         }
         let next = match (key, self.selected_index()) {
             (Key::Text(s), None) if s == " " => 0,
@@ -291,9 +291,14 @@ impl Widget for RadioGroup {
             (Key::Up | Key::Left, Some(i)) => (i + len - 1) % len,
             (Key::Home, _) => 0,
             (Key::End, _) => len - 1,
-            _ => return,
+            _ => return false,
         };
         self.set_selected(next);
+        true
+    }
+
+    fn focusable(&self) -> bool {
+        true
     }
 }
 

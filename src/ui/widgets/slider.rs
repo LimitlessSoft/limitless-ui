@@ -295,15 +295,20 @@ impl Widget for Slider {
         Some(Box::new(move |p| slider.set_value(slider.value_at(p))))
     }
 
-    fn key(&self, key: &Key) {
+    fn key(&self, key: &Key) -> bool {
         let step = self.key_step();
         match key {
             Key::Left | Key::Down => self.set_value(self.get() - step),
             Key::Right | Key::Up => self.set_value(self.get() + step),
             Key::Home => self.set_value(self.min()),
             Key::End => self.set_value(self.max()),
-            _ => {}
+            _ => return false,
         }
+        true
+    }
+
+    fn focusable(&self) -> bool {
+        true
     }
 }
 

@@ -156,13 +156,17 @@ impl Children {
 
     /// Offer a wheel turn to each child until one scrolls.
     pub fn scroll(&self, at: Point, delta: f32) -> bool {
-        let mut done = false;
-        self.for_each(|child| {
-            if !done {
-                done = child.scroll(at, delta);
-            }
-        });
-        done
+        // Go through a copy of the list, not a borrow of it: scrolling may
+        // run handlers (e.g. a `NumberBox`'s `on_change`) that change it.
+        let children: Vec<Box<dyn Widget>> = self
+            .0
+            .list
+            .borrow()
+            .iter()
+            .filter(|c| c.is_visible())
+            .map(|c| c.clone_box())
+            .collect();
+        children.iter().any(|child| child.scroll(at, delta))
     }
 
     /// The first child that wants a particular pointer shape at `at`.

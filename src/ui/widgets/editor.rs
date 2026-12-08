@@ -7,6 +7,7 @@ use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
 use crate::ui::syntax::{Span, Syntax};
+use crate::ui::modifiers;
 use crate::ui::theme;
 use crate::ui::widget::{Constraints, Key, WidgetBase};
 
@@ -109,11 +110,13 @@ impl Editor {
 
     // ---- editing ----
 
-    pub(crate) fn key(&self, key: &Key) {
+    /// Returns whether the key was used. A multi-line editor keeps Tab
+    /// (inserting spaces) unless Ctrl is held, so Ctrl+Tab leaves it.
+    pub(crate) fn key(&self, key: &Key) -> bool {
         let changed = match key {
             Key::Text(s) => self.insert(&self.clean(s)),
             Key::Enter if self.multiline => self.insert("\n"),
-            Key::Tab if self.multiline => self.insert("    "),
+            Key::Tab if self.multiline && !modifiers::current().ctrl => self.insert("    "),
             Key::Backspace => self.remove(self.prev_stop(), self.caret.get()),
             Key::Delete => self.remove(self.caret.get(), self.next_stop()),
             Key::Left => self.move_to(self.prev_stop()),
@@ -122,11 +125,12 @@ impl Editor {
             Key::End => self.move_to(self.line_end()),
             Key::Up => self.move_to(self.vertical(-1)),
             Key::Down => self.move_to(self.vertical(1)),
-            _ => false,
+            _ => return false,
         };
         if changed {
             self.changed();
         }
+        true
     }
 
     /// Drop characters this editor can't hold (newlines in a one-line box).

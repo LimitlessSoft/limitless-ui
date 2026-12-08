@@ -231,19 +231,27 @@ impl Widget for ListView {
         self.rect().contains(at) && self.0.rows.wheel(delta)
     }
 
-    fn key(&self, key: &Key) {
+    fn key(&self, key: &Key) -> bool {
         match key {
             Key::Enter => {
                 if let Some(i) = self.current() {
                     self.fire_activate(i);
                 }
             }
-            _ => {
-                if self.0.rows.key(key) == Some(true) {
-                    self.fire_select();
+            _ => match self.0.rows.key(key) {
+                Some(changed) => {
+                    if changed {
+                        self.fire_select();
+                    }
                 }
-            }
+                None => return false,
+            },
         }
+        true
+    }
+
+    fn focusable(&self) -> bool {
+        true
     }
 }
 

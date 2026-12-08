@@ -1,5 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
+use std::time::Duration;
 
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
@@ -8,6 +9,7 @@ use crate::render::text::Text;
 use crate::ui::animation::request_frame;
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
+use crate::ui::timer::{self, Timer};
 use crate::ui::widget::{Action, Constraints, Input, Key, Widget, WidgetBase};
 use crate::ui::window::{Layer, Window, WindowRef};
 
@@ -31,6 +33,9 @@ const MIN_WIDTH: f32 = 160.0;
 /// Space kept between a menu and the window's edges, and the gap between
 /// a menu and the widget it opens below.
 const MARGIN: f32 = 2.0;
+/// How long the pointer rests on an item before its submenu opens (or the
+/// open one closes).
+const HOVER_DELAY: Duration = Duration::from_millis(250);
 
 type ActionFn = Rc<RefCell<dyn FnMut()>>;
 
@@ -174,6 +179,8 @@ struct Inner {
     rows: RefCell<Vec<Rect>>,
     /// Pointer position last seen in `paint`, to react only when it moves.
     last_mouse: Cell<Option<Point>>,
+    /// Opens or closes a submenu once the pointer has rested on an item.
+    hover_timer: RefCell<Option<Timer>>,
     text_height: Cell<f32>,
 }
 
@@ -195,6 +202,7 @@ impl Menu {
             child: RefCell::new(None),
             rows: RefCell::new(Vec::new()),
             last_mouse: Cell::new(None),
+            hover_timer: RefCell::new(None),
             text_height: Cell::new(0.0),
         }))
     }
@@ -309,6 +317,7 @@ impl Menu {
         self.0.child.borrow_mut().take();
         self.0.rows.borrow_mut().clear();
         self.0.last_mouse.set(None);
+        self.cancel_hover();
     }
 
     fn open_root(&self, window: &Window, placement: Placement) {
@@ -396,6 +405,115 @@ impl Menu {
     fn entry_at(&self, p: Point) -> Option<usize> {
         self.0.rows.borrow().iter().position(|r| r.contains(p))
     }
+
+    /// The pointer is at `at` over this menu (`None`: not over it).
+    ///
+    /// The item under it is highlighted right away, but its submenu opens
+    /// (or another one closes) only once the pointer has rested for
+    /// `HOVER_DELAY`. While the pointer heads for the open submenu, across
+    /// other items, nothing changes until it stops.
+    fn pointer_at(&self, at: Option<Point>) {
+        let Some(at) = at else {
+            // Gone (perhaps into the submenu): open or close nothing.
+            self.cancel_hover();
+            self.0.last_mouse.set(None);
+            return;
+        };
+        // React only when it moves, so it does not undo the arrow keys.
+        let prev = self.0.last_mouse.replace(Some(at));
+        if prev == Some(at) {
+            return;
+        }
+        let Some(i) = self.entry_at(at) else {
+            return;
+        };
+        if !self.aiming_at_submenu(prev, at) {
+            // Still on the same item, already waiting: keep waiting.
+            let waiting = self.0.hover_timer.borrow().is_some();
+            if waiting && self.0.highlighted.get() == Some(i) {
+                return;
+            }
+            let entries = self.0.entries.borrow();
+            if entries[i].pickable() {
+                self.0.highlighted.set(Some(i));
+            } else if !matches!(entries[i], Entry::Separator) {
+                self.0.highlighted.set(None);
+            }
+            let sub = entries[i].item().and_then(|item| item.submenu.clone());
+            drop(entries);
+            let open = self.open_child();
+            if let (Some(sub), Some(open)) = (sub, open) {
+                if Rc::ptr_eq(&sub.0, &open.0) {
+                    self.cancel_hover();
+                    return;
+                }
+            }
+        }
+        let weak = Rc::downgrade(&self.0);
+        let timer = timer::after(HOVER_DELAY, move || {
+            if let Some(inner) = weak.upgrade() {
+                Menu(inner).settle();
+            }
+        });
+        if let Some(old) = self.0.hover_timer.replace(Some(timer)) {
+            old.stop();
+        }
+    }
+
+    fn cancel_hover(&self) {
+        if let Some(timer) = self.0.hover_timer.take() {
+            timer.stop();
+        }
+    }
+
+    /// The pointer rested: act on the item under it.
+    fn settle(&self) {
+        self.0.hover_timer.take();
+        let Some(i) = self.0.last_mouse.get().and_then(|p| self.entry_at(p)) else {
+            return;
+        };
+        if !self.is_open() {
+            return;
+        }
+        let entries = self.0.entries.borrow();
+        let pickable = entries[i].pickable();
+        let has_sub = entries[i].item().is_some_and(|i| i.submenu.is_some());
+        let separator = matches!(entries[i], Entry::Separator);
+        drop(entries);
+        if pickable {
+            self.0.highlighted.set(Some(i));
+            if has_sub {
+                self.open_submenu(i);
+            } else {
+                self.close_submenu();
+            }
+        } else if !separator {
+            self.0.highlighted.set(None);
+            self.close_submenu();
+        }
+    }
+
+    /// Whether the pointer, moving from `from` to `to`, is heading for the
+    /// open submenu: `to` is inside the triangle between `from` and the
+    /// submenu's near edge.
+    fn aiming_at_submenu(&self, from: Option<Point>, to: Point) -> bool {
+        let (Some(from), Some(sub)) = (from, self.open_child()) else {
+            return false;
+        };
+        let sub = sub.rect();
+        let x = if sub.x >= from.x { sub.x } else { sub.x + sub.w };
+        let (a, b) = (Point::new(x, sub.y), Point::new(x, sub.y + sub.h));
+        in_triangle(to, from, a, b)
+    }
+}
+
+/// Whether `p` is inside (or on the edge of) the triangle `a`, `b`, `c`.
+fn in_triangle(p: Point, a: Point, b: Point, c: Point) -> bool {
+    let side = |a: Point, b: Point| (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+    let (d1, d2, d3) = (side(a, b), side(b, c), side(c, a));
+    let neg = d1 < 0.0 || d2 < 0.0 || d3 < 0.0;
+    let pos = d1 > 0.0 || d2 > 0.0 || d3 > 0.0;
+    !(neg && pos)
 }
 
 impl Widget for Menu {
@@ -466,28 +584,7 @@ impl Widget for Menu {
         if rect.w <= 0.0 || rect.h <= 0.0 {
             return;
         }
-        // Follow the pointer, but only when it moves, so it does not undo
-        // the arrow keys.
-        if let Some(m) = input.mouse.filter(|&m| self.0.last_mouse.get() != Some(m)) {
-            self.0.last_mouse.set(Some(m));
-            if let Some(i) = self.entry_at(m) {
-                let entries = self.0.entries.borrow();
-                let pickable = entries[i].pickable();
-                let has_sub = entries[i].item().is_some_and(|i| i.submenu.is_some());
-                drop(entries);
-                if pickable {
-                    self.0.highlighted.set(Some(i));
-                    if has_sub {
-                        self.open_submenu(i);
-                    } else {
-                        self.close_submenu();
-                    }
-                } else if !matches!(self.0.entries.borrow()[i], Entry::Separator) {
-                    self.0.highlighted.set(None);
-                    self.close_submenu();
-                }
-            }
-        }
+        self.pointer_at(input.mouse);
 
         canvas.fill_rounded_rect(
             Rect::new(Point::new(rect.x, rect.y + 2.0), Size::new(rect.w, rect.h)),
@@ -558,7 +655,8 @@ impl Widget for Menu {
         }
     }
 
-    fn key(&self, key: &Key) {
+    fn key(&self, key: &Key) -> bool {
+        self.cancel_hover();
         let highlighted = self.0.highlighted.get();
         match key {
             Key::Down | Key::Up => {
@@ -586,8 +684,9 @@ impl Widget for Menu {
             }
             Key::Left if self.parent().is_some() => self.close(),
             Key::Escape => self.close(),
-            _ => {}
+            _ => return false,
         }
+        true
     }
 }
 
@@ -720,6 +819,60 @@ mod tests {
             crate::ui::window::PressTarget::Blocked
         ));
         assert!(!menu.is_open());
+    }
+
+    #[test]
+    fn submenus_open_after_a_hover_delay_and_survive_aiming() {
+        use std::time::Instant;
+        let Ok(text) = Text::load_default() else { return };
+        let window = Window::new("test");
+        let sub = Menu::new()
+            .item(MenuItem::new("x"))
+            .item(MenuItem::new("y"))
+            .item(MenuItem::new("z"));
+        let menu = Menu::new()
+            .item(MenuItem::new("A"))
+            .item(MenuItem::new("More").submenu(sub.clone()))
+            .item(MenuItem::new("B"));
+        menu.open_at(&window, Point::new(5.0, 5.0));
+        let loose = Constraints::loose(Size::new(800.0, 600.0));
+        menu.layout(&text, Point::ZERO, loose);
+        let rows = menu.0.rows.borrow().clone();
+        let center = |r: Rect| Point::new(r.x + r.w / 2.0, r.y + r.h / 2.0);
+        let later = || timer::run_due(Instant::now() + Duration::from_secs(1));
+
+        // Hovering highlights at once, but the submenu waits.
+        menu.pointer_at(Some(center(rows[1])));
+        assert_eq!(menu.highlighted(), Some(1));
+        assert!(!sub.is_open());
+        later();
+        assert!(sub.is_open());
+        sub.layout(&text, Point::ZERO, loose);
+
+        // Leaving before the delay cancels it.
+        menu.pointer_at(Some(center(rows[0])));
+        menu.pointer_at(None);
+        later();
+        assert!(sub.is_open());
+
+        // Heading for the submenu across "B" changes nothing...
+        menu.pointer_at(Some(center(rows[1])));
+        let r = menu.rect();
+        menu.pointer_at(Some(Point::new(r.x + r.w - PAD - 2.0, center(rows[2]).y)));
+        assert_eq!(menu.highlighted(), Some(1));
+        assert!(sub.is_open());
+        // ...unless the pointer stops there.
+        later();
+        assert_eq!(menu.highlighted(), Some(2));
+        assert!(!sub.is_open());
+    }
+
+    #[test]
+    fn triangle_test() {
+        let (a, b, c) = (Point::new(0.0, 0.0), Point::new(10.0, -10.0), Point::new(10.0, 10.0));
+        assert!(in_triangle(Point::new(5.0, 2.0), a, b, c));
+        assert!(!in_triangle(Point::new(5.0, 8.0), a, b, c));
+        assert!(!in_triangle(Point::new(-1.0, 0.0), a, b, c));
     }
 
     #[test]

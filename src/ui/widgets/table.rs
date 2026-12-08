@@ -527,7 +527,7 @@ impl Widget for Table {
         self.rect().contains(at) && self.0.rows.wheel(delta)
     }
 
-    fn key(&self, key: &Key) {
+    fn key(&self, key: &Key) -> bool {
         match key {
             Key::Enter => {
                 let sel = self.0.rows.sel();
@@ -535,12 +535,20 @@ impl Widget for Table {
                     self.fire_activate(pos);
                 }
             }
-            _ => {
-                if self.0.rows.key(key) == Some(true) {
-                    self.fire_select();
+            _ => match self.0.rows.key(key) {
+                Some(changed) => {
+                    if changed {
+                        self.fire_select();
+                    }
                 }
-            }
+                None => return false,
+            },
         }
+        true
+    }
+
+    fn focusable(&self) -> bool {
+        true
     }
 }
 

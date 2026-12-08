@@ -7,7 +7,7 @@ use crate::render::canvas::Canvas;
 use crate::render::text::Text;
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
-use crate::ui::widget::{Action, Constraints, Input, Widget, WidgetBase};
+use crate::ui::widget::{Action, Constraints, Input, Key, Widget, WidgetBase};
 
 const PAD_X: f32 = 16.0;
 const PAD_Y: f32 = 8.0;
@@ -273,7 +273,13 @@ impl Widget for Button {
         let hover = input.mouse.is_some_and(|p| rect.contains(p));
         let pressed = hover && input.pressed_at.is_some_and(|p| rect.contains(p));
         let (bg, fg) = self.colors(hover, pressed);
-        canvas.fill_rounded_rect(rect, theme::current().radius, bg);
+        let radius = theme::current().radius;
+        canvas.fill_rounded_rect(rect, radius, bg);
+        if self.has_focus() {
+            // A thin inner ring in the text color.
+            canvas.fill_rounded_rect(rect.inset(2.0), (radius - 2.0).max(0.0), fg);
+            canvas.fill_rounded_rect(rect.inset(3.0), (radius - 3.0).max(0.0), bg);
+        }
 
         let (content, icon_at, text_at) = self.content_layout();
         let at = Point::new(rect.x + (rect.w - content.w) / 2.0, rect.y + (rect.h - content.h) / 2.0);
@@ -297,5 +303,18 @@ impl Widget for Button {
             let button = self.clone();
             out.push(Box::new(move || button.fire()));
         }
+    }
+
+    /// Space or Enter clicks it (once focused with Tab).
+    fn key(&self, key: &Key) -> bool {
+        let press = matches!(key, Key::Enter) || *key == Key::Text(" ".into());
+        if press {
+            self.fire();
+        }
+        press
+    }
+
+    fn focusable(&self) -> bool {
+        true
     }
 }

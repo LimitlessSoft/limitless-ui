@@ -319,10 +319,10 @@ impl Widget for ComboBox {
         }
     }
 
-    fn key(&self, key: &Key) {
+    fn key(&self, key: &Key) -> bool {
         let len = self.0.items.borrow().len();
         if len == 0 {
-            return;
+            return false;
         }
         let list = &self.0.list.0;
         let step = |i: usize, down: bool| if down { (i + 1).min(len - 1) } else { i.saturating_sub(1) };
@@ -348,8 +348,13 @@ impl Widget for ComboBox {
             Key::Enter if self.is_open() => self.pick(list.highlighted.get().min(len - 1)),
             Key::Enter => self.open(),
             Key::Text(s) if s == " " && !self.is_open() => self.open(),
-            _ => {}
+            _ => return false,
         }
+        true
+    }
+
+    fn focusable(&self) -> bool {
+        true
     }
 }
 

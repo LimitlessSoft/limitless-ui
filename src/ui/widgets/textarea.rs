@@ -7,7 +7,8 @@ use crate::ui::syntax::Syntax;
 use crate::ui::widget::{Action, Constraints, Cursor, Input, Key, Widget, WidgetBase};
 use crate::ui::widgets::editor::Editor;
 
-/// A multi-line text input. Enter starts a new line, Tab inserts 4 spaces.
+/// A multi-line text input. Enter starts a new line, Tab inserts 4 spaces
+/// (Ctrl+Tab moves focus on, as Tab does elsewhere).
 /// Long lines scroll sideways (no word wrap yet).
 ///
 /// ```ignore
@@ -108,7 +109,11 @@ impl Widget for TextArea {
         self.rect().contains(at).then_some(Cursor::Text)
     }
 
-    fn key(&self, key: &Key) {
-        self.0.key(key);
+    fn key(&self, key: &Key) -> bool {
+        self.0.key(key)
+    }
+
+    fn focusable(&self) -> bool {
+        true
     }
 }

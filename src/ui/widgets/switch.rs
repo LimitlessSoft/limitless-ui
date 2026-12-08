@@ -8,7 +8,7 @@ use crate::render::text::Text;
 use crate::ui::animation::{ease_out, request_frame};
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
-use crate::ui::widget::{Action, Constraints, Input, Widget, WidgetBase};
+use crate::ui::widget::{Action, Constraints, Input, Key, Widget, WidgetBase};
 
 const TRACK_W: f32 = 36.0;
 const TRACK_H: f32 = 20.0;
@@ -237,6 +237,12 @@ impl Widget for Switch {
         let color = if knob > 0.5 { on } else { off };
         let knob_color = if knob > 0.5 { theme.switch_knob_on } else { theme.on_accent };
         let track = parts.track;
+        if self.has_focus() {
+            let ring = track.inset(-3.0);
+            canvas.fill_rounded_rect(ring, ring.h / 2.0, theme.accent);
+            let gap = track.inset(-1.5);
+            canvas.fill_rounded_rect(gap, gap.h / 2.0, theme.background);
+        }
         canvas.fill_rounded_rect(track, track.h / 2.0, color);
 
         let d = track.h - 2.0 * KNOB_INSET;
@@ -294,6 +300,19 @@ impl Widget for Switch {
         } else {
             out.push(Box::new(move || switch.toggle()));
         }
+    }
+
+    /// Space flips it (once focused with Tab).
+    fn key(&self, key: &Key) -> bool {
+        let space = *key == Key::Text(" ".into());
+        if space {
+            self.toggle();
+        }
+        space
+    }
+
+    fn focusable(&self) -> bool {
+        true
     }
 }
 

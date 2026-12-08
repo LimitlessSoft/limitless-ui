@@ -360,7 +360,7 @@ impl Widget for Dialog {
         self.0.children.click(press, release, out);
     }
 
-    fn key(&self, key: &Key) {
+    fn key(&self, key: &Key) -> bool {
         match key {
             Key::Escape => self.finish(None),
             Key::Enter => {
@@ -368,8 +368,9 @@ impl Widget for Dialog {
                     self.finish(Some(i));
                 }
             }
-            _ => {}
+            _ => return false,
         }
+        true
     }
 
     fn as_container(&self) -> Option<&dyn Container> {

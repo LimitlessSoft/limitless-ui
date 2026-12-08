@@ -247,10 +247,16 @@ impl Widget for CheckBox {
         }
     }
 
-    fn key(&self, key: &Key) {
-        if *key == Key::Text(" ".into()) {
+    fn key(&self, key: &Key) -> bool {
+        let space = *key == Key::Text(" ".into());
+        if space {
             self.toggle();
         }
+        space
+    }
+
+    fn focusable(&self) -> bool {
+        true
     }
 }
 

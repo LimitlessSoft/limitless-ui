@@ -411,7 +411,7 @@ impl ApplicationHandler for Runtime {
                         }
                         PressTarget::Layer(layer, kind) => {
                             if kind == Layer::Modal {
-                                win.window.clear_focus();
+                                win.window.drop_focus_for_press();
                             }
                             win.input.pressed_at = Some(at);
                             win.drag = layer.drag_start(at);
@@ -450,7 +450,7 @@ impl ApplicationHandler for Runtime {
                 win.input.pressed_at = win.input.mouse;
                 // Clicking anywhere drops focus; a text box under the
                 // pointer takes it back when the click completes.
-                win.window.clear_focus();
+                win.window.drop_focus_for_press();
                 if let Some(at) = win.input.mouse {
                     win.drag = win.window.content().drag_start(at);
                 }
@@ -480,6 +480,7 @@ impl ApplicationHandler for Runtime {
                 // A finished drag is not also a click.
                 if win.drag.take().is_some() {
                     win.input.pressed_at = None;
+                    win.window.settle_focus();
                     win.os.request_redraw();
                     return;
                 }
@@ -492,13 +493,16 @@ impl ApplicationHandler for Runtime {
                     }
                 }
                 if actions.is_empty() {
+                    win.window.settle_focus();
                     win.os.request_redraw();
                     return;
                 }
                 // The tree is no longer borrowed, so handlers may change it.
+                let window = win.window.clone();
                 for action in actions {
                     action();
                 }
+                window.settle_focus();
                 self.after_handlers(el);
             }
             WindowEvent::ModifiersChanged(modifiers) => {
@@ -531,26 +535,7 @@ impl ApplicationHandler for Runtime {
                     return;
                 };
                 win.window.hide_tooltip();
-                let focused = win.window.focused();
-                match win.window.top_layer() {
-                    // A menu gets every key.
-                    Some((menu, Layer::Menu)) => menu.key(&key),
-                    // Escape closes a popup (e.g. a combo box's list).
-                    Some((popup, Layer::Popup)) if key == Key::Escape => {
-                        win.window.close_layer(popup.base());
-                    }
-                    // A dialog gets Escape, and other keys while nothing
-                    // in it has focus.
-                    Some((dialog, Layer::Modal)) if key == Key::Escape || focused.is_none() => {
-                        dialog.key(&key)
-                    }
-                    None if key == Key::Escape => win.window.clear_focus(),
-                    _ => {
-                        if let Some(focused) = focused {
-                            focused.key(&key);
-                        }
-                    }
-                }
+                win.window.dispatch_key(&key);
                 self.after_handlers(el);
             }
             WindowEvent::MouseWheel { delta, .. } if win.modifiers.control_key() => {
@@ -580,6 +565,7 @@ impl ApplicationHandler for Runtime {
             }
             WindowEvent::Focused(false) => {
                 win.window.hide_tooltip();
+                win.window.settle_focus();
                 if win.window.close_transient_layers() {
                     win.os.request_redraw();
                 }
@@ -613,13 +599,13 @@ impl ApplicationHandler for Runtime {
     }
 }
 
-/// Turn a winit key press into our `Key`. `None` for keys we ignore,
-/// including shortcuts (Ctrl/Alt/Super held).
 fn to_os_icon(icon: &WindowIcon) -> Option<winit::window::Icon> {
     // `WindowIcon` already checked the size, so this should not fail.
     winit::window::Icon::from_rgba(icon.rgba().to_vec(), icon.width(), icon.height()).ok()
 }
 
+/// Turn a winit key press into our `Key`. `None` for keys we ignore,
+/// including shortcuts (Ctrl/Alt/Super held) other than Ctrl+A.
 fn to_key(event: &KeyEvent, modifiers: ModifiersState) -> Option<Key> {
     if let OsKey::Named(named) = &event.logical_key {
         let key = match named {
@@ -634,13 +620,23 @@ fn to_key(event: &KeyEvent, modifiers: ModifiersState) -> Option<Key> {
             NamedKey::ArrowDown => Some(Key::Down),
             NamedKey::Home => Some(Key::Home),
             NamedKey::End => Some(Key::End),
+            NamedKey::PageUp => Some(Key::PageUp),
+            NamedKey::PageDown => Some(Key::PageDown),
             _ => None, // e.g. Space: falls through to `text` below
         };
         if key.is_some() {
             return key;
         }
     }
-    if modifiers.control_key() || modifiers.alt_key() || modifiers.super_key() {
+    let command = modifiers.control_key() || modifiers.super_key();
+    if command && !modifiers.alt_key() {
+        if let OsKey::Character(c) = &event.logical_key {
+            if c.eq_ignore_ascii_case("a") {
+                return Some(Key::SelectAll);
+            }
+        }
+    }
+    if command || modifiers.alt_key() {
         return None;
     }
     let text: String = event

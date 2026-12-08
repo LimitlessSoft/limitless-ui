@@ -5,6 +5,7 @@ use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
 use crate::ui::container::{Children, Container};
+use crate::ui::modifiers;
 use crate::ui::theme;
 use crate::ui::widget::{Action, Constraints, Cursor, DragFn, Input, Sizing, Widget, WidgetBase};
 
@@ -435,8 +436,9 @@ impl Widget for ScrollView {
             return true;
         }
         let (before, max) = (self.offset(), self.max_offset());
-        // The wheel scrolls up and down, or sideways if only that is possible.
-        if max.y > 0.0 {
+        // The wheel scrolls up and down, or sideways with Shift held or if
+        // only that is possible.
+        if max.y > 0.0 && !(modifiers::current().shift && max.x > 0.0) {
             self.scroll_by(0.0, -delta);
         } else {
             self.scroll_by(-delta, 0.0);
@@ -554,6 +556,26 @@ mod tests {
         view.scroll_to(50.0, 60.0);
         lay_out(&view, 1000.0, 1000.0);
         assert_eq!((child.rect().x, child.rect().y), (-50.0, -60.0));
+    }
+
+    #[test]
+    fn shift_wheel_scrolls_sideways() {
+        use crate::ui::modifiers::{self, Modifiers};
+        let child = fixed(500.0, 500.0);
+        let view = ScrollView::new(&child)
+            .horizontal(true)
+            .width(Sizing::Fixed(200.0))
+            .height(Sizing::Fixed(100.0));
+        if lay_out(&view, 1000.0, 1000.0).is_none() {
+            return;
+        }
+        let at = Point::new(10.0, 10.0);
+        modifiers::set(Modifiers { shift: true, ..Modifiers::default() });
+        assert!(view.scroll(at, -40.0));
+        modifiers::set(Modifiers::default());
+        assert_eq!(view.offset(), Point::new(40.0, 0.0));
+        assert!(view.scroll(at, -40.0));
+        assert_eq!(view.offset(), Point::new(40.0, 40.0));
     }
 
     #[test]

@@ -448,14 +448,14 @@ impl Widget for TreeView {
         self.rect().contains(at) && self.0.rows.wheel(delta)
     }
 
-    fn key(&self, key: &Key) {
+    fn key(&self, key: &Key) -> bool {
         let rows = &self.0.rows;
         let cursor = rows.sel().cursor();
         let current = cursor.and_then(|p| self.id_at(p));
         let changed = match (key, current) {
             (Key::Enter, Some(id)) => {
                 self.activate(id);
-                return;
+                return true;
             }
             (Key::Right, Some(id)) if self.has_children(id) => {
                 if self.is_expanded(id) {
@@ -474,11 +474,19 @@ impl Widget for TreeView {
                     false
                 }
             }
-            _ => rows.key(key).unwrap_or(false),
+            _ => match rows.key(key) {
+                Some(changed) => changed,
+                None => return false,
+            },
         };
         if changed {
             self.fire_select();
         }
+        true
+    }
+
+    fn focusable(&self) -> bool {
+        true
     }
 }
 

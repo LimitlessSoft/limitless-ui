@@ -88,7 +88,11 @@ impl Widget for TextBox {
         self.rect().contains(at).then_some(Cursor::Text)
     }
 
-    fn key(&self, key: &Key) {
-        self.0.key(key);
+    fn key(&self, key: &Key) -> bool {
+        self.0.key(key)
+    }
+
+    fn focusable(&self) -> bool {
+        true
     }
 }

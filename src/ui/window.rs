@@ -28,7 +28,8 @@ use crate::base::geometry::{Point, Size};
 use crate::platform::runtime;
 use crate::ui::chrome::Decorations;
 use crate::ui::container::Container;
-use crate::ui::widget::{self, ContextFn, Cursor, Widget, WidgetBase, WidgetClone};
+use crate::ui::modifiers;
+use crate::ui::widget::{self, ContextFn, Cursor, Key, Widget, WidgetBase, WidgetClone};
 use crate::ui::widgets::{Panel, ToastStack, TooltipLayer};
 
 pub const DEFAULT_SIZE: Size = Size::new(640.0, 480.0);
@@ -92,6 +93,10 @@ struct Inner {
     close_requested: Cell<bool>,
     /// The widget key presses go to.
     focused: RefCell<Option<Box<dyn Widget>>>,
+    /// The widget that had focus when the mouse button went down: a press
+    /// drops focus, and the widget is told it lost it (`blur`) only if the
+    /// click does not give focus back to it.
+    press_focus: RefCell<Option<Box<dyn Widget>>>,
     /// Drawn above the content, bottom to top: open combo box lists,
     /// menus, dialogs.
     layers: RefCell<Vec<LayerEntry>>,
@@ -156,6 +161,7 @@ impl Window {
             content: Panel::new(),
             close_requested: Cell::new(false),
             focused: RefCell::new(None),
+            press_focus: RefCell::new(None),
             layers: RefCell::new(Vec::new()),
             toasts: ToastStack::new(),
             tooltip: TooltipLayer::new(),
@@ -241,11 +247,113 @@ impl Window {
 
     /// Take focus away from whichever widget has it.
     pub fn clear_focus(&self) {
-        *self.0.focused.borrow_mut() = None;
+        let old = self.0.focused.borrow_mut().take();
+        // Told after the borrow ends: `blur` may run arbitrary code.
+        if let Some(old) = old {
+            old.blur();
+        }
     }
 
     pub(crate) fn set_focus(&self, widget: Box<dyn Widget>) {
-        *self.0.focused.borrow_mut() = Some(widget);
+        let old = self.0.focused.replace(Some(widget));
+        if let Some(old) = old.filter(|old| !self.is_focused(old.base())) {
+            old.blur();
+        }
+    }
+
+    /// A mouse press: drop focus for now, without telling the widget yet
+    /// (the click may give it focus back). See `settle_focus`.
+    pub(crate) fn drop_focus_for_press(&self) {
+        self.settle_focus();
+        let old = self.0.focused.borrow_mut().take();
+        *self.0.press_focus.borrow_mut() = old;
+    }
+
+    /// After a press is over: if the widget that had focus before it did
+    /// not get it back, tell it (`blur`).
+    pub(crate) fn settle_focus(&self) {
+        let old = self.0.press_focus.borrow_mut().take();
+        if let Some(old) = old.filter(|old| !self.is_focused(old.base())) {
+            old.blur();
+        }
+    }
+
+    /// Send a key press to whoever should get it: every key to an open
+    /// menu; Escape to an open popup (closing it); otherwise to the focused
+    /// widget first. Keys it does not use: Tab / Shift+Tab move focus,
+    /// Escape goes to an open dialog or else drops focus, and other keys go
+    /// to an open dialog when nothing has focus.
+    pub(crate) fn dispatch_key(&self, key: &Key) {
+        let focused = self.focused();
+        match self.top_layer() {
+            Some((menu, Layer::Menu)) => {
+                menu.key(key);
+            }
+            Some((popup, Layer::Popup)) if *key == Key::Escape => {
+                self.close_layer(popup.base());
+            }
+            top => {
+                if focused.as_ref().is_some_and(|f| f.key(key)) {
+                    return;
+                }
+                match top {
+                    _ if *key == Key::Tab => {
+                        self.focus_next(!modifiers::current().shift);
+                    }
+                    Some((dialog, Layer::Modal)) if *key == Key::Escape || focused.is_none() => {
+                        dialog.key(key);
+                    }
+                    _ if *key == Key::Escape => self.clear_focus(),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    /// Move focus to the next focusable widget in tree order (the previous
+    /// one if `forward` is false), wrapping around. Inside an open dialog,
+    /// only its widgets take part. Closes open popups and menus. Returns
+    /// whether there was anything to focus.
+    pub(crate) fn focus_next(&self, forward: bool) -> bool {
+        let root = {
+            let layers = self.0.layers.borrow();
+            match layers.iter().rposition(|l| l.kind == Layer::Modal) {
+                Some(i) => layers[i].widget.clone_box(),
+                None => self.0.content.clone_box(),
+            }
+        };
+        let mut list = Vec::new();
+        self.collect_focusable(root.as_ref(), &mut list);
+        if list.is_empty() {
+            return false;
+        }
+        let n = list.len();
+        let current = list.iter().position(|w| self.is_focused(w.base()));
+        let next = match (current, forward) {
+            (Some(i), true) => (i + 1) % n,
+            (Some(i), false) => (i + n - 1) % n,
+            (None, true) => 0,
+            (None, false) => n - 1,
+        };
+        self.close_transient_layers();
+        self.set_focus(list.swap_remove(next));
+        true
+    }
+
+    /// Focusable widgets in and under `widget`, in tree order. Hidden ones
+    /// and those not laid out last time (e.g. on an inactive tab) are skipped.
+    fn collect_focusable(&self, widget: &dyn Widget, out: &mut Vec<Box<dyn Widget>>) {
+        if !widget.is_visible() || !widget.base().laid_out_since(self.0.layout_pass.get()) {
+            return;
+        }
+        if widget.focusable() {
+            out.push(widget.clone_box());
+        }
+        if let Some(container) = widget.as_container() {
+            container
+                .children()
+                .for_each(|child| self.collect_focusable(child, out));
+        }
     }
 
     /// Another handle to the focused widget, if any.
@@ -555,4 +663,141 @@ pub(crate) fn take_queued() -> Vec<Window> {
 /// is closed (which closes the others too).
 pub fn run(main: Window) -> Result<(), Box<dyn Error>> {
     runtime::run(main)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use crate::prelude::*;
+    use crate::ui::modifiers::{self, Modifiers};
+
+    #[test]
+    fn blur_runs_when_focus_moves_away() {
+        let window = Window::new("test");
+        let a = NumberBox::new();
+        let b = TextBox::new();
+        let list = Stack::vertical();
+        list.add(&a);
+        list.add(&b);
+        window.add(&list);
+
+        // Typed text is applied once focus moves to another widget.
+        a.focus();
+        a.key(&Key::End);
+        a.key(&Key::Text("7".into()));
+        assert_eq!(a.get(), 0.0);
+        b.focus();
+        assert_eq!(a.get(), 7.0);
+
+        // A press drops focus, but a click that gives it back is no blur.
+        a.focus();
+        a.key(&Key::Text("1".into()));
+        window.drop_focus_for_press();
+        a.focus();
+        window.settle_focus();
+        assert_eq!((a.get(), a.text().as_str()), (7.0, "71"));
+        // A press elsewhere is.
+        window.drop_focus_for_press();
+        window.settle_focus();
+        assert_eq!(a.get(), 71.0);
+
+        // Removing the focused widget blurs it too.
+        a.focus();
+        a.key(&Key::Backspace);
+        list.remove(&a);
+        assert_eq!(a.get(), 7.0);
+        assert!(window.focused().is_none());
+    }
+
+    #[test]
+    fn escape_goes_to_the_focused_widget_first() {
+        let window = Window::new("test");
+        let n = NumberBox::new().value(3.0);
+        window.add(&n);
+        n.focus();
+        window.dispatch_key(&Key::Text("9".into()));
+        assert_eq!(n.text(), "39");
+        // First Escape undoes the typing, the second drops focus.
+        window.dispatch_key(&Key::Escape);
+        assert_eq!((n.get(), n.text().as_str()), (3.0, "3"));
+        assert!(n.has_focus());
+        window.dispatch_key(&Key::Escape);
+        assert!(!n.has_focus());
+    }
+
+    #[test]
+    fn tab_cycles_focus_and_skips_hidden_widgets() {
+        let window = Window::new("test");
+        let list = Stack::vertical();
+        let a = Button::new("a");
+        let label = Label::new("not focusable");
+        let b = CheckBox::new("b");
+        let hidden = TextBox::new();
+        let notes = TextArea::new();
+        for w in [&a as &dyn Widget, &label, &b, &hidden, &notes] {
+            list.add(w);
+        }
+        hidden.set_visible(false);
+        window.add(&list);
+
+        window.dispatch_key(&Key::Tab);
+        assert!(a.has_focus());
+        window.dispatch_key(&Key::Tab);
+        assert!(b.has_focus());
+        window.dispatch_key(&Key::Tab);
+        assert!(notes.has_focus());
+        // A text area keeps Tab (it indents); Ctrl+Tab leaves it.
+        window.dispatch_key(&Key::Tab);
+        assert!(notes.has_focus());
+        assert_eq!(notes.text(), "    ");
+        modifiers::set(Modifiers { ctrl: true, ..Modifiers::default() });
+        window.dispatch_key(&Key::Tab);
+        assert!(a.has_focus(), "wraps around");
+        modifiers::set(Modifiers { shift: true, ..Modifiers::default() });
+        window.dispatch_key(&Key::Tab);
+        modifiers::set(Modifiers::default());
+        assert!(notes.has_focus());
+
+        // Inside a dialog, Tab stays in it.
+        let field = TextBox::new();
+        let dialog = Dialog::new("d").content(&field).buttons(["Cancel", "OK"]);
+        dialog.show(&window);
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            window.dispatch_key(&Key::Tab);
+            seen.push(field.has_focus());
+            assert!(!a.has_focus() && !b.has_focus() && !notes.has_focus());
+        }
+        assert_eq!(seen, vec![true, false, false, true]);
+        // Escape still closes the dialog when the field does not use it.
+        window.dispatch_key(&Key::Escape);
+        assert!(!window.has_modal());
+        assert!(notes.has_focus(), "focus goes back");
+    }
+
+    #[test]
+    fn a_handler_may_change_the_list_a_scrolled_number_box_is_in() {
+        let Ok(text) = Text::load_default() else { return };
+        let window = Window::new("test");
+        let list = Stack::vertical();
+        let n = NumberBox::new();
+        list.add(&n);
+        window.add(&list);
+        let calls = Rc::new(Cell::new(0));
+        let c = calls.clone();
+        n.on_change(move |n, _| {
+            c.set(c.get() + 1);
+            n.parent().add(&Label::new("added while scrolling"));
+        });
+        window.begin_layout();
+        window
+            .content()
+            .layout(&text, Point::ZERO, Constraints::tight(Size::new(400.0, 300.0)));
+        n.focus();
+        let r = n.rect();
+        assert!(window.scroll(Point::new(r.x + 5.0, r.y + 5.0), 40.0));
+        assert_eq!((n.get(), calls.get(), list.count()), (1.0, 1, 2));
+    }
 }

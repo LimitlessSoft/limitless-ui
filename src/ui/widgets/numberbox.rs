@@ -25,7 +25,8 @@ type ChangeFn = Box<dyn FnMut(&NumberBox, f64)>;
 ///
 /// The buttons, the Up/Down keys and the mouse wheel (while it has focus)
 /// add or take away one `step`. Typed text is applied on Enter or when the
-/// box loses focus; text that is not a number puts the last value back.
+/// box loses focus; text that is not a number puts the last value back, as
+/// does Escape.
 /// Values are kept within the range and rounded to `decimals` places.
 ///
 /// Cloning gives another handle to the same box, not a copy.
@@ -39,8 +40,6 @@ struct Inner {
     max: Cell<f64>,
     step: Cell<f64>,
     decimals: Cell<usize>,
-    /// Focus as of the last paint, to notice when it is lost.
-    was_focused: Cell<bool>,
     on_change: RefCell<Option<ChangeFn>>,
 }
 
@@ -63,7 +62,6 @@ impl NumberBox {
             max: Cell::new(f64::INFINITY),
             step: Cell::new(1.0),
             decimals: Cell::new(0),
-            was_focused: Cell::new(false),
             on_change: RefCell::new(None),
         }));
         nb.show_value();
@@ -209,12 +207,7 @@ impl Widget for NumberBox {
     }
 
     fn paint(&self, canvas: &mut Canvas, input: &Input) {
-        // There is no "focus lost" event: notice it here.
-        let focused = self.has_focus();
-        if self.0.was_focused.replace(focused) && !focused {
-            self.commit();
-        }
-        self.0.editor.paint(canvas, focused);
+        self.0.editor.paint(canvas, self.has_focus());
 
         let theme = theme::current();
         let (up, down) = self.buttons();
@@ -290,11 +283,13 @@ impl Widget for NumberBox {
         true
     }
 
-    fn key(&self, key: &Key) {
+    fn key(&self, key: &Key) -> bool {
         match key {
             Key::Up => self.step_by(1.0),
             Key::Down => self.step_by(-1.0),
             Key::Enter => self.commit(),
+            // Undo typing; with nothing to undo, leave Escape to the window.
+            Key::Escape if self.text() != self.format(self.get()) => self.show_value(),
             Key::Text(s) => {
                 let s: String = s
                     .chars()
@@ -304,8 +299,17 @@ impl Widget for NumberBox {
                     self.0.editor.key(&Key::Text(s));
                 }
             }
-            other => self.0.editor.key(other),
+            other => return self.0.editor.key(other),
         }
+        true
+    }
+
+    fn blur(&self) {
+        self.commit();
+    }
+
+    fn focusable(&self) -> bool {
+        true
     }
 }
 

@@ -175,6 +175,17 @@ impl Selection {
         self.replace(new)
     }
 
+    /// Select rows `0..len`, keeping the cursor (multiple mode only).
+    pub fn select_all(&self, len: usize) -> bool {
+        if !self.multi() {
+            return false;
+        }
+        if self.anchor.get().is_none() {
+            self.anchor.set(Some(0));
+        }
+        self.replace((0..len).collect())
+    }
+
     pub fn clear(&self) -> bool {
         self.cursor.set(None);
         self.anchor.set(None);
@@ -422,8 +433,9 @@ impl Rows {
         false
     }
 
-    /// Up/Down/Home/End move the cursor (Shift extends in multiple mode).
-    /// Returns `Some(selection changed)` if the key was one of those.
+    /// Up/Down/PageUp/PageDown/Home/End move the cursor (Shift extends in
+    /// multiple mode); Ctrl+A selects every row in multiple mode. Returns
+    /// `Some(selection changed)` if the key was one of those.
     pub fn key(&self, key: &Key) -> Option<bool> {
         let len = self.len();
         if len == 0 {
@@ -433,11 +445,23 @@ impl Rows {
         let to = match key {
             Key::Up => cursor.map_or(0, |c| c.saturating_sub(1)),
             Key::Down => cursor.map_or(0, |c| (c + 1).min(len - 1)),
+            Key::PageUp => cursor.map_or(0, |c| c.saturating_sub(self.page())),
+            Key::PageDown => cursor.map_or(0, |c| (c + self.page()).min(len - 1)),
             Key::Home => 0,
             Key::End => len - 1,
+            Key::SelectAll if self.sel().multi() => return Some(self.sel().select_all(len)),
             _ => return None,
         };
         self.go_to(to)
+    }
+
+    /// Rows PageUp/PageDown move: one view's worth, less one, at least one.
+    fn page(&self) -> usize {
+        let h = self.row_h();
+        if h <= 0.0 {
+            return 1;
+        }
+        ((self.view().h / h).floor() as usize).saturating_sub(1).max(1)
     }
 
     /// Move the cursor to `i` as an arrow key would.
@@ -597,5 +621,32 @@ mod tests {
         assert_eq!(rows.key(&Key::Left), None);
         rows.set_len(2);
         assert!(rows.sel().indices().is_empty());
+    }
+
+    #[test]
+    fn page_keys_and_select_all() {
+        let rows = Rows::default();
+        // 10 rows fit: a page is 9.
+        rows.layout(rect(0.0, 0.0, 100.0, 100.0), 10.0, 100, 0.0);
+        rows.key(&Key::PageDown);
+        assert_eq!(rows.sel().indices(), vec![0], "from nothing: the first row");
+        rows.key(&Key::PageDown);
+        rows.key(&Key::PageDown);
+        assert_eq!(rows.sel().cursor(), Some(18));
+        rows.key(&Key::PageUp);
+        assert_eq!(rows.sel().indices(), vec![9]);
+        rows.key(&Key::End);
+        rows.key(&Key::PageDown);
+        assert_eq!(rows.sel().cursor(), Some(99));
+        rows.key(&Key::Home);
+        rows.key(&Key::PageUp);
+        assert_eq!(rows.sel().cursor(), Some(0));
+
+        // Ctrl+A only means something with multiple selection.
+        assert_eq!(rows.key(&Key::SelectAll), None);
+        rows.sel().set_mode(SelectionMode::Multiple);
+        assert_eq!(rows.key(&Key::SelectAll), Some(true));
+        assert_eq!(rows.sel().indices().len(), 100);
+        assert_eq!(rows.key(&Key::SelectAll), Some(false));
     }
 }
