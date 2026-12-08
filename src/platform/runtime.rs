@@ -37,6 +37,7 @@ pub(crate) fn run(main: Window, backends: &[Backend]) -> Result<(), Box<dyn Erro
         chosen: None,
         #[cfg(feature = "gpu")]
         gpu: None,
+        paced: HashMap::new(),
     };
     event_loop.run_app(&mut rt)?;
     Ok(())
@@ -91,6 +92,8 @@ struct CpuOutput {
     /// The windowing system is X11, which may lose the window's contents
     /// (and then asks for a redraw) when no compositor keeps them.
     x11: bool,
+    /// When the last frame was drawn, to pace frames with vsync on.
+    last_frame: Option<Instant>,
 }
 
 impl CpuOutput {
@@ -102,7 +105,7 @@ impl CpuOutput {
             os.window_handle()
                 .is_ok_and(|h| matches!(h.as_raw(), RawWindowHandle::Xlib(_) | RawWindowHandle::Xcb(_)))
         };
-        CpuOutput { context, surface, surface_peak: 0, frame: Frame::new(), damage: Vec::new(), x11 }
+        CpuOutput { context, surface, surface_peak: 0, frame: Frame::new(), damage: Vec::new(), x11, last_frame: None }
     }
 }
 
@@ -158,9 +161,31 @@ struct Runtime {
     chosen: Option<Backend>,
     #[cfg(feature = "gpu")]
     gpu: Option<crate::render::gpu::Gpu>,
+    /// CPU windows whose redraw waits for the next refresh (vsync), and when.
+    paced: HashMap<WindowId, Instant>,
 }
 
 impl Runtime {
+    /// Apply a `set_vsync` call to every GPU window (CPU windows check it
+    /// every frame).
+    fn apply_vsync(&mut self) {
+        if !backend::take_vsync_change() {
+            return;
+        }
+        let on = backend::vsync();
+        #[cfg(feature = "gpu")]
+        if let Some(gpu) = &self.gpu {
+            for win in self.windows.values_mut() {
+                if let Output::Gpu(ws) = &mut win.output {
+                    gpu.set_vsync(ws, on);
+                }
+            }
+        }
+        let _ = on;
+        self.paced.clear();
+        self.redraw_all();
+    }
+
     /// How to draw `os`. The first window tries the backends in order and
     /// keeps the first that works; later windows use the same one (or the
     /// CPU if the GPU can't draw them).
@@ -295,6 +320,7 @@ impl Runtime {
     /// they `close`d, and repaint everything (a handler may change any window).
     fn after_handlers(&mut self, el: &ActiveEventLoop) {
         self.switch_backend(el);
+        self.apply_vsync();
         self.sync_scale();
         self.open_queued(el);
         let closing: Vec<WindowId> = self
@@ -334,6 +360,19 @@ impl Runtime {
             return;
         };
         if let Output::Cpu(cpu) = &mut win.output {
+            // Vsync: softbuffer doesn't wait for the screen, so wait here
+            // until a refresh has passed since the last frame.
+            if backend::vsync() {
+                if let Some(last) = cpu.last_frame {
+                    let hz = win.os.current_monitor().and_then(|m| m.refresh_rate_millihertz()).unwrap_or(60_000);
+                    let due = last + Duration::from_micros(1_000_000_000 / u64::from(hz.max(1_000)));
+                    if Instant::now() < due {
+                        self.paced.insert(id, due);
+                        return;
+                    }
+                }
+            }
+            cpu.last_frame = Some(Instant::now());
             // softbuffer keeps its pixel buffers at the largest size ever
             // requested (two of them, ~8 MiB each at 1080p). Once the window
             // is under half that size, start over with buffers that fit.
@@ -373,6 +412,7 @@ impl Runtime {
         // Animations read the clock once per frame, so the record and
         // redraw passes below draw the same picture.
         crate::ui::animation::begin_frame(Instant::now());
+        crate::ui::timer::run_frame_fns();
         let scale = win.scale();
         let logical = win.logical_size();
         let maximized = win.os.is_maximized();
@@ -470,6 +510,7 @@ impl ApplicationHandler for Runtime {
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         if self.main_id.is_some() && !el.exiting() {
             self.switch_backend(el);
+            self.apply_vsync();
             self.open_queued(el);
         }
         // Run due timers, repaint what they may have changed, and sleep
@@ -480,6 +521,18 @@ impl ApplicationHandler for Runtime {
                 w.os.request_redraw();
             }
         }
+        // Redraws held back by vsync whose refresh has come.
+        let now = Instant::now();
+        self.paced.retain(|id, due| {
+            if *due > now {
+                return true;
+            }
+            if let Some(w) = self.windows.get(id) {
+                w.os.request_redraw();
+            }
+            false
+        });
+        let next = next.into_iter().chain(self.paced.values().copied()).min();
         el.set_control_flow(match next {
             Some(at) => ControlFlow::WaitUntil(at),
             None => ControlFlow::Wait,

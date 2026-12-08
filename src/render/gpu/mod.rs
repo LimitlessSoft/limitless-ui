@@ -18,6 +18,8 @@ use crate::render::text::Text;
 
 /// Textures unused for this many frames are freed.
 const KEEP_FRAMES: u64 = 600;
+/// Most bytes of cached textures (images, masks) kept on the GPU.
+const TEXTURE_BUDGET: u64 = 64 << 20;
 
 pub(crate) struct Gpu {
     device: wgpu::Device,
@@ -263,12 +265,27 @@ impl Gpu {
             return Err("the window needs a different pixel format".into());
         }
         config.format = self.format;
-        config.present_mode = wgpu::PresentMode::AutoVsync;
+        config.present_mode = present_mode(crate::platform::backend::vsync(), &caps.present_modes);
         if caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::Opaque) {
             config.alpha_mode = wgpu::CompositeAlphaMode::Opaque;
         }
         surface.configure(&self.device, &config);
         Ok(WindowSurface { surface, config, window })
+    }
+
+    /// Wait for the screen's refresh (`on`) or not, from the next frame.
+    pub(crate) fn set_vsync(&self, ws: &mut WindowSurface, on: bool) {
+        let modes = ws.surface.get_capabilities(&self.adapter).present_modes;
+        ws.config.present_mode = present_mode(on, &modes);
+        if !on {
+            match ws.config.present_mode {
+                wgpu::PresentMode::Fifo => {
+                    eprintln!("limitless-ui: vsync off: this GPU and window system only offer vsync ({modes:?}); frames stay capped")
+                }
+                mode => eprintln!("limitless-ui: vsync off: presenting with {mode:?} (offered: {modes:?})"),
+            }
+        }
+        ws.surface.configure(&self.device, &ws.config);
     }
 
     /// Draw one frame of `ws`: `paint` draws it (it may run more than once).
@@ -304,7 +321,11 @@ impl Gpu {
         let view = frame.texture.create_view(&Default::default());
         let encoder = self.encode(&view, width, height);
         self.queue.submit([encoder.finish()]);
-        ws.window.pre_present_notify();
+        // On Wayland this makes winit hold the next redraw until the
+        // compositor's next refresh: right with vsync, a cap without it.
+        if ws.config.present_mode == wgpu::PresentMode::AutoVsync {
+            ws.window.pre_present_notify();
+        }
         self.queue.present(frame);
     }
 
@@ -475,7 +496,7 @@ impl Gpu {
             let group = bind_group(&self.device, &self.layout, &self.globals, &self.atlas_view, &view);
             self.textures.insert(up.key, (texture, group));
         }
-        for key in self.list.evict(KEEP_FRAMES) {
+        for key in self.list.evict(KEEP_FRAMES, TEXTURE_BUDGET) {
             self.textures.remove(&key);
         }
     }
@@ -518,6 +539,17 @@ fn as_bytes<T: Copy>(v: &[T]) -> &[u8] {
     // SAFETY: only used with `f32` arrays and `Inst`, which is `repr(C)`
     // with only 4-byte fields: no padding, every byte initialized.
     unsafe { std::slice::from_raw_parts(v.as_ptr().cast(), std::mem::size_of_val(v)) }
+}
+
+/// Vsync on: wait for the refresh. Off: mailbox where offered (draws as
+/// fast as it can, the screen shows the newest whole frame: no tearing),
+/// else immediate (may tear), else vsync after all.
+fn present_mode(vsync: bool, offered: &[wgpu::PresentMode]) -> wgpu::PresentMode {
+    use wgpu::PresentMode::{AutoVsync, Fifo, Immediate, Mailbox};
+    if vsync {
+        return AutoVsync;
+    }
+    [Mailbox, Immediate].into_iter().find(|m| offered.contains(m)).unwrap_or(Fifo)
 }
 
 #[cfg(test)]
@@ -628,6 +660,18 @@ mod tests {
             c.keyed(r(220.0, 20.0, 40.0, 40.0), 7u8, |c| {
                 c.fill_shape(r(220.0, 20.0, 40.0, 40.0), Color::rgb(0xFFFFFF), |p| (p.x - 240.0).hypot(p.y - 40.0) < 15.0)
             });
+        });
+        check("areas", g, |c| {
+            bg(c);
+            // Chart-like: jagged top, flat bottom, gradient fading down.
+            let top: Vec<Point> = (0..60).map(|i| Point::new(10.3 + i as f32 * 4.9, 60.0 + ((i * 37 % 23) as f32 - 11.0) * 2.7)).collect();
+            let fade = Paint::linear(Point::new(0.0, 30.0), Point::new(0.0, 110.0), Color::rgba(0x33CC88, 220), Color::rgba(0x33CC88, 20));
+            c.fill_area(&top, &[Point::new(10.3, 110.0), Point::new(299.4, 110.0)], fade);
+            // Top and bottom cross; bottom has its own breakpoints.
+            let a = [Point::new(20.0, 150.0), Point::new(120.0, 210.0), Point::new(220.0, 140.0)];
+            let b = [Point::new(20.0, 200.0), Point::new(90.0, 160.0), Point::new(170.0, 190.0), Point::new(220.0, 170.0)];
+            c.fill_area(&a, &b, Color::rgba(0xFF8844, 180));
+            c.with_opacity(0.5, |c| c.fill_area(&[Point::new(240.0, 130.0), Point::new(310.0, 180.0)], &[Point::new(240.0, 230.0)], Color::rgb(0x4488FF)));
         });
         let image = Bitmap::from_fn(64, 48, |x, y| Color { r: (x * 4) as u8, g: (y * 5) as u8, b: 128, a: if (x + y) % 7 == 0 { 80 } else { 255 } });
         check("images", g, |c| {

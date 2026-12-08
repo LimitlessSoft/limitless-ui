@@ -553,6 +553,12 @@ impl Button {
         *self.0.text.borrow_mut() = text.into();
     }
 
+    /// Act as if clicked: flip a toggle and run `on_click` (nothing when
+    /// disabled).
+    pub fn click(&self) {
+        self.fire();
+    }
+
     pub(crate) fn fire(&self) {
         if !self.interactive() {
             return;

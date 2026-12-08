@@ -15,11 +15,11 @@ pub use ui::icons::set_icons;
 pub use ui::scale::set_scale;
 pub use ui::theme::{clear_overrides, override_theme, remove_override, set_theme};
 pub use ui::power_window::{MenuKind, PowerWindow};
-pub use platform::backend::{active_backend, set_backends, Backend};
+pub use platform::backend::{active_backend, set_backends, set_vsync, vsync, Backend};
 pub use ui::window::{run, show, Window, WindowIcon};
 
 pub mod prelude {
-    pub use crate::platform::backend::{active_backend, set_backends, Backend};
+    pub use crate::platform::backend::{active_backend, set_backends, set_vsync, vsync, Backend};
     pub use crate::base::color::Color;
     pub use crate::base::geometry::{Point, Rect, Size};
     pub use crate::render::bitmap::Bitmap;
@@ -37,7 +37,7 @@ pub mod prelude {
         self, clear_overrides, override_theme, remove_override, set_theme, OverrideId, Theme,
         WindowStyle,
     };
-    pub use crate::ui::timer::{after, every, Timer};
+    pub use crate::ui::timer::{after, every, every_frame, Timer};
     pub use crate::ui::widget::{
         Action, Align, Constraints, Cursor, DragFn, Input, Key, Sizing, Widget, WidgetBase,
     };

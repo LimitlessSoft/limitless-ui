@@ -140,6 +140,8 @@ fn main_window() -> Window {
     }
     let win = window.clone();
     resizable.on_change(move |_, on| win.set_resizable(on));
+    tabs.add_tab("Theme", &appearance);
+    tabs.add_tab("Window", &window_options);
     // Renderer: pick another while the demo runs. A single choice falls
     // back to the CPU when it doesn't work here.
     let renderers: [(&str, &[Backend]); 6] = [
@@ -167,10 +169,14 @@ fn main_window() -> Window {
             after(std::time::Duration::from_millis(50), show_active.clone());
         }
     });
-    window_options.add(&renderer);
-    window_options.add(&drawing);
-    tabs.add_tab("Theme", &appearance);
-    tabs.add_tab("Window", &window_options);
+    // Vsync: off draws as fast as possible (see the FPS on Charts > Live Chart).
+    let vsync_switch = Switch::new("VSync").on(vsync());
+    vsync_switch.on_change(|_, on| set_vsync(on));
+    let rendering = Flow::new();
+    rendering.add(&renderer);
+    rendering.add(&vsync_switch);
+    rendering.add(&drawing);
+    tabs.add_tab("Rendering", &rendering);
     // Hosts for the picked example: its preview and its code, either alone
     // or, for examples with several variants, as matching tab panels.
     let preview = DockPanel::new().padding(0.0);
@@ -324,6 +330,13 @@ fn main_window() -> Window {
 
     layout.add(&right);
     window.add(&layout);
+    // `general "Live Chart"` opens that example right away.
+    if let Some(name) = std::env::args().nth(1) {
+        match picked.borrow().iter().find(|b| b.text().eq_ignore_ascii_case(&name)) {
+            Some(button) => button.click(),
+            None => eprintln!("no example called {name:?}"),
+        }
+    }
     window
 }
 

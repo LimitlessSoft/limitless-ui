@@ -82,6 +82,36 @@ pub(crate) fn order(wanted: &[Backend]) -> Vec<Backend> {
 thread_local! {
     static ACTIVE: Cell<Option<Backend>> = const { Cell::new(None) };
     static PENDING: RefCell<Option<Vec<Backend>>> = const { RefCell::new(None) };
+    /// `None` until first asked: then read from `LIMITLESS_UI_VSYNC`.
+    static VSYNC: Cell<Option<bool>> = const { Cell::new(None) };
+    static VSYNC_CHANGED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Wait for the screen's refresh before showing each frame (on by default;
+/// `LIMITLESS_UI_VSYNC=0` starts with it off). Off draws as fast as it can,
+/// which may tear and uses more power; useful for measuring. On the CPU,
+/// vsync caps redraws at the monitor's refresh rate.
+pub fn set_vsync(on: bool) {
+    if vsync() != on {
+        VSYNC.with(|v| v.set(Some(on)));
+        VSYNC_CHANGED.with(|c| c.set(true));
+    }
+}
+
+/// Whether frames wait for the screen's refresh; see `set_vsync`.
+pub fn vsync() -> bool {
+    VSYNC.with(|v| {
+        *v.get().get_or_insert_with(|| {
+            let on = std::env::var("LIMITLESS_UI_VSYNC").map_or(true, |s| !matches!(s.trim(), "0" | "off" | "false" | "no"));
+            v.set(Some(on));
+            on
+        })
+    })
+}
+
+/// Whether `set_vsync` changed it since the last call.
+pub(crate) fn take_vsync_change() -> bool {
+    VSYNC_CHANGED.with(|c| c.replace(false))
 }
 
 /// Switch every open window to the first of `backends` that works, most

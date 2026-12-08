@@ -24,6 +24,7 @@ pub(crate) mod kind {
     pub const IMAGE: u32 = 5;
     pub const MASK: u32 = 6;
     pub const GLYPH: u32 = 7;
+    pub const AREA: u32 = 8;
 }
 
 /// One shape for the GPU: a quad over `rect` whose fragments compute
@@ -79,7 +80,8 @@ pub struct DisplayList {
     pub(crate) atlas_full: bool,
     /// Textures the renderer has (or will have after `uploads`), with the
     /// frame they were last used in.
-    pub(crate) textures: HashMap<TexKey, u64>,
+    /// Texture key -> (last frame used, bytes).
+    pub(crate) textures: HashMap<TexKey, (u64, u64)>,
     pub(crate) uploads: Vec<Upload>,
     /// Frame counter, for evicting unused textures and closure masks.
     pub(crate) frame: u64,
@@ -118,7 +120,7 @@ impl DisplayList {
     /// Whether texture `key` exists; marks it used this frame.
     pub(crate) fn has_texture(&mut self, key: TexKey) -> bool {
         match self.textures.get_mut(&key) {
-            Some(used) => {
+            Some((used, _)) => {
                 *used = self.frame;
                 true
             }
@@ -127,16 +129,35 @@ impl DisplayList {
     }
 
     pub(crate) fn add_texture(&mut self, upload: Upload) {
-        self.textures.insert(upload.key, self.frame);
+        let bytes = upload.width as u64 * upload.height as u64 * 4;
+        self.textures.insert(upload.key, (self.frame, bytes));
         self.uploads.push(upload);
     }
 
-    /// Textures not used for `frames` frames, removed from the list.
-    pub(crate) fn evict(&mut self, frames: u64) -> Vec<TexKey> {
+    /// Textures to free, removed from the list: those not used for
+    /// `frames` frames, then the least recently used (but not used this
+    /// frame) until the rest fit in `budget` bytes. Content that changes
+    /// every frame thus can't pile up textures.
+    pub(crate) fn evict(&mut self, frames: u64, budget: u64) -> Vec<TexKey> {
         let now = self.frame;
-        let old: Vec<TexKey> = self.textures.iter().filter(|(_, &u)| now - u > frames).map(|(&k, _)| k).collect();
+        let mut old: Vec<TexKey> =
+            self.textures.iter().filter(|(_, &(u, _))| now - u > frames).map(|(&k, _)| k).collect();
         for k in &old {
             self.textures.remove(k);
+        }
+        let mut total: u64 = self.textures.values().map(|&(_, b)| b).sum();
+        if total > budget {
+            let mut by_age: Vec<(u64, u64, TexKey)> =
+                self.textures.iter().filter(|(_, &(u, _))| u < now).map(|(&k, &(u, b))| (u, b, k)).collect();
+            by_age.sort_unstable();
+            for (_, bytes, k) in by_age {
+                if total <= budget {
+                    break;
+                }
+                self.textures.remove(&k);
+                total -= bytes;
+                old.push(k);
+            }
         }
         old
     }
@@ -154,5 +175,26 @@ mod tests {
         assert_eq!(l.alloc_glyph(ATLAS - 1, 4), Some((0, 21, ATLAS - 1, 4)));
         assert_eq!(l.alloc_glyph(10, ATLAS), None);
         assert!(l.atlas_full);
+    }
+
+    #[test]
+    fn eviction_keeps_textures_within_budget() {
+        let mut l = DisplayList::default();
+        let up = |key| Upload { key, width: 10, height: 10, rgba: vec![0; 400] };
+        for key in 1..=5 {
+            l.begin();
+            l.add_texture(up(key));
+        }
+        // 5 x 400 bytes; a 1000 byte budget keeps the newest two, and
+        // never the one used this frame.
+        let mut gone = l.evict(600, 1000);
+        gone.sort();
+        assert_eq!(gone, vec![1, 2, 3]);
+        assert!(l.has_texture(5) && l.has_texture(4));
+        // Unused for too long: freed whatever the budget.
+        for _ in 0..3 {
+            l.begin();
+        }
+        assert_eq!(l.evict(2, u64::MAX).len(), 2);
     }
 }

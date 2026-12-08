@@ -40,6 +40,7 @@ const TRIANGLE: u32 = 4u;
 const IMAGE: u32 = 5u;
 const MASK: u32 = 6u;
 const GLYPH: u32 = 7u;
+const AREA: u32 = 8u;
 
 const TAU: f32 = 6.283185307179586;
 const HALF_PI: f32 = 1.5707963267948966;
@@ -221,6 +222,46 @@ fn image_color(c: vec2<f32>, in: Varying) -> vec4<f32> {
     return acc / f32(nx * ny) * cov * in.r.w;
 }
 
+// One piece of `fill_area`: the columns between two breakpoints of its
+// top and bottom lines. Like the CPU: each column takes the lines' height
+// at its center; coverage is exact vertically and at the area's ends.
+// p: top line (xa, top at xa, xb, top at xb); q: (bottom at xa, bottom at
+// xb, area x0, area x1); r: gradient from, to; color: first color;
+// k: (AREA, second color as RGBA8, stop positions as two u16, opacity).
+fn area_color(c: vec2<f32>, in: Varying) -> vec4<f32> {
+    let x = clamp(c.x, in.p.x, in.p.z);
+    let span = in.p.z - in.p.x;
+    var f = 0.0;
+    if span > 0.0 {
+        f = (x - in.p.x) / span;
+    }
+    let a = mix(in.p.y, in.p.w, f);
+    let b = mix(in.q.x, in.q.y, f);
+    let top = min(a, b);
+    let bottom = max(a, b);
+    let py = floor(c.y);
+    let px = floor(c.x);
+    let cov = sat(min(px + 1.0, in.q.w) - max(px, in.q.z)) * sat(min(py + 1.0, bottom) - max(py, top));
+    // Gradient position, then the two stops.
+    let d = in.r.zw - in.r.xy;
+    let len2 = dot(d, d);
+    var t = 0.0;
+    if len2 > 0.0 {
+        t = dot(c - in.r.xy, d) / len2;
+    }
+    let t0 = f32(in.k.z & 0xFFFFu) / 65535.0;
+    let t1 = f32(in.k.z >> 16u) / 65535.0;
+    var m = 0.0;
+    if t >= t1 {
+        m = 1.0;
+    } else if t > t0 {
+        m = (t - t0) / (t1 - t0);
+    }
+    let color = mix(in.color, unpack4x8unorm(in.k.y), m);
+    let alpha = color.a * bitcast<f32>(in.k.w) * cov;
+    return vec4(color.rgb * alpha, alpha);
+}
+
 @fragment
 fn fs(in: Varying) -> @location(0) vec4<f32> {
     let c = in.pos.xy;
@@ -260,6 +301,9 @@ fn fs(in: Varying) -> @location(0) vec4<f32> {
         case 7u: { // GLYPH
             let t = vec2<i32>(in.p.xy) + vec2<i32>(floor(c - in.p.zw));
             cov = textureLoad(atlas, t, 0).r;
+        }
+        case 8u: { // AREA
+            return area_color(c, in);
         }
         default: {}
     }

@@ -608,6 +608,9 @@ impl<'a> Canvas<'a> {
             });
             return;
         }
+        if self.list.is_some() && self.area_on_gpu(top, bottom, &paint) {
+            return;
+        }
         if self.list.is_some() {
             let (mut y0, mut y1) = (f32::INFINITY, f32::NEG_INFINITY);
             for p in top.iter().chain(bottom) {
@@ -649,6 +652,61 @@ impl<'a> Canvas<'a> {
                 self.blend_at(self.row(py) + px - self.ox, c, cov_x * cov_y);
             }
         }
+    }
+
+    /// `fill_area` as GPU instances, one per stretch between breakpoints of
+    /// `top` and `bottom`, so nothing is rasterized on the CPU. Returns
+    /// false (draw it as a mask) for paints the shader can't do.
+    fn area_on_gpu(&mut self, top: &[Point], bottom: &[Point], paint: &Paint) -> bool {
+        let s = self.scale;
+        let (c0, c1, stops, from, to) = match *paint {
+            Paint::Solid(c) => (c, c, (0.0, 1.0), Point::ZERO, Point::ZERO),
+            Paint::Linear { from, to, ref stops } => match stops.as_slice() {
+                [(t, c)] => (*c, *c, (*t, *t), from, to),
+                [(t0, a), (t1, b)] => (*a, *b, (*t0, *t1), from, to),
+                _ => return false,
+            },
+            _ => return false,
+        };
+        let pack = |c: Color| c.r as u32 | (c.g as u32) << 8 | (c.b as u32) << 16 | (c.a as u32) << 24;
+        let unit = |t: f32| (t.clamp(0.0, 1.0) * 65535.0).round() as u32;
+        let k = [kind::AREA, pack(c1), unit(stops.0) | unit(stops.1.max(stops.0)) << 16, self.opacity.to_bits()];
+        let color = [c0.r as f32 / 255.0, c0.g as f32 / 255.0, c0.b as f32 / 255.0, c0.a as f32 / 255.0];
+        let grad = [from.x * s, from.y * s, to.x * s, to.y * s];
+        let (x0, x1) = (top[0].x, top[top.len() - 1].x);
+        let (fx0, fx1) = (x0 * s, x1 * s);
+        // Breakpoints: every x where either line bends, within the area.
+        let mut xs: Vec<f32> = top.iter().chain(bottom).map(|p| p.x).filter(|&x| x > x0 && x < x1).collect();
+        xs.push(x0);
+        xs.push(x1);
+        xs.sort_unstable_by(f32::total_cmp);
+        xs.dedup();
+        let (first_col, end_col) = (fx0.floor().max(0.0), (fx1.ceil()).min(self.width as f32));
+        let (mut ti, mut bi) = (0, 0);
+        let mut ya = (walk_y(top, &mut ti, x0), walk_y(bottom, &mut bi, x0));
+        for (n, w) in xs.windows(2).enumerate() {
+            let (xa, xb) = (w[0], w[1]);
+            let yb = (walk_y(top, &mut ti, xb), walk_y(bottom, &mut bi, xb));
+            // Columns whose centers fall in [xa, xb); the first and last
+            // stretch also take the area's partly covered end columns.
+            let col0 = if n == 0 { first_col } else { (xa * s - 0.5).ceil() };
+            let col1 = if n + 2 == xs.len() { end_col } else { (xb * s - 0.5).ceil() };
+            if col0 < col1 {
+                let lo = ya.0.min(ya.1).min(yb.0).min(yb.1) * s;
+                let hi = ya.0.max(ya.1).max(yb.0).max(yb.1) * s;
+                let inst = Inst {
+                    rect: [col0, lo.floor(), col1, hi.ceil()],
+                    color,
+                    p: [xa * s, ya.0 * s, xb * s, yb.0 * s],
+                    q: [ya.1 * s, yb.1 * s, fx0, fx1],
+                    r: grad,
+                    k,
+                };
+                self.push(inst, 0);
+            }
+            ya = yb;
+        }
+        true
     }
 
     /// Antialiased straight line from `a` to `b`, `width` thick, with round

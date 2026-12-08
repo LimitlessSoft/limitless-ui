@@ -1600,7 +1600,8 @@ fn live(panel: &Panel) -> &'static str {
         .y_format(|v| format!("{v:.1}"))
         .legend(true);
     let fps = Label::new("FPS: …");
-    let rates: [(&str, u64); 4] = [("60 updates/s", 16), ("120 updates/s", 8), ("250 updates/s", 4), ("As fast as possible", 1)];
+    // 0: every frame (smooth: one update per frame shown).
+    let rates: [(&str, u64); 3] = [("Every frame", 0), ("60 updates/s", 16), ("30 updates/s", 33)];
     let rate = ComboBox::new(rates.iter().map(|(name, _)| *name)).selected(0);
     let bar = Stack::horizontal().spacing(12.0);
     bar.add(&rate);
@@ -1609,17 +1610,29 @@ fn live(panel: &Panel) -> &'static str {
     panel.add_at(&chart, 16.0, 64.0);
 
     // The signals: a sine, a faster one with a wobble, and noise.
-    let t = Rc::new(Cell::new(0u64));
+    // Scrolls by the time passed, 60 points a second, so the speed is the
+    // same at any update rate or FPS; more updates only make it smoother.
+    let began = Instant::now();
     let update = {
-        let (chart, t) = (chart.clone(), t.clone());
+        let chart = chart.clone();
         move || {
-            let start = t.get();
-            t.set(start + 1);
-            let at = |i: usize| (start + i as u64) as f32 * 0.05;
-            let noise = |i: usize| {
-                let mut x = (start + i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            let shift = began.elapsed().as_secs_f32() * 60.0;
+            let at = |i: usize| (shift + i as f32) * 0.05;
+            let hash = |n: u64| {
+                let mut x = n.wrapping_mul(0x9E37_79B9_7F4A_7C15);
                 x ^= x >> 29;
                 (x % 1000) as f32 / 1000.0 - 0.5
+            };
+            // Bumps several points wide, so they slide along with the
+            // rest instead of each point jumping on its own.
+            let smooth = |x: f32| {
+                let (n, f) = (x.floor() as u64, x.fract());
+                let f = f * f * (3.0 - 2.0 * f);
+                hash(n) + (hash(n + 1) - hash(n)) * f
+            };
+            let noise = |i: usize| {
+                let x = shift + i as f32;
+                smooth(x / 9.0) + smooth(x / 3.5 + 1000.0) * 0.35
             };
             let wave: Vec<f32> = (0..POINTS).map(|i| at(i).sin()).collect();
             let fast: Vec<f32> = (0..POINTS).map(|i| (at(i) * 3.1).sin() * 0.6 + (at(i) * 0.4).cos() * 0.3).collect();
@@ -1638,7 +1651,11 @@ fn live(panel: &Panel) -> &'static str {
             if let Some(old) = ticker.borrow_mut().take() {
                 old.stop();
             }
-            let timer = every(Duration::from_millis(ms), update.clone());
+            let timer = if ms == 0 {
+                every_frame(update.clone())
+            } else {
+                every(Duration::from_millis(ms), update.clone())
+            };
             super::page_timer(timer.clone());
             *ticker.borrow_mut() = Some(timer);
         }
@@ -1663,10 +1680,12 @@ fn live(panel: &Panel) -> &'static str {
     r#"// Redraw the series on a timer; count frames to show FPS.
 let chart = Chart::new().width(Sizing::Fixed(720.0)).height(Sizing::Fixed(300.0)).y_min(-1.6).y_max(1.6);
 let fps = Label::new("FPS: …");
-let mut t = 0u64;
-every(Duration::from_millis(16), move || {
-    t += 1;
-    let wave: Vec<f32> = (0..240).map(|i| ((t + i) as f32 * 0.05).sin()).collect();
+// Move by the time passed, not per tick, so the speed doesn't depend on FPS.
+let began = Instant::now();
+// every_frame: one update per frame shown, at that frame's time.
+every_frame(move || {
+    let shift = began.elapsed().as_secs_f32() * 60.0;
+    let wave: Vec<f32> = (0..240).map(|i| ((shift + i as f32) * 0.05).sin()).collect();
     chart.clear_series();
     chart.add_series(Series::line("Sine", wave));
 });
