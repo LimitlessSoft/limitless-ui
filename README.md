@@ -134,6 +134,11 @@ then add `<name>` to the `suite` list in both workflows.
 - `master` — stable. Only merged into from `develop` when it's stable.
 - `release/*` — releases (e.g. `release/0.1.0`), cut from `master`.
 
+`develop` and `master` are protected: they change only through pull requests, and `CI OK` must
+pass. `master` accepts PRs only from `develop` (the `from-develop` check,
+`.github/workflows/pr-source.yml`). Start work with `tools/worktree.sh feature/<slug>`, which
+makes a worktree off `origin/develop` next to this checkout.
+
 ## Roadmap
 
 - [x] Keyboard input, focus, `TextBox` / `TextArea`

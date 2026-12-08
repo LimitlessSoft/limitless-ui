@@ -21,7 +21,7 @@ jobs:
   # One runner per benchmark file (Cargo.toml [[bench]] entries).
   bench:
     name: Bench ${{ matrix.suite }}
-    runs-on: limitless-runners
+    runs-on: limitless-public
     strategy:
       fail-fast: false
       matrix:
@@ -52,7 +52,7 @@ jobs:
   store:
     name: Store results
     needs: bench
-    runs-on: limitless-runners
+    runs-on: limitless-public
     permissions:
       contents: write
       # comment-on-alert writes a commit comment.
