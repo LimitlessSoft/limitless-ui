@@ -40,7 +40,7 @@ pub mod prelude {
         Accordion, Axis, Button, Candle, Chart, CheckBox, ComboBox, Dialog, Dock, DockPanel, Flow,
         Grid, IconPosition, Image, ImageFit, Label, ListView, Menu, MenuItem, NumberBox, Panel,
         ProgressBar, RadioGroup, ScrollView, SelectionMode, Separator, Series, Slider, SortOrder,
-        Stack, Switch, SwitchSide, TabPanel, Table, TextArea, TextBox, Toast, ToastKind, Tooltip,
+        Stack, Switch, SwitchSide, TabPanel, Table, TableLayout, TextArea, TextBox, Toast, ToastKind, Tooltip,
         TreeId, TreeItem, TreeView,
     };
     pub use crate::ui::window::{run, show, Window, WindowIcon, WindowRef};

@@ -8,21 +8,22 @@ use crate::render::text::Text;
 use crate::ui::modifiers;
 use crate::ui::theme;
 use crate::ui::widget::{
-    Action, Constraints, Cursor, DragFn, Input, Key, Sizing, Widget, WidgetBase,
+    Action, Align, Constraints, Cursor, DragFn, Input, Key, Sizing, Widget, WidgetBase,
 };
 use crate::ui::widgets::rows::{self, rect, Rows, SelectionMode, BORDER, PAD_X};
+use crate::ui::widgets::table_columns::ColumnState;
 
-/// How close to a header edge the pointer must be to resize the column.
-const EDGE_GRAB: f32 = 4.0;
-const MIN_COLUMN: f32 = 24.0;
+pub use crate::ui::widgets::table_columns::TableLayout;
+
+pub(super) const MIN_COLUMN: f32 = 24.0;
 /// Bounds for a column's automatic width.
 const AUTO_MIN: f32 = 60.0;
 const AUTO_MAX: f32 = 400.0;
 /// Rows measured for automatic column widths.
 const MEASURE_LIMIT: usize = 200;
 /// Size of the sort arrow, and the room it takes beside the title.
-const ARROW: f32 = 8.0;
-const ARROW_ROOM: f32 = ARROW + 6.0;
+pub(super) const ARROW: f32 = 8.0;
+pub(super) const ARROW_ROOM: f32 = ARROW + 6.0;
 
 type SelectFn = Box<dyn FnMut(&Table)>;
 type ActivateFn = Box<dyn FnMut(&Table, usize)>;
@@ -46,43 +47,49 @@ pub enum SortOrder {
 /// ```
 ///
 /// Click a header to sort by that column (again to reverse); numbers sort
-/// as numbers. Drag a header's right edge to resize the column. Rows are
+/// as numbers. Shift+click adds further sort keys. Drag a header's right
+/// edge to resize the column (double-click it to fit the content), drag a
+/// header to move the column, right-click the header to show or hide
+/// columns. Rows are
 /// selected like in a `ListView` (Ctrl/Shift with
 /// `SelectionMode::Multiple`, arrows, Enter or double-click to activate).
 /// Shift+wheel or the bottom scrollbar scrolls sideways when the columns
 /// are wider than the table.
 ///
 /// Row indices in the API (`selected_rows`, `on_activate`, ...) are
-/// positions in the data as added, whatever the current sort.
+/// positions in the data as added, whatever the current sort. Likewise
+/// column indices are data columns, whatever order they are shown in.
 ///
 /// Cloning gives another handle to the same table, not a copy.
 #[derive(Clone)]
-pub struct Table(Rc<Inner>);
+pub struct Table(pub(super) Rc<Inner>);
 
-struct Column {
-    title: String,
+pub(super) struct Column {
+    pub(super) title: String,
     /// Set by the user or by dragging; otherwise `auto` is used.
-    width: Option<f32>,
+    pub(super) width: Option<f32>,
     auto: f32,
 }
 
 impl Column {
-    fn width(&self) -> f32 {
+    pub(super) fn width(&self) -> f32 {
         self.width.unwrap_or(self.auto)
     }
 }
 
-struct Inner {
-    base: WidgetBase,
-    columns: RefCell<Vec<Column>>,
-    data: RefCell<Vec<Vec<String>>>,
+pub(super) struct Inner {
+    pub(super) base: WidgetBase,
+    pub(super) columns: RefCell<Vec<Column>>,
+    pub(super) data: RefCell<Vec<Vec<String>>>,
     /// Display position -> data row.
     order: RefCell<Vec<usize>>,
-    sort: Cell<Option<(usize, SortOrder)>>,
-    sortable: Cell<bool>,
+    pub(super) sortable: Cell<bool>,
     /// Selection positions are display positions.
-    rows: Rows,
-    header: Cell<Rect>,
+    pub(super) rows: Rows,
+    /// The column titles row.
+    pub(super) header: Cell<Rect>,
+    /// Column visibility, order, sort keys, ... (see `table_columns`).
+    pub(super) colx: ColumnState,
     width: Cell<Sizing>,
     height: Cell<Sizing>,
     on_select: RefCell<Option<SelectFn>>,
@@ -91,7 +98,7 @@ struct Inner {
 
 impl Table {
     pub fn new<S: Into<String>>(columns: impl IntoIterator<Item = S>) -> Self {
-        let columns = columns
+        let columns: Vec<Column> = columns
             .into_iter()
             .map(|s| Column {
                 title: s.into(),
@@ -99,20 +106,23 @@ impl Table {
                 auto: AUTO_MIN,
             })
             .collect();
-        Table(Rc::new(Inner {
+        let colx = ColumnState::new(columns.len());
+        let table = Table(Rc::new(Inner {
             base: WidgetBase::default(),
             columns: RefCell::new(columns),
             data: RefCell::new(Vec::new()),
             order: RefCell::new(Vec::new()),
-            sort: Cell::new(None),
             sortable: Cell::new(true),
             rows: Rows::default(),
             header: Cell::new(Rect::default()),
+            colx,
             width: Cell::new(Sizing::Fill),
             height: Cell::new(Sizing::Fill),
             on_select: RefCell::new(None),
             on_activate: RefCell::new(None),
-        }))
+        }));
+        table.install_header_menu();
+        table
     }
 
     /// Start with these rows (see `set_rows`).
@@ -159,9 +169,9 @@ impl Table {
         }
     }
 
-    /// Each column's current width.
+    /// Each data column's current width (hidden ones too).
     pub fn column_widths(&self) -> Vec<f32> {
-        self.0.columns.borrow().iter().map(Column::width).collect()
+        (0..self.column_count()).map(|c| self.width_of(c)).collect()
     }
 
     pub fn column_count(&self) -> usize {
@@ -208,23 +218,21 @@ impl Table {
         self.apply_sort();
     }
 
-    /// Sort by column `col`.
+    /// Sort by column `col` alone.
     pub fn sort_by(&self, col: usize, order: SortOrder) {
         if col < self.column_count() {
-            self.0.sort.set(Some((col, order)));
-            self.apply_sort();
+            self.set_sort_keys([(col, order)]);
         }
     }
 
-    /// The column sorted by and its order, if any.
+    /// The column sorted by first and its order, if any (see `sort_keys`).
     pub fn sort_order(&self) -> Option<(usize, SortOrder)> {
-        self.0.sort.get()
+        self.sort_keys().first().copied()
     }
 
     /// Back to the order rows were added in.
     pub fn clear_sort(&self) {
-        self.0.sort.set(None);
-        self.apply_sort();
+        self.set_sort_keys([]);
     }
 
     /// The data rows in the order shown.
@@ -281,21 +289,10 @@ impl Table {
     }
 
     /// Reorder rows for the current sort, keeping the same data rows selected.
-    fn apply_sort(&self) {
+    pub(super) fn apply_sort(&self) {
         let old = self.0.order.borrow().clone();
         let mut order: Vec<usize> = (0..self.row_count()).collect();
-        if let Some((col, dir)) = self.0.sort.get() {
-            let data = self.0.data.borrow();
-            let cell = |r: usize| data[r].get(col).map_or("", String::as_str);
-            order.sort_by(|&a, &b| {
-                let o = compare(cell(a), cell(b));
-                if dir == SortOrder::Descending {
-                    o.reverse()
-                } else {
-                    o
-                }
-            });
-        }
+        self.sort_rows(&mut order);
         *self.0.order.borrow_mut() = order;
         let inverse = self.inverse();
         self.0.rows.sel().remap(|pos| old.get(pos).map(|&row| inverse[row]));
@@ -324,52 +321,17 @@ impl Table {
     }
 
     /// The header was clicked on column `col`: sort by it, or reverse.
-    fn press_header(&self, col: usize) {
+    /// With Shift, add it as a further sort key.
+    pub(super) fn press_header(&self, col: usize) {
         if !self.0.sortable.get() {
             return;
         }
-        let order = match self.0.sort.get() {
-            Some((c, SortOrder::Ascending)) if c == col => SortOrder::Descending,
-            _ => SortOrder::Ascending,
-        };
-        self.sort_by(col, order);
-    }
-
-    /// Left edge of each column on screen, plus the right edge of the last.
-    fn edges(&self) -> Vec<f32> {
-        let mut x = self.0.header.get().x - self.0.rows.scroll_x();
-        let mut edges = vec![x];
-        for c in self.0.columns.borrow().iter() {
-            x += c.width();
-            edges.push(x);
-        }
-        edges
-    }
-
-    /// The column whose right edge is under `at` in the header.
-    fn edge_at(&self, at: Point) -> Option<usize> {
-        if !self.0.header.get().contains(at) {
-            return None;
-        }
-        let edges = self.edges();
-        (1..edges.len())
-            .rev()
-            .find(|&i| (at.x - edges[i]).abs() <= EDGE_GRAB)
-            .map(|i| i - 1)
-    }
-
-    /// The column under `at` in the header.
-    fn header_column_at(&self, at: Point) -> Option<usize> {
-        if !self.0.header.get().contains(at) {
-            return None;
-        }
-        let edges = self.edges();
-        (0..edges.len() - 1).find(|&i| at.x >= edges[i] && at.x < edges[i + 1])
+        self.sort_click(col, modifiers::current().shift);
     }
 }
 
 /// Numbers compare as numbers, anything else as case-insensitive text.
-fn compare(a: &str, b: &str) -> Ordering {
+pub(super) fn compare(a: &str, b: &str) -> Ordering {
     match (a.trim().parse::<f64>(), b.trim().parse::<f64>()) {
         (Ok(x), Ok(y)) => x.partial_cmp(&y).unwrap_or(Ordering::Equal),
         _ => a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| a.cmp(b)),
@@ -400,19 +362,28 @@ impl Widget for Table {
                 col.auto = (cells + 2.0 * PAD_X).clamp(AUTO_MIN, AUTO_MAX);
             }
         }
-        let content_w: f32 = self.column_widths().iter().sum();
+        // Column hooks: fit requested columns, extra header row for groups.
+        self.apply_fits(text);
+        let header_h = row_h * self.header_rows() as f32;
+        let content_w = self.content_width();
         let natural = Size::new(
             content_w + 2.0 * BORDER + rows::SCROLLBAR,
-            rows::natural_height(row_h, row_h),
+            rows::natural_height(row_h, header_h),
         );
         let size = rows::size(constraints, self.0.width.get(), self.0.height.get(), natural);
         let r = Rect::new(origin, size);
         self.0.base.set_rect(r);
         let inner = r.inset(BORDER);
-        let body = rect(inner.x, inner.y + row_h, inner.w, inner.h - row_h);
+        let body = rect(inner.x, inner.y + header_h, inner.w, inner.h - header_h);
         self.0.rows.layout(body, row_h, self.row_count(), content_w);
+        // Column hook: stretch columns share the room left in the view.
+        let stretched = self.stretch(content_w, self.0.rows.view().w);
+        if stretched != content_w {
+            self.0.rows.layout(body, row_h, self.row_count(), stretched);
+        }
         let view = self.0.rows.view();
-        self.0.header.set(rect(inner.x, inner.y, view.w, row_h.min(inner.h)));
+        let title_y = inner.y + header_h - row_h;
+        self.0.header.set(rect(inner.x, title_y, view.w, row_h.min(inner.h)));
         size
     }
 
@@ -421,72 +392,33 @@ impl Widget for Table {
         let focused = self.has_focus();
         let rows = &self.0.rows;
         rows.paint_frame(canvas, self.rect(), focused);
-        let columns = self.0.columns.borrow();
-        let edges = self.edges();
-        let view = rows.view();
         let line_h = canvas.text().line_height(t.font_size);
 
-        // Columns at least partly in view.
-        let shown: Vec<usize> = (0..columns.len())
-            .filter(|&c| edges[c + 1] > view.x && edges[c] < view.x + view.w)
-            .collect();
+        // Shown columns at least partly in view (column hook).
+        let shown = self.spans_in_view();
         let data = self.0.data.borrow();
         let order = self.0.order.borrow();
         rows.paint(canvas, input, focused, |canvas, pos, r, color| {
             let row = &data[order[pos]];
             let y = r.y + (r.h - line_h) / 2.0;
-            for &c in &shown {
-                let Some(cell) = row.get(c) else { continue };
-                let cell_rect = rect(edges[c] + PAD_X, r.y, edges[c + 1] - edges[c] - 2.0 * PAD_X, r.h);
-                canvas.with_clip(cell_rect, |canvas| {
-                    canvas.draw_text(cell, Point::new(cell_rect.x, y), t.font_size, color);
+            for s in &shown {
+                let Some(cell) = row.get(s.col) else { continue };
+                let cell_rect = rect(s.x + PAD_X, r.y, s.w - 2.0 * PAD_X, r.h);
+                canvas.with_clip(s.clip(r.y, r.h), |canvas| {
+                    canvas.with_clip(cell_rect, |canvas| {
+                        let w = match s.align {
+                            Align::Start => 0.0,
+                            _ => canvas.text().measure(cell, t.font_size).w,
+                        };
+                        let at = Point::new(s.text_x(cell_rect, w), y);
+                        canvas.draw_text(cell, at, t.font_size, color);
+                    });
                 });
             }
         });
 
-        // The header, on top of the rows.
-        let header = self.0.header.get();
-        // Spans the scrollbar too; rounded at the top like the frame.
-        let inner = self.rect().inset(BORDER);
-        let bar = rect(inner.x, header.y, inner.w, header.h);
-        canvas.fill_rounded_rect(bar, t.radius - BORDER, t.border);
-        canvas.fill_rect(rect(bar.x, bar.y + bar.h / 2.0, bar.w, bar.h / 2.0), t.border);
-        canvas.with_clip(header, |canvas| {
-            let hover = input.mouse.and_then(|p| self.header_column_at(p));
-            let resizing = input.mouse.and_then(|p| self.edge_at(p));
-            let sort = self.0.sort.get();
-            for &c in &shown {
-                let cell = rect(edges[c], header.y, edges[c + 1] - edges[c], header.h);
-                if hover == Some(c) && resizing.is_none() && self.0.sortable.get() {
-                    canvas.fill_rect(cell, t.hover);
-                }
-                // The divider at the right edge.
-                let divider = if resizing == Some(c) { t.accent } else { t.surface };
-                canvas.fill_rect(rect(cell.x + cell.w - 1.0, cell.y + 4.0, 1.0, cell.h - 8.0), divider);
-                let arrow = matches!(sort, Some((s, _)) if s == c);
-                let room = if arrow { ARROW_ROOM } else { 0.0 };
-                let title = rect(cell.x + PAD_X, cell.y, cell.w - 2.0 * PAD_X - room, cell.h);
-                canvas.with_clip(title, |canvas| {
-                    let at = Point::new(title.x, cell.y + (cell.h - line_h) / 2.0);
-                    canvas.draw_text(&columns[c].title, at, t.font_size, t.text);
-                });
-                if let Some((_, dir)) = sort.filter(|_| arrow) {
-                    let cx = cell.x + cell.w - PAD_X - ARROW / 2.0;
-                    let cy = cell.y + cell.h / 2.0;
-                    let (h, w) = (ARROW * 0.3, ARROW / 2.0);
-                    let (tip, base) = match dir {
-                        SortOrder::Ascending => (cy - h, cy + h),
-                        SortOrder::Descending => (cy + h, cy - h),
-                    };
-                    canvas.fill_triangle(
-                        Point::new(cx, tip),
-                        Point::new(cx - w, base),
-                        Point::new(cx + w, base),
-                        t.text_dim,
-                    );
-                }
-            }
-        });
+        // The header, on top of the rows (column hook).
+        self.paint_header(canvas, input, &shown);
     }
 
     fn click(&self, press: Point, release: Point, out: &mut Vec<Action>) {
@@ -509,12 +441,9 @@ impl Widget for Table {
     }
 
     fn drag_start(&self, at: Point) -> Option<DragFn> {
-        if let Some(col) = self.edge_at(at) {
-            let start = self.column_widths()[col];
-            let this = self.clone();
-            return Some(Box::new(move |p: Point| {
-                this.set_column_width(col, start + p.x - at.x);
-            }));
+        // Column hook: resize, fit or move columns from the header.
+        if let Some(drag) = self.header_drag(at) {
+            return Some(drag);
         }
         self.0.rows.drag_start(at)
     }
