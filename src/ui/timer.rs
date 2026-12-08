@@ -54,6 +54,31 @@ pub fn every(period: Duration, f: impl FnMut() + 'static) -> Timer {
     Timer(stopped)
 }
 
+/// Call `f` once, after `delay`, unless the returned timer is stopped first.
+///
+/// ```ignore
+/// after(Duration::from_secs(2), move || status.set_text(""));
+/// ```
+pub fn after(delay: Duration, f: impl FnOnce() + 'static) -> Timer {
+    let stopped = Rc::new(Cell::new(false));
+    let mut f = Some(f);
+    let done = stopped.clone();
+    TIMERS.with(|t| {
+        t.borrow_mut().push(Entry {
+            next: Instant::now() + delay,
+            period: delay,
+            f: Box::new(move || {
+                done.set(true);
+                if let Some(f) = f.take() {
+                    f();
+                }
+            }),
+            stopped: stopped.clone(),
+        })
+    });
+    Timer(stopped)
+}
+
 /// Run the timers that are due. Returns whether any ran, and when the next
 /// one is due.
 pub(crate) fn run_due(now: Instant) -> (bool, Option<Instant>) {
@@ -103,5 +128,17 @@ mod tests {
         run_due(start + Duration::from_secs(1));
         assert_eq!(count.get(), 1);
         assert_eq!(run_due(start + Duration::from_secs(2)).1, None);
+    }
+
+    #[test]
+    fn after_runs_once() {
+        let count = Rc::new(Cell::new(0));
+        let c = count.clone();
+        let timer = after(Duration::from_millis(10), move || c.set(c.get() + 1));
+        let start = Instant::now();
+        run_due(start + Duration::from_millis(20));
+        run_due(start + Duration::from_millis(40));
+        assert_eq!(count.get(), 1);
+        assert!(timer.is_stopped());
     }
 }

@@ -1,5 +1,5 @@
 use std::cell::{Cell, RefCell};
-use std::rc::Weak;
+use std::rc::{Rc, Weak};
 
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
@@ -124,12 +124,36 @@ pub enum Cursor {
 /// Run later, once the runtime has let go of the widget tree.
 pub type Action = Box<dyn FnOnce()>;
 
+/// Opens a context menu: called with the window and the pointer position
+/// when the widget is right-clicked.
+pub(crate) type ContextFn = Rc<dyn Fn(&Window, Point)>;
+
+thread_local! {
+    /// Counts layout passes, so stale rects (of widgets a container did not
+    /// lay out this time, e.g. an inactive tab) can be told apart.
+    static LAYOUT_PASS: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Start a new layout pass; returns its number.
+pub(crate) fn next_layout_pass() -> u64 {
+    LAYOUT_PASS.with(|p| {
+        p.set(p.get() + 1);
+        p.get()
+    })
+}
+
 /// What every widget has: the container it is in, and where it was laid out.
 #[derive(Default)]
 pub struct WidgetBase {
     parent: RefCell<Weak<container::Inner>>,
     rect: Cell<Rect>,
     hidden: Cell<bool>,
+    /// The layout pass `rect` was set in.
+    laid_out: Cell<u64>,
+    /// Hover text (see `Tooltip`).
+    tooltip: RefCell<Option<Rc<str>>>,
+    /// Right-click handler (see `Menu::attach`).
+    context: RefCell<Option<ContextFn>>,
 }
 
 impl WidgetBase {
@@ -139,6 +163,30 @@ impl WidgetBase {
 
     pub fn set_rect(&self, rect: Rect) {
         self.rect.set(rect);
+        self.laid_out.set(LAYOUT_PASS.with(Cell::get));
+    }
+
+    /// Whether `rect` was set in layout pass `pass` or later.
+    pub(crate) fn laid_out_since(&self, pass: u64) -> bool {
+        self.laid_out.get() >= pass
+    }
+
+    pub(crate) fn tooltip(&self) -> Option<Rc<str>> {
+        self.tooltip.borrow().clone()
+    }
+
+    pub(crate) fn set_tooltip(&self, text: Option<Rc<str>>) {
+        *self.tooltip.borrow_mut() = text;
+    }
+
+    pub(crate) fn context(&self) -> Option<ContextFn> {
+        self.context.borrow().clone()
+    }
+
+    pub(crate) fn set_context(&self, f: Option<ContextFn>) {
+        // Drop the old handler after the borrow ends.
+        let old = self.context.replace(f);
+        drop(old);
     }
 
     /// False after `set_visible(false)`.

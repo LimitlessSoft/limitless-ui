@@ -142,17 +142,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let picked: Group = Default::default();
     let labels = Stack::vertical().content_width(Sizing::Fill);
     labels.add(&example_button("Simple Label", &[("", simple_label)], &preview, &code, &picked));
+    labels.add(&example_button("Image", &[("", image)], &preview, &code, &picked));
     menu.add_section("Labels", &labels);
     menu.set_open(&labels, true);
     let containers = Stack::vertical().content_width(Sizing::Fill);
     containers.add(&example_button("Tabs", &[("", tab_panel)], &preview, &code, &picked));
     containers.add(&example_button("Accordions", ACCORDIONS, &preview, &code, &picked));
+    containers.add(&example_button("Scroll View", &[("", scroll_view)], &preview, &code, &picked));
+    containers.add(&example_button("Separators", &[("", separators)], &preview, &code, &picked));
     menu.add_section("Containers", &containers);
     let inputs = Stack::vertical().content_width(Sizing::Fill);
     inputs.add(&example_button("Buttons", BUTTONS, &preview, &code, &picked));
     inputs.add(&example_button("Switches", &[("", switches)], &preview, &code, &picked));
+    inputs.add(&example_button("Choices", &[("", choices)], &preview, &code, &picked));
+    inputs.add(&example_button("Numbers", &[("", numbers)], &preview, &code, &picked));
     inputs.add(&example_button("Code Colors", CODE_COLORS, &preview, &code, &picked));
+    inputs.add(&example_button("Lists", &[("", lists)], &preview, &code, &picked));
     menu.add_section("Inputs", &inputs);
+    let overlays = Stack::vertical().content_width(Sizing::Fill);
+    overlays.add(&example_button("Tooltips", &[("", tooltips)], &preview, &code, &picked));
+    overlays.add(&example_button("Menus", &[("", menus)], &preview, &code, &picked));
+    overlays.add(&example_button("Dialogs", &[("", dialogs)], &preview, &code, &picked));
+    overlays.add(&example_button("Toasts", &[("", toasts)], &preview, &code, &picked));
+    menu.add_section("Overlays", &overlays);
     let charts = Stack::vertical().content_width(Sizing::Fill);
     charts.add(&example_button("Charts", CHARTS, &preview, &code, &picked));
     menu.add_section("Charts", &charts);
@@ -177,6 +189,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             set_scale(SCALES[i]);
         }
     });
+    // Overlays: a tooltip, a dialog that reports back with a toast, and a
+    // right-click menu.
+    let about = Button::new("About");
+    Tooltip::attach(&about, "Click for a dialog, right-click for a menu");
+    about.on_click(|b| {
+        let dialog = Dialog::new("limitless-ui").text("Every pixel drawn by hand.").buttons(["Close", "Nice"]);
+        let window = b.window();
+        dialog.on_result(move |_, r| {
+            Toast::new(format!("Dialog result: {r:?}")).kind(ToastKind::Success).show(&window);
+        });
+        dialog.show(&b.window());
+    });
+    Menu::new()
+        .item(MenuItem::new("Say hi").shortcut("Ctrl+H").on_click(|| println!("hi")))
+        .separator()
+        .item(MenuItem::new("Disabled").enabled(false))
+        .item(MenuItem::new("More").submenu(Menu::new().item(MenuItem::new("Deeper"))))
+        .attach(&about);
+    bottom.add(&about);
     bottom.add(&Label::new("Scale"));
     bottom.add(&zoom);
     layout.add_docked(&bottom, Dock::Bottom);
@@ -188,7 +219,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let tools = Accordion::new().collapsed(true).height(Sizing::Fill);
     layout.add_docked(&tools, Dock::Right);
     let inspector = Panel::new().surface();
-    inspector.add(&resources());
+    inspector.add(&ScrollView::new(&resources())); // scrolls when the window is short
     inspector.set_visible(false);
     layout.add_docked(&inspector, Dock::Right);
     layout.set_size(&inspector, 240.0);
@@ -210,13 +241,13 @@ const HISTORY: usize = 60;
 /// charts refreshed every second; the legends show the current values.
 /// Read from /proc, so Linux only; elsewhere the charts stay empty.
 fn resources() -> Stack {
-    // Fills the inspector; every child spans its width.
+    // Spans the inspector (it scrolls vertically); every child spans its width.
     let list = Stack::vertical()
         .width(Sizing::Fill)
-        .height(Sizing::Fill)
         .content_width(Sizing::Fill)
         .padding(12.0);
     list.add(&Label::new("Resources"));
+    list.add(&Separator::horizontal());
     let chart = || Chart::new().height(Sizing::Fixed(120.0));
     let (memory, cpu, threads) = (chart(), chart(), chart());
     for chart in [&memory, &cpu, &threads] {
@@ -386,6 +417,18 @@ fn simple_label(panel: &Panel) -> &'static str {
 
     r#"let label = Label::new("Hello, world!");
 panel.add(&label);"#
+}
+
+fn image(panel: &Panel) -> &'static str {
+    let gradient = Image::from_fn(64, 64, |x, y| Color::rgb(((x * 4) << 16 | (y * 4) << 8 | 0xC0) as u32))
+        .width(Sizing::Fixed(160.0))
+        .radius(12.0);
+    panel.add(&gradient);
+
+    r#"let gradient = Image::from_fn(64, 64, |x, y| Color::rgb(((x * 4) << 16 | (y * 4) << 8 | 0xC0) as u32))
+    .width(Sizing::Fixed(160.0))
+    .radius(12.0);
+panel.add(&gradient);"#
 }
 
 fn tab_panel(panel: &Panel) -> &'static str {
@@ -613,6 +656,258 @@ list.add(&Switch::new("").sides("Off", "On").on(true));
 list.add(&Switch::new("View").sides("List", "Grid"));
 list.add(&Switch::new("Night mode").knob_icons(Icon::Sun, Icon::Moon));
 panel.add_at(&list, 16.0, 16.0);"#
+}
+
+fn scroll_view(panel: &Panel) -> &'static str {
+    let list = Stack::vertical();
+    for i in 1..=50 {
+        list.add(&Label::new(format!("Line {i}")));
+    }
+    let view = ScrollView::new(&list).width(Sizing::Fixed(220.0)).height(Sizing::Fixed(240.0));
+    panel.add_at(&view, 16.0, 16.0);
+
+    r#"let list = Stack::vertical();
+for i in 1..=50 {
+    list.add(&Label::new(format!("Line {i}")));
+}
+let view = ScrollView::new(&list).width(Sizing::Fixed(220.0)).height(Sizing::Fixed(240.0));
+panel.add_at(&view, 16.0, 16.0);"#
+}
+
+fn separators(panel: &Panel) -> &'static str {
+    let row = Stack::horizontal();
+    let list = Stack::vertical();
+    list.add(&Label::new("Above"));
+    list.add(&Separator::horizontal().length(200.0));
+    list.add(&Label::new("Below"));
+    row.add(&list);
+    row.add(&Separator::vertical().length(80.0));
+    row.add(&Label::new("Beside"));
+    panel.add_at(&row, 16.0, 16.0);
+
+    r#"let row = Stack::horizontal();
+let list = Stack::vertical();
+list.add(&Label::new("Above"));
+list.add(&Separator::horizontal().length(200.0));
+list.add(&Label::new("Below"));
+row.add(&list);
+row.add(&Separator::vertical().length(80.0));
+row.add(&Label::new("Beside"));
+panel.add_at(&row, 16.0, 16.0);"#
+}
+
+fn choices(panel: &Panel) -> &'static str {
+    let list = Stack::vertical();
+    list.add(&CheckBox::new("Remember me").checked(true));
+    list.add(&CheckBox::new("Send reports"));
+    let partial = CheckBox::new("Some files");
+    partial.set_indeterminate(true);
+    list.add(&partial);
+    list.add(&RadioGroup::horizontal(["Small", "Medium", "Large"]).selected(1));
+    let size = RadioGroup::vertical(["Light", "Dark", "System"]).selected(2);
+    size.on_change(|group, _| println!("theme: {:?}", group.selected_text()));
+    list.add(&size);
+    panel.add_at(&list, 16.0, 16.0);
+
+    r#"let list = Stack::vertical();
+list.add(&CheckBox::new("Remember me").checked(true));
+list.add(&CheckBox::new("Send reports"));
+let partial = CheckBox::new("Some files");
+partial.set_indeterminate(true);
+list.add(&partial);
+list.add(&RadioGroup::horizontal(["Small", "Medium", "Large"]).selected(1));
+let size = RadioGroup::vertical(["Light", "Dark", "System"]).selected(2);
+size.on_change(|group, _| println!("theme: {:?}", group.selected_text()));
+list.add(&size);
+panel.add_at(&list, 16.0, 16.0);"#
+}
+
+fn tooltips(panel: &Panel) -> &'static str {
+    let row = Stack::horizontal();
+    let save = Button::new("Save");
+    Tooltip::attach(&save, "Save the file (Ctrl+S)");
+    let info = Button::new("").with_icon(Icon::Info);
+    Tooltip::attach(&info, "Tooltips can span\nseveral lines");
+    row.add(&save);
+    row.add(&info);
+    panel.add_at(&row, 16.0, 16.0);
+
+    r#"let row = Stack::horizontal();
+let save = Button::new("Save");
+Tooltip::attach(&save, "Save the file (Ctrl+S)");
+let info = Button::new("").with_icon(Icon::Info);
+Tooltip::attach(&info, "Tooltips can span\nseveral lines");
+row.add(&save);
+row.add(&info);
+panel.add_at(&row, 16.0, 16.0);"#
+}
+
+fn menus(panel: &Panel) -> &'static str {
+    let row = Stack::horizontal();
+    let file = Button::new("File");
+    let menu = Menu::new()
+        .item(MenuItem::new("New").shortcut("Ctrl+N").on_click(|| println!("new")))
+        .item(MenuItem::new("Open").icon(Icon::Menu).shortcut("Ctrl+O"))
+        .separator()
+        .item(MenuItem::new("Recent").submenu(Menu::new().item(MenuItem::new("main.rs")).item(MenuItem::new("lib.rs"))))
+        .item(MenuItem::new("Close").enabled(false));
+    file.on_click(move |b| menu.open_below(b));
+    row.add(&file);
+    let target = Label::new("Right-click me");
+    Menu::new()
+        .item(MenuItem::new("Copy").on_click(|| println!("copy")))
+        .item(MenuItem::new("Paste").on_click(|| println!("paste")))
+        .attach(&target);
+    row.add(&target);
+    panel.add_at(&row, 16.0, 16.0);
+
+    r#"let row = Stack::horizontal();
+let file = Button::new("File");
+let menu = Menu::new()
+    .item(MenuItem::new("New").shortcut("Ctrl+N").on_click(|| println!("new")))
+    .item(MenuItem::new("Open").icon(Icon::Menu).shortcut("Ctrl+O"))
+    .separator()
+    .item(MenuItem::new("Recent").submenu(Menu::new().item(MenuItem::new("main.rs")).item(MenuItem::new("lib.rs"))))
+    .item(MenuItem::new("Close").enabled(false));
+file.on_click(move |b| menu.open_below(b));
+row.add(&file);
+let target = Label::new("Right-click me");
+Menu::new()
+    .item(MenuItem::new("Copy").on_click(|| println!("copy")))
+    .item(MenuItem::new("Paste").on_click(|| println!("paste")))
+    .attach(&target);
+row.add(&target);
+panel.add_at(&row, 16.0, 16.0);"#
+}
+
+fn dialogs(panel: &Panel) -> &'static str {
+    let row = Stack::horizontal();
+    let status = Label::new("");
+    let open = Button::new("Delete file...");
+    let s = status.clone();
+    open.on_click(move |b| {
+        let dialog = Dialog::new("Delete file?")
+            .text("This cannot be undone.")
+            .buttons(["Cancel", "Delete"])
+            .default_button(0);
+        let s = s.clone();
+        dialog.on_result(move |_, r| s.set_text(match r {
+            Some(1) => "Deleted",
+            _ => "Kept",
+        }));
+        dialog.show(&b.window());
+    });
+    row.add(&open);
+    row.add(&status);
+    panel.add_at(&row, 16.0, 16.0);
+
+    r#"let row = Stack::horizontal();
+let status = Label::new("");
+let open = Button::new("Delete file...");
+let s = status.clone();
+open.on_click(move |b| {
+    let dialog = Dialog::new("Delete file?")
+        .text("This cannot be undone.")
+        .buttons(["Cancel", "Delete"])
+        .default_button(0);
+    let s = s.clone();
+    dialog.on_result(move |_, r| s.set_text(match r {
+        Some(1) => "Deleted",
+        _ => "Kept",
+    }));
+    dialog.show(&b.window());
+});
+row.add(&open);
+row.add(&status);
+panel.add_at(&row, 16.0, 16.0);"#
+}
+
+fn toasts(panel: &Panel) -> &'static str {
+    let row = Stack::horizontal();
+    for (name, kind) in [
+        ("Info", ToastKind::Info),
+        ("Success", ToastKind::Success),
+        ("Warning", ToastKind::Warning),
+        ("Error", ToastKind::Error),
+    ] {
+        let button = Button::new(name);
+        button.on_click(move |b| {
+            Toast::new(format!("{name} toast")).kind(kind).show(&b.window());
+        });
+        row.add(&button);
+    }
+    panel.add_at(&row, 16.0, 16.0);
+
+    r#"let row = Stack::horizontal();
+for (name, kind) in [
+    ("Info", ToastKind::Info),
+    ("Success", ToastKind::Success),
+    ("Warning", ToastKind::Warning),
+    ("Error", ToastKind::Error),
+] {
+    let button = Button::new(name);
+    button.on_click(move |b| {
+        Toast::new(format!("{name} toast")).kind(kind).show(&b.window());
+    });
+    row.add(&button);
+}
+panel.add_at(&row, 16.0, 16.0);"#
+}
+
+fn numbers(panel: &Panel) -> &'static str {
+    let list = Stack::vertical();
+    let slider = Slider::new(0.0, 100.0).step(5.0).value(40.0);
+    let number = NumberBox::new().range(0.0, 100.0).step(5.0).value(40.0);
+    let progress = ProgressBar::new().value(0.4);
+    let (n, p) = (number.clone(), progress.clone());
+    slider.on_change(move |_, v| {
+        n.set_value(v);
+        p.set_value(v as f32 / 100.0);
+    });
+    let s = slider.clone();
+    number.on_change(move |_, v| s.set_value(v));
+    for w in [&slider as &dyn Widget, &number, &progress, &ProgressBar::new().indeterminate(true)] {
+        list.add(w);
+    }
+    panel.add_at(&list, 16.0, 16.0);
+
+    r#"let list = Stack::vertical();
+let slider = Slider::new(0.0, 100.0).step(5.0).value(40.0);
+let number = NumberBox::new().range(0.0, 100.0).step(5.0).value(40.0);
+let progress = ProgressBar::new().value(0.4);
+let (n, p) = (number.clone(), progress.clone());
+slider.on_change(move |_, v| {
+    n.set_value(v);
+    p.set_value(v as f32 / 100.0);
+});
+let s = slider.clone();
+number.on_change(move |_, v| s.set_value(v));
+for w in [&slider as &dyn Widget, &number, &progress, &ProgressBar::new().indeterminate(true)] {
+    list.add(w);
+}
+panel.add_at(&list, 16.0, 16.0);"#
+}
+
+fn lists(panel: &Panel) -> &'static str {
+    let row = Stack::horizontal();
+    let items = (1..=1000).map(|i| format!("Item {i}"));
+    row.add(&ListView::new(items).selection_mode(SelectionMode::Multiple).width(Sizing::Fixed(160.0)).height(Sizing::Fixed(240.0)));
+    let table = Table::new(["Name", "Size"]).rows([["main.rs", "12"], ["lib.rs", "3"], ["window.rs", "40"]]);
+    row.add(&table.width(Sizing::Fixed(240.0)).height(Sizing::Fixed(240.0)));
+    let tree = TreeView::new().width(Sizing::Fixed(180.0)).height(Sizing::Fixed(240.0));
+    tree.add(TreeItem::new("src").expanded(true).child(TreeItem::new("ui").children(["widget.rs", "theme.rs"])).child("lib.rs"));
+    row.add(&tree);
+    panel.add_at(&row, 16.0, 16.0);
+
+    r#"let row = Stack::horizontal();
+let items = (1..=1000).map(|i| format!("Item {i}"));
+row.add(&ListView::new(items).selection_mode(SelectionMode::Multiple).width(Sizing::Fixed(160.0)).height(Sizing::Fixed(240.0)));
+let table = Table::new(["Name", "Size"]).rows([["main.rs", "12"], ["lib.rs", "3"], ["window.rs", "40"]]);
+row.add(&table.width(Sizing::Fixed(240.0)).height(Sizing::Fixed(240.0)));
+let tree = TreeView::new().width(Sizing::Fixed(180.0)).height(Sizing::Fixed(240.0));
+tree.add(TreeItem::new("src").expanded(true).child(TreeItem::new("ui").children(["widget.rs", "theme.rs"])).child("lib.rs"));
+row.add(&tree);
+panel.add_at(&row, 16.0, 16.0);"#
 }
 
 fn new_window(panel: &Panel) -> &'static str {

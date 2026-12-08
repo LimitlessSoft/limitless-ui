@@ -20,8 +20,8 @@ use crate::render::canvas::Canvas;
 use crate::render::text::Text;
 use crate::ui::chrome::{ChromeButton, Edge, Hit};
 use crate::ui::{scale, theme};
-use crate::ui::widget::{Action, Constraints, Cursor, DragFn, Input, Key, Widget};
-use crate::ui::window::{take_queued, Window, WindowIcon};
+use crate::ui::widget::{Action, Constraints, Cursor, DragFn, Input, Key, Widget, WidgetClone};
+use crate::ui::window::{take_queued, Layer, PressTarget, Window, WindowIcon};
 
 pub(crate) fn run(main: Window) -> Result<(), Box<dyn Error>> {
     let text = Text::load_default()?;
@@ -51,6 +51,9 @@ struct WinState {
     modifiers: ModifiersState,
     /// A drag in progress (from mouse down until release).
     drag: Option<DragFn>,
+    /// The layer (popup, menu, dialog) the held mouse button went down
+    /// in; `None` for the window's content.
+    press_layer: Option<Box<dyn Widget>>,
     /// The pointer shape currently shown.
     cursor: CursorIcon,
     /// A custom title bar button held down (from press until release).
@@ -138,6 +141,7 @@ impl Runtime {
                 input: Input::default(),
                 modifiers: ModifiersState::empty(),
                 drag: None,
+                press_layer: None,
                 cursor: CursorIcon::Default,
                 chrome_pressed: None,
                 last_caption_click: None,
@@ -240,21 +244,36 @@ impl Runtime {
         let decorations = win.window.decorations_ref();
         let area = decorations.content_rect(logical, maximized);
 
+        win.window.begin_layout();
         let root = win.window.content();
         root.layout(
             &self.text,
             area.origin(),
             Constraints::tight(Size::new(area.w, area.h)),
         );
-        let popup = win.window.popup();
-        if let Some(popup) = &popup {
-            popup.layout(&self.text, area.origin(), Constraints::loose(Size::new(area.w, area.h)));
+        // Popups, menus and dialogs, bottom to top, then toasts and the
+        // tooltip. They get the whole content area and place themselves.
+        let loose = Constraints::loose(Size::new(area.w, area.h));
+        let layers = win.window.layers();
+        for (layer, _) in &layers {
+            layer.layout(&self.text, area.origin(), loose);
         }
-        // Widgets under the popup should not look hovered.
-        let mut below = win.input;
-        if popup.as_ref().is_some_and(|p| below.mouse.is_some_and(|m| p.rect().contains(m))) {
-            below.mouse = None;
+        let overlays: [Box<dyn Widget>; 2] = [
+            win.window.toasts().clone_box(),
+            win.window.tooltip().clone_box(),
+        ];
+        for overlay in &overlays {
+            overlay.layout(&self.text, area.origin(), loose);
         }
+        // Only what gets the pointer should look hovered.
+        let owner = win.window.pointer_owner(win.input.mouse);
+        let input_for = |who: Option<usize>| {
+            let mut input = win.input;
+            if owner != who {
+                input.mouse = None;
+            }
+            input
+        };
 
         let mut buffer = win
             .surface
@@ -270,9 +289,12 @@ impl Runtime {
             );
             canvas.clear(theme::current().background);
             canvas.with_clip(area, |c| {
-                root.paint(c, &below);
-                if let Some(popup) = &popup {
-                    popup.paint(c, &win.input);
+                root.paint(c, &input_for(None));
+                for (i, (layer, _)) in layers.iter().enumerate() {
+                    layer.paint(c, &input_for(Some(i)));
+                }
+                for overlay in &overlays {
+                    overlay.paint(c, &win.input);
                 }
             });
             decorations.paint(
@@ -338,24 +360,24 @@ impl ApplicationHandler for Runtime {
                 win.input.mouse = Some(at);
                 if let Some(drag) = win.drag.as_mut() {
                     drag(at);
+                    win.window.pointer_moved(None);
                 } else if win.chrome_pressed.is_none() {
-                    let cursor = match win.hit(at) {
+                    let hit = win.hit(at);
+                    let cursor = match hit {
                         Hit::Resize(edge) => resize_icon(edge),
-                        Hit::Content => match win.window.popup() {
-                            Some(p) if p.rect().contains(at) => {
-                                icon(p.cursor_at(at).unwrap_or_default())
-                            }
-                            _ => icon(win.window.content().cursor_at(at).unwrap_or_default()),
-                        },
+                        Hit::Content => icon(win.window.cursor_at(at).unwrap_or_default()),
                         Hit::Caption | Hit::Button(_) => CursorIcon::Default,
                     };
                     win.set_cursor(cursor);
+                    win.window
+                        .pointer_moved((hit == Hit::Content).then_some(at));
                 }
                 win.os.request_redraw();
             }
             WindowEvent::CursorLeft { .. } => {
                 win.cursor_px = None;
                 win.input.mouse = None;
+                win.window.pointer_moved(None);
                 win.os.request_redraw();
             }
             WindowEvent::MouseInput {
@@ -365,19 +387,39 @@ impl ApplicationHandler for Runtime {
             } => {
                 // Presses on our own title bar, buttons and edges.
                 let hit = win.input.mouse.map_or(Hit::Content, |at| win.hit(at));
-                // An open popup takes presses inside it; a press anywhere
-                // else just closes it.
-                if let Some(popup) = win.window.popup() {
-                    let inside = hit == Hit::Content
-                        && win.input.mouse.is_some_and(|at| popup.rect().contains(at));
-                    if inside {
-                        win.input.pressed_at = win.input.mouse;
-                        win.drag = win.input.mouse.and_then(|at| popup.drag_start(at));
-                    } else {
-                        win.window.close_popup();
+                win.window.hide_tooltip();
+                win.press_layer = None;
+                if hit != Hit::Content {
+                    // Outside the content: just close open popups and menus.
+                    if win.window.close_transient_layers() {
+                        win.os.request_redraw();
+                        return;
                     }
-                    win.os.request_redraw();
-                    return;
+                } else if let Some(at) = win.input.mouse {
+                    // A toast takes the press (and goes away); an open
+                    // popup takes presses inside it, a press anywhere else
+                    // just closes it; a dialog takes them all.
+                    if win.window.toasts().press(at) {
+                        win.os.request_redraw();
+                        return;
+                    }
+                    match win.window.press_target(at) {
+                        PressTarget::Content => {}
+                        PressTarget::Blocked => {
+                            win.os.request_redraw();
+                            return;
+                        }
+                        PressTarget::Layer(layer, kind) => {
+                            if kind == Layer::Modal {
+                                win.window.clear_focus();
+                            }
+                            win.input.pressed_at = Some(at);
+                            win.drag = layer.drag_start(at);
+                            win.press_layer = Some(layer);
+                            win.os.request_redraw();
+                            return;
+                        }
+                    }
                 }
                 match hit {
                     Hit::Resize(edge) => {
@@ -444,8 +486,8 @@ impl ApplicationHandler for Runtime {
                 let mut actions: Vec<Action> = Vec::new();
                 if let (Some(press), Some(release)) = (win.input.pressed_at.take(), win.input.mouse)
                 {
-                    match win.window.popup() {
-                        Some(popup) => popup.click(press, release, &mut actions),
+                    match win.press_layer.take() {
+                        Some(layer) => layer.click(press, release, &mut actions),
                         None => win.window.content().click(press, release, &mut actions),
                     }
                 }
@@ -459,7 +501,16 @@ impl ApplicationHandler for Runtime {
                 }
                 self.after_handlers(el);
             }
-            WindowEvent::ModifiersChanged(modifiers) => win.modifiers = modifiers.state(),
+            WindowEvent::ModifiersChanged(modifiers) => {
+                let m = modifiers.state();
+                win.modifiers = m;
+                crate::ui::modifiers::set(crate::ui::modifiers::Modifiers {
+                    shift: m.shift_key(),
+                    ctrl: m.control_key(),
+                    alt: m.alt_key(),
+                    logo: m.super_key(),
+                });
+            }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 if win.modifiers.control_key() {
                     if let OsKey::Character(c) = &event.logical_key {
@@ -479,12 +530,26 @@ impl ApplicationHandler for Runtime {
                 let Some(key) = to_key(&event, win.modifiers) else {
                     return;
                 };
-                if key == Key::Escape && win.window.popup().is_some() {
-                    win.window.close_popup();
-                } else if key == Key::Escape {
-                    win.window.clear_focus();
-                } else if let Some(focused) = win.window.focused() {
-                    focused.key(&key);
+                win.window.hide_tooltip();
+                let focused = win.window.focused();
+                match win.window.top_layer() {
+                    // A menu gets every key.
+                    Some((menu, Layer::Menu)) => menu.key(&key),
+                    // Escape closes a popup (e.g. a combo box's list).
+                    Some((popup, Layer::Popup)) if key == Key::Escape => {
+                        win.window.close_layer(popup.base());
+                    }
+                    // A dialog gets Escape, and other keys while nothing
+                    // in it has focus.
+                    Some((dialog, Layer::Modal)) if key == Key::Escape || focused.is_none() => {
+                        dialog.key(&key)
+                    }
+                    None if key == Key::Escape => win.window.clear_focus(),
+                    _ => {
+                        if let Some(focused) = focused {
+                            focused.key(&key);
+                        }
+                    }
                 }
                 self.after_handlers(el);
             }
@@ -508,18 +573,38 @@ impl ApplicationHandler for Runtime {
                     MouseScrollDelta::LineDelta(_, y) => y * WHEEL_STEP,
                     MouseScrollDelta::PixelDelta(p) => p.y as f32 / win.scale(),
                 };
-                let scrolled = match win.window.popup() {
-                    Some(popup) if popup.rect().contains(at) => popup.scroll(at, dy),
-                    _ => win.window.content().scroll(at, dy),
-                };
-                if scrolled {
+                win.window.hide_tooltip();
+                if win.window.scroll(at, dy) {
                     win.os.request_redraw();
                 }
             }
             WindowEvent::Focused(false) => {
-                if win.window.popup().is_some() {
-                    win.window.close_popup();
+                win.window.hide_tooltip();
+                if win.window.close_transient_layers() {
                     win.os.request_redraw();
+                }
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Right,
+                ..
+            } => {
+                // Right-click: open the context menu of the widget under
+                // the pointer, if it has one.
+                let Some(at) = win.input.mouse else {
+                    return;
+                };
+                if win.drag.is_some() || win.chrome_pressed.is_some() || win.hit(at) != Hit::Content {
+                    return;
+                }
+                win.window.hide_tooltip();
+                match win.window.context_at(at) {
+                    Some(open) => {
+                        let window = win.window.clone();
+                        open(&window, at);
+                        self.after_handlers(el);
+                    }
+                    None => win.os.request_redraw(),
                 }
             }
             WindowEvent::RedrawRequested => self.redraw(id),

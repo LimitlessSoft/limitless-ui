@@ -28,6 +28,8 @@ pub(crate) struct Editor {
     /// Byte index into `text`, always on a character boundary.
     caret: Cell<usize>,
     width: Cell<f32>,
+    /// Extra room kept free right of the text (e.g. for `NumberBox` buttons).
+    inset_right: Cell<f32>,
     rows: Cell<usize>,
     placeholder: RefCell<String>,
     on_change: RefCell<Option<Box<dyn FnMut()>>>,
@@ -53,6 +55,7 @@ impl Editor {
             text: RefCell::new(String::new()),
             caret: Cell::new(0),
             width: Cell::new(220.0),
+            inset_right: Cell::new(0.0),
             rows: Cell::new(rows.max(1)),
             placeholder: RefCell::new(String::new()),
             on_change: RefCell::new(None),
@@ -69,6 +72,10 @@ impl Editor {
 
     pub(crate) fn set_width(&self, width: f32) {
         self.width.set(width);
+    }
+
+    pub(crate) fn set_inset_right(&self, inset: f32) {
+        self.inset_right.set(inset.max(0.0));
     }
 
     pub(crate) fn set_rows(&self, rows: usize) {
@@ -217,7 +224,10 @@ impl Editor {
         let r = self.base.rect();
         Rect::new(
             Point::new(r.x + PAD_X, r.y + PAD_Y),
-            Size::new((r.w - 2.0 * PAD_X).max(0.0), (r.h - 2.0 * PAD_Y).max(0.0)),
+            Size::new(
+                (r.w - 2.0 * PAD_X - self.inset_right.get()).max(0.0),
+                (r.h - 2.0 * PAD_Y).max(0.0),
+            ),
         )
     }
 

@@ -19,7 +19,8 @@ pub use ui::window::{run, show, Window, WindowIcon};
 pub mod prelude {
     pub use crate::base::color::Color;
     pub use crate::base::geometry::{Point, Rect, Size};
-    pub use crate::render::canvas::Canvas;
+    pub use crate::render::bitmap::Bitmap;
+    pub use crate::render::canvas::{Canvas, ImageStyle};
     pub use crate::render::text::Text;
     pub use crate::ui::container::{ChildData, Children, Container};
     pub use crate::ui::animation::request_frame;
@@ -30,13 +31,17 @@ pub mod prelude {
     pub use crate::ui::theme::{
         self, clear_overrides, override_theme, remove_override, set_theme, OverrideId, Theme,
     };
-    pub use crate::ui::timer::{every, Timer};
+    pub use crate::ui::timer::{after, every, Timer};
     pub use crate::ui::widget::{
         Action, Align, Constraints, Cursor, DragFn, Input, Key, Sizing, Widget, WidgetBase,
     };
+    pub use crate::ui::modifiers::{self, Modifiers};
     pub use crate::ui::widgets::{
-        Accordion, Axis, Button, Candle, Chart, ComboBox, IconPosition, Dock, DockPanel, Flow, Grid, Label, Panel, Series, Stack, Switch, SwitchSide, TabPanel,
-        TextArea, TextBox,
+        Accordion, Axis, Button, Candle, Chart, CheckBox, ComboBox, Dialog, Dock, DockPanel, Flow,
+        Grid, IconPosition, Image, ImageFit, Label, ListView, Menu, MenuItem, NumberBox, Panel,
+        ProgressBar, RadioGroup, ScrollView, SelectionMode, Separator, Series, Slider, SortOrder,
+        Stack, Switch, SwitchSide, TabPanel, Table, TextArea, TextBox, Toast, ToastKind, Tooltip,
+        TreeId, TreeItem, TreeView,
     };
     pub use crate::ui::window::{run, show, Window, WindowIcon, WindowRef};
 }

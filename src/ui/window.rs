@@ -24,12 +24,12 @@ use std::cell::{Cell, RefCell};
 use std::error::Error;
 use std::rc::{Rc, Weak};
 
-use crate::base::geometry::Size;
+use crate::base::geometry::{Point, Size};
 use crate::platform::runtime;
 use crate::ui::chrome::Decorations;
 use crate::ui::container::Container;
-use crate::ui::widget::{Widget, WidgetBase};
-use crate::ui::widgets::Panel;
+use crate::ui::widget::{self, ContextFn, Cursor, Widget, WidgetBase, WidgetClone};
+use crate::ui::widgets::{Panel, ToastStack, TooltipLayer};
 
 pub const DEFAULT_SIZE: Size = Size::new(640.0, 480.0);
 
@@ -92,8 +92,43 @@ struct Inner {
     close_requested: Cell<bool>,
     /// The widget key presses go to.
     focused: RefCell<Option<Box<dyn Widget>>>,
-    /// Drawn above everything else (e.g. an open combo box list).
-    popup: RefCell<Option<Box<dyn Widget>>>,
+    /// Drawn above the content, bottom to top: open combo box lists,
+    /// menus, dialogs.
+    layers: RefCell<Vec<LayerEntry>>,
+    /// Toast notifications, above the layers.
+    toasts: ToastStack,
+    /// The hover tooltip, above everything.
+    tooltip: TooltipLayer,
+    /// The layout pass the window was last laid out in.
+    layout_pass: Cell<u64>,
+}
+
+/// What kind of thing a window layer is, which decides how it gets input.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Layer {
+    /// Closes on a press outside it or on Escape (a combo box list).
+    /// Other keys go to the focused widget.
+    Popup,
+    /// Like `Popup`, but gets every key press itself (a menu).
+    Menu,
+    /// Blocks input to everything below it, and gets Escape (a dialog).
+    /// Other keys go to the focused widget, or to it if none.
+    Modal,
+}
+
+struct LayerEntry {
+    widget: Box<dyn Widget>,
+    kind: Layer,
+}
+
+/// Who gets a mouse press in the window's content area.
+pub(crate) enum PressTarget {
+    /// The window's widgets.
+    Content,
+    /// A layer (popup, menu or dialog).
+    Layer(Box<dyn Widget>, Layer),
+    /// Nobody: the press closed popups, or a dialog blocks it.
+    Blocked,
 }
 
 /// A link from a widget back to its window that does not keep the window
@@ -121,7 +156,10 @@ impl Window {
             content: Panel::new(),
             close_requested: Cell::new(false),
             focused: RefCell::new(None),
-            popup: RefCell::new(None),
+            layers: RefCell::new(Vec::new()),
+            toasts: ToastStack::new(),
+            tooltip: TooltipLayer::new(),
+            layout_pass: Cell::new(0),
         }));
         window
             .0
@@ -223,32 +261,235 @@ impl Window {
             .is_some_and(|w| std::ptr::eq(w.base(), base))
     }
 
-    /// Show `widget` above everything else, replacing any open popup. It
+    /// Show `widget` above everything else, replacing any open popup or
+    /// menu (but not a dialog: inside one, the popup opens above it). It
     /// gets the window's content area in `layout` (origin and max size) and
     /// places itself in it. A press outside it closes it, as does Escape.
     pub fn open_popup(&self, widget: &dyn Widget) {
-        *self.0.popup.borrow_mut() = Some(widget.clone_box());
+        self.close_popup();
+        self.push_layer(widget, Layer::Popup);
     }
 
-    /// Close the popup, if one is open.
+    /// Close the open popup or menu (with its submenus), if any. Dialogs
+    /// stay open.
     pub fn close_popup(&self) {
-        // Drop it after the borrow ends: dropping may run arbitrary code.
-        let old = self.0.popup.borrow_mut().take();
-        drop(old);
+        self.close_transient_layers();
     }
 
-    /// Another handle to the open popup, if any.
+    /// Whether a dialog is open.
+    pub fn has_modal(&self) -> bool {
+        self.0.layers.borrow().iter().any(|l| l.kind == Layer::Modal)
+    }
+
+    /// Put `widget` on top of the layer stack, closing nothing.
+    pub(crate) fn push_layer(&self, widget: &dyn Widget, kind: Layer) {
+        self.0.layers.borrow_mut().push(LayerEntry {
+            widget: widget.clone_box(),
+            kind,
+        });
+    }
+
+    /// Close the layer showing the widget with this `base`, and every layer
+    /// above it. Returns false if it was not open.
+    pub(crate) fn close_layer(&self, base: &WidgetBase) -> bool {
+        let removed = {
+            let mut layers = self.0.layers.borrow_mut();
+            let Some(i) = layers
+                .iter()
+                .position(|l| std::ptr::eq(l.widget.base(), base))
+            else {
+                return false;
+            };
+            layers.split_off(i)
+        };
+        // Dropped after the borrow ends: dropping may run arbitrary code.
+        drop(removed);
+        true
+    }
+
+    /// Close the popups and menus above the topmost dialog (all of them if
+    /// no dialog is open). Returns whether any were open.
+    pub(crate) fn close_transient_layers(&self) -> bool {
+        let removed = {
+            let mut layers = self.0.layers.borrow_mut();
+            let keep = layers
+                .iter()
+                .rposition(|l| l.kind == Layer::Modal)
+                .map_or(0, |i| i + 1);
+            layers.split_off(keep)
+        };
+        let any = !removed.is_empty();
+        drop(removed);
+        any
+    }
+
+    /// Another handle to the topmost layer, if any.
+    #[cfg(test)]
     pub(crate) fn popup(&self) -> Option<Box<dyn Widget>> {
-        self.0.popup.borrow().as_ref().map(|w| w.clone_box())
+        self.top_layer().map(|(w, _)| w)
     }
 
-    /// Whether the open popup is the widget with this `base`.
+    /// The topmost layer and its kind.
+    pub(crate) fn top_layer(&self) -> Option<(Box<dyn Widget>, Layer)> {
+        self.0
+            .layers
+            .borrow()
+            .last()
+            .map(|l| (l.widget.clone_box(), l.kind))
+    }
+
+    /// Handles to every layer, bottom to top.
+    pub(crate) fn layers(&self) -> Vec<(Box<dyn Widget>, Layer)> {
+        self.0
+            .layers
+            .borrow()
+            .iter()
+            .map(|l| (l.widget.clone_box(), l.kind))
+            .collect()
+    }
+
+    /// Whether the widget with this `base` is shown in a layer.
     pub(crate) fn is_popup(&self, base: &WidgetBase) -> bool {
         self.0
-            .popup
+            .layers
             .borrow()
-            .as_ref()
-            .is_some_and(|w| std::ptr::eq(w.base(), base))
+            .iter()
+            .any(|l| std::ptr::eq(l.widget.base(), base))
+    }
+
+    /// Who gets the pointer at `at`: `Some(i)` for layer `i`, `None` for
+    /// the content, `Some(usize::MAX)` for nobody (no pointer, or a dialog
+    /// is in the way). Popups that do not contain `at` let it through.
+    pub(crate) fn pointer_owner(&self, at: Option<Point>) -> Option<usize> {
+        let Some(at) = at else {
+            return Some(usize::MAX);
+        };
+        let layers = self.0.layers.borrow();
+        for (i, l) in layers.iter().enumerate().rev() {
+            if l.widget.rect().contains(at) {
+                return Some(i);
+            }
+            if l.kind == Layer::Modal {
+                return Some(usize::MAX);
+            }
+        }
+        None
+    }
+
+    /// The widget tree the pointer at `at` is over: a layer, or the content.
+    fn root_at(&self, at: Point) -> Option<Box<dyn Widget>> {
+        match self.pointer_owner(Some(at)) {
+            None => Some(self.0.content.clone_box()),
+            Some(i) => self.0.layers.borrow().get(i).map(|l| l.widget.clone_box()),
+        }
+    }
+
+    /// Route a press at `at`: popups it is outside of close, then it goes
+    /// to the topmost layer containing it, or to the content if no popup
+    /// was open.
+    pub(crate) fn press_target(&self, at: Point) -> PressTarget {
+        let mut closed = false;
+        loop {
+            match self.top_layer() {
+                None if closed => return PressTarget::Blocked,
+                None => return PressTarget::Content,
+                Some((widget, kind)) if widget.rect().contains(at) => {
+                    return PressTarget::Layer(widget, kind)
+                }
+                Some((_, Layer::Modal)) => return PressTarget::Blocked,
+                Some((widget, _)) => {
+                    self.close_layer(widget.base());
+                    closed = true;
+                }
+            }
+        }
+    }
+
+    /// The pointer shape wanted at `at`.
+    pub(crate) fn cursor_at(&self, at: Point) -> Option<Cursor> {
+        self.root_at(at)?.cursor_at(at)
+    }
+
+    /// Offer a wheel turn at `at` to whatever is under it.
+    pub(crate) fn scroll(&self, at: Point, delta: f32) -> bool {
+        self.root_at(at).is_some_and(|root| root.scroll(at, delta))
+    }
+
+    /// A right-click at `at`: popups it is outside of close, and the
+    /// handler of the innermost widget under it that has one is returned.
+    pub(crate) fn context_at(&self, at: Point) -> Option<ContextFn> {
+        let root = match self.press_target(at) {
+            PressTarget::Content => self.0.content.clone_box(),
+            PressTarget::Layer(widget, _) => widget,
+            PressTarget::Blocked => self.root_at(at)?,
+        };
+        self.find_at(root.as_ref(), at, &|base| base.context())
+    }
+
+    /// The innermost visible widget under `at` in `root` for which `get`
+    /// returns something (the last child wins where children overlap).
+    /// Widgets not laid out in the window's last layout are skipped.
+    fn find_at<T>(
+        &self,
+        root: &dyn Widget,
+        at: Point,
+        get: &dyn Fn(&WidgetBase) -> Option<T>,
+    ) -> Option<T> {
+        let base = root.base();
+        if !root.is_visible()
+            || !base.laid_out_since(self.0.layout_pass.get())
+            || !base.rect().contains(at)
+        {
+            return None;
+        }
+        if let Some(container) = root.as_container() {
+            let mut found = None;
+            container.children().for_each(|child| {
+                if let Some(v) = self.find_at(child, at, get) {
+                    found = Some(v);
+                }
+            });
+            if found.is_some() {
+                return found;
+            }
+        }
+        get(base)
+    }
+
+    /// The pointer moved to `at` (`None`: it left the window, or a drag
+    /// started): show or hide the tooltip.
+    pub(crate) fn pointer_moved(&self, at: Option<Point>) {
+        let target = at.and_then(|at| {
+            let root = self.root_at(at)?;
+            self.find_at(root.as_ref(), at, &|base| {
+                base.tooltip()
+                    .map(|text| (base as *const WidgetBase as usize, text))
+            })
+        });
+        self.0.tooltip.hover(target, at.unwrap_or_default());
+    }
+
+    /// Hide the tooltip until the pointer moves to another widget.
+    pub(crate) fn hide_tooltip(&self) {
+        self.0.tooltip.suppress();
+    }
+
+    pub(crate) fn tooltip(&self) -> &TooltipLayer {
+        &self.0.tooltip
+    }
+
+    pub(crate) fn toasts(&self) -> &ToastStack {
+        &self.0.toasts
+    }
+
+    /// Call before laying the window out.
+    pub(crate) fn begin_layout(&self) {
+        self.0.layout_pass.set(widget::next_layout_pass());
+    }
+
+    /// A link to this window that does not keep it alive.
+    pub(crate) fn downgrade(&self) -> WindowRef {
+        WindowRef(Rc::downgrade(&self.0))
     }
 
     /// Close this window. Closing the main window quits the app.

@@ -2,6 +2,7 @@
 
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect};
+use crate::render::bitmap::Bitmap;
 use crate::render::text::Text;
 
 pub struct Canvas<'a> {
@@ -250,4 +251,147 @@ impl<'a> Canvas<'a> {
             pen += m.advance_width;
         }
     }
+    /// Draw `image` stretched over `dest` (logical coordinates), alpha-blended.
+    /// Scaled images are filtered per `style.smooth`; see `ImageStyle`.
+    pub fn draw_image(&mut self, image: &Bitmap, dest: Rect, style: ImageStyle) {
+        let (iw, ih) = (image.width(), image.height());
+        if iw == 0 || ih == 0 || dest.w <= 0.0 || dest.h <= 0.0 || style.opacity <= 0.0 {
+            return;
+        }
+        let s = self.scale;
+        let d = (dest.x * s, dest.y * s, (dest.x + dest.w) * s, (dest.y + dest.h) * s);
+        let m = style.clip.unwrap_or(dest);
+        let m = (m.x * s, m.y * s, (m.x + m.w) * s, (m.y + m.h) * s);
+        let rad = (style.radius * s)
+            .min((m.2 - m.0) / 2.0)
+            .min((m.3 - m.1) / 2.0)
+            .max(0.0);
+
+        let (cx0, cy0, cx1, cy1) = self.clip;
+        let px0 = (d.0.max(m.0).floor().max(0.0) as usize).max(cx0);
+        let py0 = (d.1.max(m.1).floor().max(0.0) as usize).max(cy0);
+        let px1 = (d.2.min(m.2).ceil().max(0.0) as usize).min(cx1);
+        let py1 = (d.3.min(m.3).ceil().max(0.0) as usize).min(cy1);
+
+        // Image pixels per physical pixel; above 1 (shrinking) take several
+        // bilinear samples per pixel so detail averages instead of aliasing.
+        let (sx, sy) = (iw as f32 / (d.2 - d.0), ih as f32 / (d.3 - d.1));
+        let taps = |k: f32| if style.smooth { (k.ceil() as usize).clamp(1, 4) } else { 1 };
+        let (nx, ny) = (taps(sx), taps(sy));
+
+        for py in py0..py1 {
+            let cy = py as f32 + 0.5;
+            for px in px0..px1 {
+                let cx = px as f32 + 0.5;
+                let cov = rect_coverage(cx, cy, d, 0.0).min(rect_coverage(cx, cy, m, rad));
+                if cov <= 0.0 {
+                    continue;
+                }
+                // Average premultiplied samples.
+                let mut acc = [0.0f32; 4];
+                for ty in 0..ny {
+                    let v = (py as f32 + (ty as f32 + 0.5) / ny as f32 - d.1) * sy;
+                    for tx in 0..nx {
+                        let u = (px as f32 + (tx as f32 + 0.5) / nx as f32 - d.0) * sx;
+                        let p = if style.smooth {
+                            sample_bilinear(image, u, v)
+                        } else {
+                            sample_nearest(image, u, v)
+                        };
+                        acc.iter_mut().zip(p).for_each(|(a, p)| *a += p);
+                    }
+                }
+                let n = (nx * ny) as f32;
+                let a = acc[3] / n;
+                if a <= 0.0 {
+                    continue;
+                }
+                let un = |c: f32| (c / n / a * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+                let color = Color {
+                    r: un(acc[0]),
+                    g: un(acc[1]),
+                    b: un(acc[2]),
+                    a: 255,
+                };
+                self.blend(px, py, color, cov * a * style.opacity.min(1.0));
+            }
+        }
+    }
+}
+
+/// Options for `Canvas::draw_image`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ImageStyle {
+    /// Multiplies the image's own alpha (0..=1).
+    pub opacity: f32,
+    /// Bilinear filtering (and averaging when shrinking); false: nearest pixel.
+    pub smooth: bool,
+    /// Draw only inside this rectangle (logical); `None`: the destination rect.
+    pub clip: Option<Rect>,
+    /// Corner radius of that clip rectangle (antialiased).
+    pub radius: f32,
+}
+
+impl Default for ImageStyle {
+    fn default() -> Self {
+        ImageStyle {
+            opacity: 1.0,
+            smooth: true,
+            clip: None,
+            radius: 0.0,
+        }
+    }
+}
+
+/// How much of the physical pixel centered at `cx`, `cy` lies inside the
+/// rounded rectangle `r` = (x0, y0, x1, y1), approximately (0..=1).
+fn rect_coverage(cx: f32, cy: f32, r: (f32, f32, f32, f32), rad: f32) -> f32 {
+    let (x0, y0, x1, y1) = r;
+    let mut cov = (cx - x0 + 0.5)
+        .min(x1 - cx + 0.5)
+        .min(cy - y0 + 0.5)
+        .min(y1 - cy + 0.5)
+        .clamp(0.0, 1.0);
+    if rad > 0.0 {
+        let q = |c: f32, lo: f32, hi: f32| (lo + rad - c).max(c - (hi - rad)).max(0.0);
+        let (qx, qy) = (q(cx, x0, x1), q(cy, y0, y1));
+        if qx > 0.0 && qy > 0.0 {
+            let dist = (qx * qx + qy * qy).sqrt();
+            cov = cov.min((rad - dist + 0.5).clamp(0.0, 1.0));
+        }
+    }
+    cov
+}
+
+/// Pixel `x`, `y` (clamped to the edges) as premultiplied 0..=1 floats.
+fn premul(image: &Bitmap, x: isize, y: isize) -> [f32; 4] {
+    let x = x.clamp(0, image.width() as isize - 1) as usize;
+    let y = y.clamp(0, image.height() as isize - 1) as usize;
+    let c = image.pixel(x, y);
+    let a = c.a as f32 / 255.0;
+    [
+        c.r as f32 / 255.0 * a,
+        c.g as f32 / 255.0 * a,
+        c.b as f32 / 255.0 * a,
+        a,
+    ]
+}
+
+/// The image pixel that covers image coordinate `u`, `v`.
+fn sample_nearest(image: &Bitmap, u: f32, v: f32) -> [f32; 4] {
+    premul(image, u.floor() as isize, v.floor() as isize)
+}
+
+/// Blend of the four pixels nearest `u`, `v` (pixel centers at +0.5).
+fn sample_bilinear(image: &Bitmap, u: f32, v: f32) -> [f32; 4] {
+    let (fx, fy) = (u - 0.5, v - 0.5);
+    let (x, y) = (fx.floor(), fy.floor());
+    let (tx, ty) = (fx - x, fy - y);
+    let (x, y) = (x as isize, y as isize);
+    let [p00, p10, p01, p11] = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(dx, dy)| premul(image, x + dx, y + dy));
+    std::array::from_fn(|i| {
+        let top = p00[i] + (p10[i] - p00[i]) * tx;
+        let bottom = p01[i] + (p11[i] - p01[i]) * tx;
+        top + (bottom - top) * ty
+    })
 }

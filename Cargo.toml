@@ -13,6 +13,13 @@ members = [".", "packages/*"]
 winit = "0.30"      # window + input only, no drawing
 softbuffer = "0.4"  # raw &mut [u32] pixel buffer for that window
 ab_glyph = "0.2"    # glyph outlines read on demand, rasterized to coverage bitmaps
+png = { version = "0.18", optional = true }  # PNG decoding for Image (feature `png`)
+
+[features]
+default = []
+# Load PNG files in `Image::load` / `Bitmap::decode`. BMP and PPM/PGM/PAM
+# need no extra dependencies and always work.
+png = ["dep:png"]
 
 [dev-dependencies]
 # Themes used by the demo.

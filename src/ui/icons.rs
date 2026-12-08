@@ -41,6 +41,8 @@ pub enum Icon {
     GapMedium,
     /// Two boxes a large gap apart.
     GapLarge,
+    /// ✓ A check mark: done, selected, checked.
+    Check,
 }
 
 /// Distance from `p` to the edge of a rounded box (negative inside).
@@ -170,6 +172,14 @@ impl IconSet for DefaultIcons {
                         rounded_box_distance(p, c, box_w / 2.0, box_h / 2.0, radius).abs() <= stroke / 2.0
                     })
                 });
+                return;
+            }
+            Icon::Check => {
+                // Two strokes: a short one down to the corner, a long one up.
+                let width = (half * 0.28).max(1.0);
+                let corner = Point::new(cx - half * 0.25, cy + half * 0.5);
+                canvas.stroke_line(Point::new(cx - half * 0.75, cy), corner, width, color);
+                canvas.stroke_line(corner, Point::new(cx + half * 0.8, cy - half * 0.6), width, color);
                 return;
             }
             _ => {}
