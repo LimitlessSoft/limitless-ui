@@ -1,0 +1,18 @@
+[package]
+name = "limitless-ui"
+version = "0.1.0"
+edition = "2021"
+description = "A GUI toolkit that draws every pixel itself."
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+winit = "0.30"      # window + input only, no drawing
+softbuffer = "0.4"  # raw &mut [u32] pixel buffer for that window
+fontdue = "0.9"     # glyph rasterization (coverage bitmaps)
+
+# Software rendering is very slow without optimizations.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
