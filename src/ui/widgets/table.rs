@@ -11,6 +11,7 @@ use crate::ui::widget::{
     Action, Constraints, Cursor, DragFn, Input, Key, Sizing, Widget, WidgetBase,
 };
 use crate::ui::widgets::rows::{self, rect, Rows, SelectionMode, BORDER, PAD_X};
+use crate::ui::widgets::table_rows::{draw_cell_text, RowFeatures};
 
 /// How close to a header edge the pointer must be to resize the column.
 const EDGE_GRAB: f32 = 4.0;
@@ -57,7 +58,7 @@ pub enum SortOrder {
 ///
 /// Cloning gives another handle to the same table, not a copy.
 #[derive(Clone)]
-pub struct Table(Rc<Inner>);
+pub struct Table(pub(super) Rc<Inner>);
 
 struct Column {
     title: String,
@@ -72,21 +73,23 @@ impl Column {
     }
 }
 
-struct Inner {
-    base: WidgetBase,
+pub(super) struct Inner {
+    pub(super) base: WidgetBase,
     columns: RefCell<Vec<Column>>,
-    data: RefCell<Vec<Vec<String>>>,
+    pub(super) data: RefCell<Vec<Vec<String>>>,
     /// Display position -> data row.
-    order: RefCell<Vec<usize>>,
-    sort: Cell<Option<(usize, SortOrder)>>,
+    pub(super) order: RefCell<Vec<usize>>,
+    pub(super) sort: Cell<Option<(usize, SortOrder)>>,
     sortable: Cell<bool>,
     /// Selection positions are display positions.
-    rows: Rows,
-    header: Cell<Rect>,
+    pub(super) rows: Rows,
+    pub(super) header: Cell<Rect>,
     width: Cell<Sizing>,
     height: Cell<Sizing>,
     on_select: RefCell<Option<SelectFn>>,
     on_activate: RefCell<Option<ActivateFn>>,
+    /// Stripes, grid lines, pinned rows, footer... (see `table_rows`).
+    pub(super) row_features: RowFeatures,
 }
 
 impl Table {
@@ -112,6 +115,7 @@ impl Table {
             height: Cell::new(Sizing::Fill),
             on_select: RefCell::new(None),
             on_activate: RefCell::new(None),
+            row_features: RowFeatures::default(),
         }))
     }
 
@@ -193,6 +197,7 @@ impl Table {
             .map(|r| r.into_iter().map(Into::into).collect())
             .collect();
         *self.0.order.borrow_mut() = (0..self.row_count()).collect();
+        self.clear_pins();
         self.0.rows.sel().clear();
         self.0.rows.set_len(self.row_count());
         self.apply_sort();
@@ -271,7 +276,7 @@ impl Table {
     }
 
     /// Data row -> display position.
-    fn inverse(&self) -> Vec<usize> {
+    pub(super) fn inverse(&self) -> Vec<usize> {
         let order = self.0.order.borrow();
         let mut inv = vec![0; order.len()];
         for (pos, &row) in order.iter().enumerate() {
@@ -281,7 +286,7 @@ impl Table {
     }
 
     /// Reorder rows for the current sort, keeping the same data rows selected.
-    fn apply_sort(&self) {
+    pub(super) fn apply_sort(&self) {
         let old = self.0.order.borrow().clone();
         let mut order: Vec<usize> = (0..self.row_count()).collect();
         if let Some((col, dir)) = self.0.sort.get() {
@@ -296,12 +301,13 @@ impl Table {
                 }
             });
         }
+        self.pin_to_front(&mut order);
         *self.0.order.borrow_mut() = order;
         let inverse = self.inverse();
         self.0.rows.sel().remap(|pos| old.get(pos).map(|&row| inverse[row]));
     }
 
-    fn fire_select(&self) {
+    pub(super) fn fire_select(&self) {
         rows::fire(&self.0.on_select, |f| f(self));
     }
 
@@ -312,7 +318,7 @@ impl Table {
         rows::fire(&self.0.on_activate, |f| f(self, row));
     }
 
-    fn press_row(&self, pos: usize) {
+    pub(super) fn press_row(&self, pos: usize) {
         let rows = &self.0.rows;
         let double = rows.double_click(pos);
         if rows.sel().click(pos, modifiers::current()) {
@@ -336,8 +342,8 @@ impl Table {
     }
 
     /// Left edge of each column on screen, plus the right edge of the last.
-    fn edges(&self) -> Vec<f32> {
-        let mut x = self.0.header.get().x - self.0.rows.scroll_x();
+    pub(super) fn edges(&self) -> Vec<f32> {
+        let mut x = self.0.header.get().x - self.0.rows.scroll_x() + self.gutter_w();
         let mut edges = vec![x];
         for c in self.0.columns.borrow().iter() {
             x += c.width();
@@ -383,7 +389,10 @@ impl Widget for Table {
 
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {
         let font = theme::current().font_size;
-        let row_h = rows::row_height(text);
+        let head_h = rows::row_height(text);
+        let row_h = self.body_row_height(head_h);
+        let foot_h = self.footer_height(row_h);
+        self.measure_gutter(text);
         {
             let data = self.0.data.borrow();
             for (i, col) in self.0.columns.borrow_mut().iter_mut().enumerate() {
@@ -400,19 +409,20 @@ impl Widget for Table {
                 col.auto = (cells + 2.0 * PAD_X).clamp(AUTO_MIN, AUTO_MAX);
             }
         }
-        let content_w: f32 = self.column_widths().iter().sum();
+        let content_w: f32 = self.column_widths().iter().sum::<f32>() + self.gutter_w();
         let natural = Size::new(
             content_w + 2.0 * BORDER + rows::SCROLLBAR,
-            rows::natural_height(row_h, row_h),
+            rows::natural_height(row_h, head_h + foot_h),
         );
         let size = rows::size(constraints, self.0.width.get(), self.0.height.get(), natural);
         let r = Rect::new(origin, size);
         self.0.base.set_rect(r);
         let inner = r.inset(BORDER);
-        let body = rect(inner.x, inner.y + row_h, inner.w, inner.h - row_h);
+        let body = rect(inner.x, inner.y + head_h, inner.w, inner.h - head_h - foot_h);
         self.0.rows.layout(body, row_h, self.row_count(), content_w);
         let view = self.0.rows.view();
-        self.0.header.set(rect(inner.x, inner.y, view.w, row_h.min(inner.h)));
+        self.0.header.set(rect(inner.x, inner.y, view.w, head_h.min(inner.h)));
+        self.place_footer(inner, view.w, foot_h);
         size
     }
 
@@ -420,7 +430,7 @@ impl Widget for Table {
         let t = theme::current();
         let focused = self.has_focus();
         let rows = &self.0.rows;
-        rows.paint_frame(canvas, self.rect(), focused);
+        self.paint_frame(canvas, focused);
         let columns = self.0.columns.borrow();
         let edges = self.edges();
         let view = rows.view();
@@ -432,17 +442,26 @@ impl Widget for Table {
             .collect();
         let data = self.0.data.borrow();
         let order = self.0.order.borrow();
-        rows.paint(canvas, input, focused, |canvas, pos, r, color| {
-            let row = &data[order[pos]];
-            let y = r.y + (r.h - line_h) / 2.0;
-            for &c in &shown {
-                let Some(cell) = row.get(c) else { continue };
-                let cell_rect = rect(edges[c] + PAD_X, r.y, edges[c + 1] - edges[c] - 2.0 * PAD_X, r.h);
-                canvas.with_clip(cell_rect, |canvas| {
-                    canvas.draw_text(cell, Point::new(cell_rect.x, y), t.font_size, color);
-                });
-            }
-        });
+        self.begin_row_paint();
+        // While loading, a message shows instead of the rows.
+        if !self.is_loading() {
+            rows.paint(canvas, input, focused, |canvas, pos, r, color| {
+                let row = &data[order[pos]];
+                let y = r.y + (r.h - line_h) / 2.0;
+                for &c in &shown {
+                    let Some(cell) = row.get(c) else { continue };
+                    let cell_rect = rect(edges[c] + PAD_X, r.y, edges[c + 1] - edges[c] - 2.0 * PAD_X, r.h);
+                    canvas.with_clip(cell_rect, |canvas| {
+                        if draw_cell_text(canvas, cell, Point::new(cell_rect.x, y), cell_rect.w, color) {
+                            self.note_truncated(pos, c);
+                        }
+                    });
+                }
+                self.paint_row_extras(canvas, pos, r, color);
+            });
+        }
+        drop((data, order));
+        self.paint_body_extras(canvas, &edges, &shown);
 
         // The header, on top of the rows.
         let header = self.0.header.get();
@@ -497,6 +516,7 @@ impl Widget for Table {
         let rows = &self.0.rows;
         let header = self.header_column_at(press).filter(|&c| self.header_column_at(release) == Some(c));
         let row = rows.row_at(press).filter(|&i| rows.row_at(release) == Some(i));
+        let row = row.filter(|_| !self.is_loading());
         let this = self.clone();
         out.push(Box::new(move || {
             this.focus();
@@ -516,10 +536,14 @@ impl Widget for Table {
                 this.set_column_width(col, start + p.x - at.x);
             }));
         }
+        if let Some(drag) = self.reorder_drag_start(at) {
+            return Some(drag);
+        }
         self.0.rows.drag_start(at)
     }
 
     fn cursor_at(&self, at: Point) -> Option<Cursor> {
+        self.update_cell_tip(at);
         self.edge_at(at).map(|_| Cursor::ResizeColumn)
     }
 
@@ -529,6 +553,7 @@ impl Widget for Table {
 
     fn key(&self, key: &Key) -> bool {
         match key {
+            Key::Text(typed) => return self.type_to_jump(typed),
             Key::Enter => {
                 let sel = self.0.rows.sel();
                 if let Some(pos) = sel.cursor().filter(|&i| sel.contains(i)) {
