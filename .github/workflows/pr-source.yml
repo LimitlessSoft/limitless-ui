@@ -1,0 +1,25 @@
+# Pull requests into master must come from develop in this repository.
+# The "from-develop" job is a required status check on master (repository ruleset).
+name: PR source
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+jobs:
+  from-develop:
+    name: from-develop
+    runs-on: limitless-runners
+    steps:
+      - name: Only develop may be merged into master
+        env:
+          BASE: ${{ github.base_ref }}
+          HEAD: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ "$BASE" = "master" ] && { [ "$HEAD" != "develop" ] || [ "$HEAD_REPO" != "$REPO" ]; }; then
+            echo "::error::Pull requests into master must come from develop (this one is from $HEAD_REPO:$HEAD)."
+            exit 1
+          fi
+          echo "OK: $HEAD -> $BASE"
