@@ -2,6 +2,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use crate::ui::animation::FrameClock;
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
@@ -62,7 +63,7 @@ impl Skeleton {
             width: Cell::new(w.max(0.0)),
             height: Cell::new(h.max(0.0)),
             radius: Cell::new(None),
-            animated: Cell::new(Some(Instant::now())),
+            animated: Cell::new(Some(crate::ui::animation::now())),
         }))
     }
 
@@ -181,7 +182,7 @@ impl Widget for Skeleton {
         request_frame();
         // A bright band sweeping across every block at once, drawn as
         // slices that fade towards its edges.
-        let center = band_center(start.elapsed(), r.x, r.w);
+        let center = band_center(start.frame_elapsed(), r.x, r.w);
         let slice = 2.0 * BAND / SLICES as f32;
         for i in 0..SLICES {
             let x = center - BAND + i as f32 * slice;

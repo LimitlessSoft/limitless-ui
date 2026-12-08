@@ -142,8 +142,8 @@ then add `<name>` to the `suite` list in both workflows.
 - [x] Alignment, expand/fill, fixed sizes in `Stack`
 - [x] Images
 - [ ] Borders/strokes, shadows
-- [ ] Dirty-region redraw
-- [ ] GPU renderer (wgpu/Vulkan) behind the same `Canvas` API
+- [x] Dirty-region redraw (only changed 32x32 tiles are repainted; `LIMITLESS_UI_FULL_REDRAW=1` turns it off)
+- [ ] GPU renderer (wgpu/Vulkan) behind the same `Canvas` API, picked at startup (design: [ideas/gpu-backend.md](ideas/gpu-backend.md))
 - [ ] Shaping (HarfBuzz/rustybuzz) for complex scripts
 - [ ] Accessibility tree (AccessKit)
 - [ ] The DSL

@@ -720,7 +720,7 @@ impl Table {
         if s.chars().any(char::is_control) || len == 0 || self.is_loading() {
             return false;
         }
-        let now = Instant::now();
+        let now = crate::ui::animation::now();
         let fresh = self.rf().typed_at.get().is_none_or(|t| now.duration_since(t) > TYPE_RESET);
         self.rf().typed_at.set(Some(now));
         let prefix = {
@@ -784,7 +784,7 @@ pub(super) fn draw_cell_text(canvas: &mut Canvas, s: &str, at: Point, w: f32, co
 mod tests {
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
-    use std::time::Instant;
+    
 
     use crate::prelude::*;
 
@@ -1034,7 +1034,7 @@ mod tests {
         assert!(typed("e")); // "bbe"? no: a new prefix "bbe" matches nothing
         assert_eq!(t.selected_rows(), vec![2]);
         // After a pause the prefix starts over.
-        t.0.row_features.typed_at.set(Instant::now().checked_sub(std::time::Duration::from_secs(2)));
+        t.0.row_features.typed_at.set(crate::ui::animation::now().checked_sub(std::time::Duration::from_secs(2)));
         typed("b");
         typed("e");
         assert_eq!(t.selected_rows(), vec![4]);

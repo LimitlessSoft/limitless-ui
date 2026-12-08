@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
-use crate::render::canvas::Canvas;
+use crate::render::canvas::{Canvas, Paint};
 use crate::ui::theme;
 use crate::ui::widget::{Constraints, Sizing};
 
@@ -210,6 +210,7 @@ pub(super) fn smooth(points: &[Point]) -> Vec<Point> {
 }
 
 /// The y of the polyline `line` (sorted by x) at `x`, clamped to its ends.
+#[cfg(test)]
 pub(super) fn y_at(line: &[Point], x: f32) -> f32 {
     let i = line.partition_point(|p| p.x < x);
     if i == 0 {
@@ -238,10 +239,6 @@ pub(super) fn fill_area(canvas: &mut Canvas, top: &[Point], floor: Floor, color:
         return;
     }
     let (x0, x1) = (top[0].x, top[top.len() - 1].x);
-    let floor_y = |x: f32| match floor {
-        Floor::Level(y) => y,
-        Floor::Line(line) => y_at(line, x),
-    };
     let mut y0 = f32::INFINITY;
     let mut y1 = f32::NEG_INFINITY;
     for p in top {
@@ -258,17 +255,22 @@ pub(super) fn fill_area(canvas: &mut Canvas, top: &[Point], floor: Floor, color:
             y1 = y1.max(p.y);
         }),
     }
-    let span = |x: f32| (y_at(top, x), floor_y(x));
+    let level;
+    let bottom: &[Point] = match floor {
+        Floor::Level(y) => {
+            level = [Point::new(x0, y), Point::new(x1, y)];
+            &level
+        }
+        Floor::Line(line) => line,
+    };
     if !gradient {
-        canvas.fill_spans(x0, x1, span, |_| color);
+        canvas.fill_area(top, bottom, color);
         return;
     }
     // Strong near the top of the area, fading out toward its bottom.
     let (strong, weak) = (0.45, 0.04);
-    canvas.fill_spans(x0, x1, span, |y| {
-        let t = ((y - y0) / (y1 - y0).max(1.0)).clamp(0.0, 1.0);
-        fade(color, strong + (weak - strong) * t)
-    });
+    let paint = Paint::linear(Point::new(x0, y0), Point::new(x0, y0 + (y1 - y0).max(1.0)), fade(color, strong), fade(color, weak));
+    canvas.fill_area(top, bottom, paint);
 }
 
 /// A line through `points`, in order.
@@ -280,19 +282,10 @@ pub(super) fn stroke_polyline(canvas: &mut Canvas, points: &[Point], width: f32,
 
 /// Fill a closed polygon (even-odd rule).
 pub(super) fn fill_polygon(canvas: &mut Canvas, corners: &[Point], color: Color) {
-    if corners.len() < 3 {
-        return;
-    }
-    let (mut x0, mut y0, mut x1, mut y1) = (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
-    for p in corners {
-        x0 = x0.min(p.x);
-        y0 = y0.min(p.y);
-        x1 = x1.max(p.x);
-        y1 = y1.max(p.y);
-    }
-    canvas.fill_shape(rect(x0, y0, x1 - x0, y1 - y0), color, |p| point_in_polygon(p, corners));
+    canvas.fill_polygon(corners, color);
 }
 
+#[cfg(test)]
 pub(super) fn point_in_polygon(p: Point, corners: &[Point]) -> bool {
     let mut inside = false;
     for (i, a) in corners.iter().enumerate() {

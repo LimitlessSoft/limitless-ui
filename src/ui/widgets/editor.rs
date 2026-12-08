@@ -1750,7 +1750,7 @@ impl Editor {
         if !self.enabled.get() {
             return;
         }
-        let now = Instant::now();
+        let now = crate::ui::animation::now();
         let count = match self.last_click.get() {
             Some((when, at, n))
                 if now.duration_since(when) < MULTI_CLICK_TIME

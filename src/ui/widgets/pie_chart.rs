@@ -3,9 +3,10 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use crate::ui::animation::FrameClock;
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
-use crate::render::canvas::Canvas;
+use crate::render::canvas::{Arc, Canvas};
 use crate::render::text::Text;
 use crate::ui::animation::{ease_out, request_frame};
 use crate::ui::theme;
@@ -355,7 +356,7 @@ impl PieChart {
             .map(|(i, s)| if s.value.is_finite() && !hidden.contains(&i) { s.value.max(0.0) } else { 0.0 })
             .collect();
         let Some(start) = self.0.glide.get() else { return target };
-        let t = start.elapsed().as_secs_f32() / ANIMATION.as_secs_f32();
+        let t = start.frame_elapsed().as_secs_f32() / ANIMATION.as_secs_f32();
         if t >= 1.0 {
             self.0.glide.set(None);
             return target;
@@ -369,7 +370,7 @@ impl PieChart {
     /// How much of the sweep is drawn (below 1 while sweeping in).
     fn grown(&self) -> f32 {
         let Some(start) = self.0.grow.get() else { return 1.0 };
-        let t = start.elapsed().as_secs_f32() / ANIMATION.as_secs_f32();
+        let t = start.frame_elapsed().as_secs_f32() / ANIMATION.as_secs_f32();
         if t >= 1.0 {
             self.0.grow.set(None);
             return 1.0;
@@ -385,7 +386,7 @@ impl PieChart {
     fn glide_from(&self, before: Option<Vec<f32>>) {
         if let Some(before) = before {
             *self.0.from.borrow_mut() = before;
-            self.0.glide.set(Some(Instant::now()));
+            self.0.glide.set(Some(crate::ui::animation::now()));
         }
     }
 
@@ -469,11 +470,9 @@ impl PieChart {
         if f.arcs.is_empty() || sweep < TAU - 1e-3 {
             let c = f.center;
             let track = if f.arcs.is_empty() { theme.border } else { fade(theme.border, 0.5) };
-            canvas.fill_shape(rect(c.x - f.radius, c.y - f.radius, 2.0 * f.radius, 2.0 * f.radius), track, |p| {
-                let d = ((p.x - c.x).powi(2) + (p.y - c.y).powi(2)).sqrt();
-                let a = (angle_of(p.x - c.x, p.y - c.y) - start).rem_euclid(TAU);
-                d <= f.radius && d >= f.radius * hole && a <= sweep
-            });
+            // `angle_of` counts from straight up; `Arc` from pointing right.
+            let arc = Arc { center: c, outer: f.radius, inner: f.radius * hole, start: start - FRAC_PI_2, sweep, round_caps: false, inset: 0.0 };
+            canvas.fill_arc(arc, track);
             if f.arcs.is_empty() {
                 return;
             }
@@ -482,22 +481,10 @@ impl PieChart {
             let outer = f.radius + if hovered == Some(i) { GROW } else { 0.0 };
             let inner = f.radius * hole;
             let c = f.center;
-            let area = rect(c.x - outer, c.y - outer, 2.0 * outer, 2.0 * outer);
             let color = self.color_of(i, &slices[i]);
-            canvas.fill_shape(area, color, |p| {
-                let (dx, dy) = (p.x - c.x, p.y - c.y);
-                let d = (dx * dx + dy * dy).sqrt();
-                if d > outer || d < inner {
-                    return false;
-                }
-                let a = (angle_of(dx, dy) - start).rem_euclid(TAU);
-                if a < a0 || a >= a1 {
-                    return false;
-                }
-                // Keep `half_gap` px from both straight edges.
-                let edge = |da: f32| if da >= FRAC_PI_2 { f32::INFINITY } else { d * da.sin() };
-                edge(a - a0) >= half_gap && edge(a1 - a) >= half_gap
-            });
+            // Keeping `half_gap` from both straight edges.
+            let arc = Arc { center: c, outer, inner, start: start + a0 - FRAC_PI_2, sweep: a1 - a0, round_caps: false, inset: half_gap };
+            canvas.fill_arc(arc, color);
         }
     }
 
@@ -601,7 +588,7 @@ impl Widget for PieChart {
 
     fn paint(&self, canvas: &mut Canvas, input: &Input) {
         if self.0.animated.get() && !self.0.painted.get() {
-            self.0.grow.set(Some(Instant::now()));
+            self.0.grow.set(Some(crate::ui::animation::now()));
         }
         self.0.painted.set(true);
         let f = self.frame(canvas.text());

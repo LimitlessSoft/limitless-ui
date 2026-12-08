@@ -2,6 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use crate::ui::animation::FrameClock;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
@@ -223,7 +224,7 @@ impl Switch {
         }
         let from = self.knob();
         self.0.on.set(on);
-        self.0.animation.set(Some((Instant::now(), from)));
+        self.0.animation.set(Some((crate::ui::animation::now(), from)));
         self.fire();
     }
 
@@ -262,7 +263,7 @@ impl Switch {
         let Some((start, from)) = self.0.animation.get() else {
             return target;
         };
-        let t = start.elapsed().as_secs_f32() / ANIMATION.as_secs_f32();
+        let t = start.frame_elapsed().as_secs_f32() / ANIMATION.as_secs_f32();
         if t >= 1.0 {
             self.0.animation.set(None);
             return target;

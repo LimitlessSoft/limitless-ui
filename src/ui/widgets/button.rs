@@ -3,9 +3,10 @@ use std::f32::consts::TAU;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use crate::ui::animation::FrameClock;
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
-use crate::render::canvas::Canvas;
+use crate::render::canvas::{Arc, Canvas};
 use crate::render::text::Text;
 use crate::ui::animation::request_frame;
 use crate::ui::icons::{self, Icon};
@@ -204,46 +205,27 @@ pub(crate) fn paint_look(canvas: &mut Canvas, rect: Rect, radius: f32, look: &Lo
     }
 }
 
-/// Whether `p` is inside the rounded rectangle `r`.
-fn in_rounded(r: Rect, radius: f32, p: Point) -> bool {
-    let radius = radius.min(r.w / 2.0).min(r.h / 2.0).max(0.0);
-    let qx = (p.x - (r.x + r.w / 2.0)).abs() - (r.w / 2.0 - radius);
-    let qy = (p.y - (r.y + r.h / 2.0)).abs() - (r.h / 2.0 - radius);
-    let outside = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt();
-    outside + qx.max(qy).min(0.0) <= radius
-}
-
 /// An antialiased rounded outline `width` thick, inside `rect`.
 pub(crate) fn stroke_rounded_rect(canvas: &mut Canvas, rect: Rect, radius: f32, width: f32, color: Color) {
-    let inner = rect.inset(width);
-    let inner_radius = (radius - width).max(0.0);
-    // Skip the middle quickly: only the band near the edge can be hit.
-    let core = rect.inset(width + radius.max(width) + 1.0);
-    canvas.fill_shape(rect, color, |p| {
-        !core.contains(p) && in_rounded(rect, radius, p) && !in_rounded(inner, inner_radius, p)
-    });
+    canvas.stroke_rounded_rect(rect, radius, width, color);
 }
 
 thread_local! {
     /// Shared clock for spinners, so they all turn together.
-    static SPIN_EPOCH: Instant = Instant::now();
+    static SPIN_EPOCH: Instant = crate::ui::animation::now();
 }
 
 /// A turning three-quarter ring filling `area`, for busy controls.
 /// Keeps asking for frames while drawn.
 pub(crate) fn draw_spinner(canvas: &mut Canvas, area: Rect, color: Color) {
     request_frame();
-    let t = SPIN_EPOCH.with(|e| e.elapsed().as_secs_f32());
+    let t = SPIN_EPOCH.with(|e| e.frame_elapsed().as_secs_f32());
     let start = (t * 1.2).fract() * TAU;
     let size = area.w.min(area.h);
     let width = (size * 0.14).max(1.5);
     let radius = size / 2.0 - width / 2.0;
-    let (cx, cy) = (area.x + area.w / 2.0, area.y + area.h / 2.0);
-    canvas.fill_shape(area, color, |p| {
-        let (dx, dy) = (p.x - cx, p.y - cy);
-        let on_ring = ((dx * dx + dy * dy).sqrt() - radius).abs() <= width / 2.0;
-        on_ring && (dy.atan2(dx) - start).rem_euclid(TAU) <= TAU * 0.75
-    });
+    let center = Point::new(area.x + area.w / 2.0, area.y + area.h / 2.0);
+    canvas.fill_arc(Arc::stroke(center, radius, width, start, TAU * 0.75), color);
 }
 
 type ClickFn = Box<dyn FnMut(&Button)>;
@@ -592,7 +574,7 @@ impl Button {
     /// Whether a key click is still being shown as a press.
     fn flashing(&self) -> bool {
         let Some(at) = self.0.key_flash.get() else { return false };
-        if at.elapsed() >= KEY_FLASH {
+        if at.frame_elapsed() >= KEY_FLASH {
             self.0.key_flash.set(None);
             return false;
         }
@@ -688,7 +670,7 @@ impl Widget for Button {
         if !press || !self.interactive() {
             return false;
         }
-        self.0.key_flash.set(Some(Instant::now()));
+        self.0.key_flash.set(Some(crate::ui::animation::now()));
         self.fire();
         true
     }
@@ -703,7 +685,6 @@ mod tests {
     use std::cell::Cell;
     use std::rc::Rc;
 
-    use super::in_rounded;
     use crate::prelude::*;
 
     #[test]
@@ -753,13 +734,5 @@ mod tests {
         let idle = measure(busy.clone());
         busy.set_loading(true);
         assert!(measure(busy).w > idle.w);
-    }
-
-    #[test]
-    fn rounded_rect_test_matches_corners() {
-        let r = Rect::new(Point::ZERO, Size::new(20.0, 10.0));
-        assert!(in_rounded(r, 4.0, Point::new(10.0, 5.0)));
-        assert!(!in_rounded(r, 4.0, Point::new(0.2, 0.2)));
-        assert!(in_rounded(r, 0.0, Point::new(0.2, 0.2)));
     }
 }

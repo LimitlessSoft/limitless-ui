@@ -2,6 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use crate::ui::animation::FrameClock;
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
@@ -690,7 +691,7 @@ impl Chart {
     fn view(&self) -> Vec<Series> {
         let target = self.target();
         let Some(start) = self.0.animation.get() else { return target };
-        let t = start.elapsed().as_secs_f32() / ANIMATION.as_secs_f32();
+        let t = start.frame_elapsed().as_secs_f32() / ANIMATION.as_secs_f32();
         if t >= 1.0 {
             self.0.animation.set(None);
             return target;
@@ -718,7 +719,7 @@ impl Chart {
     fn glide_from(&self, before: Option<Vec<Series>>) {
         if let Some(before) = before {
             *self.0.from.borrow_mut() = before;
-            self.0.animation.set(Some(Instant::now()));
+            self.0.animation.set(Some(crate::ui::animation::now()));
         }
     }
 
@@ -1552,7 +1553,7 @@ impl Widget for Chart {
         if self.0.animated.get() && !self.0.painted.get() {
             // Grow in from zero the first time.
             self.0.from.borrow_mut().clear();
-            self.0.animation.set(Some(Instant::now()));
+            self.0.animation.set(Some(crate::ui::animation::now()));
         }
         self.0.painted.set(true);
         let view = self.view();

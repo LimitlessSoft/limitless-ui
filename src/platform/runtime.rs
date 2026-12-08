@@ -16,7 +16,7 @@ use winit::keyboard::{Key as OsKey, ModifiersState, NamedKey};
 use winit::window::{CursorIcon, ResizeDirection, Window as OsWindow, WindowId};
 
 use crate::base::geometry::{Point, Size};
-use crate::render::canvas::Canvas;
+use crate::render::frame::{Frame, PxRect};
 use crate::render::text::Text;
 use crate::ui::chrome::{ChromeButton, Edge, Hit};
 use crate::ui::{scale, theme};
@@ -48,6 +48,14 @@ struct WinState {
     /// Largest pixel count `surface` has been sized for. Its buffers never
     /// shrink, so it is replaced when the window gets much smaller.
     surface_peak: u64,
+    /// The window's picture, redrawn only where it changes.
+    frame: Frame,
+    /// What each of the last few frames redrew, newest first, to bring
+    /// older softbuffer buffers up to date.
+    damage: Vec<Vec<PxRect>>,
+    /// The windowing system is X11, which may lose the window's contents
+    /// (and then asks for a redraw) when no compositor keeps them.
+    x11: bool,
     input: Input,
     /// Shift/Ctrl/Alt/Super currently held.
     modifiers: ModifiersState,
@@ -132,6 +140,11 @@ impl Runtime {
         let context = Context::new(os.clone()).expect("failed to create softbuffer context");
         let surface = Surface::new(&context, os.clone()).expect("failed to create surface");
         let id = os.id();
+        let x11 = {
+            use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            os.window_handle()
+                .is_ok_and(|h| matches!(h.as_raw(), RawWindowHandle::Xlib(_) | RawWindowHandle::Xcb(_)))
+        };
         let os_decorations = window.decorations_now().is_system();
         self.windows.insert(
             id,
@@ -142,6 +155,9 @@ impl Runtime {
                 context,
                 surface,
                 surface_peak: 0,
+                frame: Frame::new(),
+                damage: Vec::new(),
+                x11,
                 input: Input::default(),
                 modifiers: ModifiersState::empty(),
                 drag: None,
@@ -217,6 +233,7 @@ impl Runtime {
         if pixels * 2 < win.surface_peak {
             win.surface = Surface::new(&win.context, win.os.clone()).expect("failed to create surface");
             win.surface_peak = 0;
+            win.damage.clear();
         }
         win.surface_peak = win.surface_peak.max(pixels);
         win.surface.resize(w, h).expect("failed to resize surface");
@@ -244,6 +261,9 @@ impl Runtime {
             win.chrome_pressed = None;
         }
 
+        // Animations read the clock once per frame, so the record and
+        // redraw passes below draw the same picture.
+        crate::ui::animation::begin_frame(Instant::now());
         let scale = win.scale();
         let logical = win.logical_size();
         let maximized = win.os.is_maximized();
@@ -281,18 +301,10 @@ impl Runtime {
             input
         };
 
-        let mut buffer = win
-            .surface
-            .buffer_mut()
-            .expect("failed to get pixel buffer");
-        {
-            let mut canvas = Canvas::new(
-                &mut buffer,
-                size.width as usize,
-                size.height as usize,
-                scale,
-                &self.text,
-            );
+        let (width, height) = (size.width as usize, size.height as usize);
+        let window = &win.window;
+        let (input, chrome_pressed) = (&win.input, win.chrome_pressed);
+        let damage = win.frame.render(width, height, scale, &self.text, |canvas| {
             canvas.clear(theme::current().background);
             canvas.with_clip(area, |c| {
                 root.paint(c, &input_for(None));
@@ -300,22 +312,23 @@ impl Runtime {
                     layer.paint(c, &input_for(Some(i)));
                 }
                 for overlay in &overlays {
-                    overlay.paint(c, &win.input);
+                    overlay.paint(c, input);
                 }
                 // A dragged accordion item follows the pointer above all.
-                crate::ui::widgets::paint_drag_ghost(&win.window, c);
+                crate::ui::widgets::paint_drag_ghost(window, c);
             });
             decorations.paint(
-                &mut canvas,
-                win.window.title(),
+                canvas,
+                window.title(),
                 logical,
                 maximized,
-                win.window.is_resizable(),
-                win.input.mouse,
-                win.chrome_pressed,
+                window.is_resizable(),
+                input.mouse,
+                chrome_pressed,
             );
-        }
-        buffer.present().expect("failed to present");
+        });
+        crate::ui::animation::end_frame();
+        present(win, damage);
         // Something is animating: draw again as soon as possible.
         if crate::ui::animation::take_frame_request() {
             win.os.request_redraw();
@@ -612,6 +625,51 @@ impl ApplicationHandler for Runtime {
             _ => {}
         }
     }
+}
+
+/// Copy what changed from the window's `Frame` into the next softbuffer
+/// buffer and show it.
+fn present(win: &mut WinState, damage: Vec<PxRect>) {
+    // Nothing changed. Other systems keep showing the last picture; X11
+    // without a compositor may have lost it, so show it again there.
+    if damage.is_empty() && !win.x11 && !win.damage.is_empty() {
+        return;
+    }
+    let mut buffer = win.surface.buffer_mut().expect("failed to get pixel buffer");
+    let width = win.frame.width();
+    let pixels = win.frame.pixels();
+    // The buffer holds the picture from `age` frames ago (0: unknown).
+    let age = buffer.age() as usize;
+    let full = age == 0 || age > win.damage.len() + 1 || buffer.len() != pixels.len();
+    if full {
+        buffer.copy_from_slice(pixels);
+    } else {
+        for r in damage.iter().chain(win.damage.iter().take(age - 1).flatten()) {
+            for y in r.y..r.y + r.h {
+                let row = y * width;
+                buffer[row + r.x..row + r.x + r.w].copy_from_slice(&pixels[row + r.x..row + r.x + r.w]);
+            }
+        }
+    }
+    let result = if full || damage.is_empty() {
+        buffer.present()
+    } else {
+        let rects: Vec<softbuffer::Rect> = damage
+            .iter()
+            .filter_map(|r| {
+                Some(softbuffer::Rect {
+                    x: r.x as u32,
+                    y: r.y as u32,
+                    width: NonZeroU32::new(r.w as u32)?,
+                    height: NonZeroU32::new(r.h as u32)?,
+                })
+            })
+            .collect();
+        buffer.present_with_damage(&rects)
+    };
+    result.expect("failed to present");
+    win.damage.insert(0, damage);
+    win.damage.truncate(3);
 }
 
 fn to_os_icon(icon: &WindowIcon) -> Option<winit::window::Icon> {

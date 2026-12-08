@@ -2,9 +2,10 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use crate::ui::animation::FrameClock;
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
-use crate::render::canvas::Canvas;
+use crate::render::canvas::{Canvas, Paint};
 use crate::render::text::Text;
 use crate::ui::animation::{ease_out, request_frame};
 use crate::ui::theme;
@@ -104,7 +105,7 @@ impl Glide {
         }
         let from = self.shown();
         self.value.set(value);
-        self.animation.set(Some((Instant::now(), from)));
+        self.animation.set(Some((crate::ui::animation::now(), from)));
         true
     }
 
@@ -114,7 +115,7 @@ impl Glide {
         let Some((start, from)) = self.animation.get() else {
             return target;
         };
-        let t = start.elapsed().as_secs_f32() / ANIMATION.as_secs_f32();
+        let t = start.frame_elapsed().as_secs_f32() / ANIMATION.as_secs_f32();
         if t >= 1.0 {
             self.animation.set(None);
             return target;
@@ -451,11 +452,6 @@ fn sweep(elapsed: Duration) -> (f32, f32) {
     (start.max(0.0), (start + SWEEP_LEN).min(1.0))
 }
 
-/// Whether `p` is on a stripe: bands at 45 degrees, `offset` along.
-fn on_stripe(p: Point, offset: f32) -> bool {
-    (p.x - p.y - offset).rem_euclid(STRIPE) < STRIPE / 2.0
-}
-
 impl Widget for ProgressBar {
     fn base(&self) -> &WidgetBase {
         &self.0.base
@@ -517,7 +513,7 @@ impl Widget for ProgressBar {
         let (from, to) = match indeterminate {
             Some(start) => {
                 request_frame();
-                sweep(start.elapsed())
+                sweep(start.frame_elapsed())
             }
             None => (0.0, self.shown()),
         };
@@ -525,7 +521,7 @@ impl Widget for ProgressBar {
         let stripes = self.0.striped.get().then(|| match self.0.animated.get() {
             Some(start) => {
                 request_frame();
-                start.elapsed().as_secs_f32() * STRIPE_SPEED
+                start.frame_elapsed().as_secs_f32() * STRIPE_SPEED
             }
             None => 0.0,
         });
@@ -544,12 +540,8 @@ impl Widget for ProgressBar {
             canvas.fill_rounded_rect(bar, round(bar), color);
             if let Some(offset) = stripes {
                 let light = fade(theme.on_accent, 0.22);
-                let rr = round(bar);
-                canvas.with_clip(bar, |c| {
-                    c.fill_shape(bar, light, |p| {
-                        on_stripe(p, offset) && rounded_contains(bar, rr, p)
-                    })
-                });
+                let stripes = Paint::Stripes { period: STRIPE, offset, color: light };
+                canvas.fill_rounded_rect(bar, round(bar), stripes);
             }
         }
 
@@ -581,12 +573,6 @@ impl Widget for ProgressBar {
     }
 }
 
-/// Whether `p` is inside `r` with corners rounded by `radius`.
-fn rounded_contains(r: Rect, radius: f32, p: Point) -> bool {
-    let cx = p.x.clamp(r.x + radius, r.x + r.w - radius);
-    let cy = p.y.clamp(r.y + radius, r.y + r.h - radius);
-    (p.x - cx).powi(2) + (p.y - cy).powi(2) <= radius * radius
-}
 
 #[cfg(test)]
 mod tests {
@@ -594,7 +580,7 @@ mod tests {
     use std::rc::Rc;
     use std::time::Duration;
 
-    use super::{on_stripe, percent, sweep, ProgressBar, ProgressKind, ANIMATION, STRIPE};
+    use super::{percent, sweep, ProgressBar, ProgressKind, ANIMATION};
     use crate::prelude::*;
 
     #[test]
@@ -675,7 +661,5 @@ mod tests {
         assert_eq!(p.get_kind(), ProgressKind::Error);
         assert!(p.0.striped.get());
         assert_ne!(ProgressKind::Success.color(), ProgressKind::Error.color());
-        assert!(on_stripe(Point::new(1.0, 0.0), 0.0));
-        assert!(!on_stripe(Point::new(STRIPE / 2.0 + 1.0, 0.0), 0.0));
     }
 }

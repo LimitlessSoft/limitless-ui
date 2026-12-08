@@ -2,6 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
+use crate::ui::animation::FrameClock;
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
@@ -431,7 +432,7 @@ impl Dialog {
         self.0.children.set_window(window.downgrade());
         *self.0.prev_focus.borrow_mut() = window.focused();
         window.clear_focus();
-        self.0.opened_at.set(Some(Instant::now()));
+        self.0.opened_at.set(Some(crate::ui::animation::now()));
         window.push_layer(self, Layer::Modal);
         let first = self.0.initial_focus.borrow().as_ref().map(|w| w.clone_box());
         if let Some(first) = first {
@@ -629,7 +630,7 @@ impl Widget for Dialog {
             .0
             .opened_at
             .get()
-            .map_or(1.0, |at| at.elapsed().as_secs_f32() / FADE_IN.as_secs_f32());
+            .map_or(1.0, |at| at.frame_elapsed().as_secs_f32() / FADE_IN.as_secs_f32());
         if k < 1.0 {
             request_frame();
         }

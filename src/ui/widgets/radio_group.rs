@@ -2,6 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use crate::ui::animation::FrameClock;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
@@ -235,7 +236,7 @@ impl RadioGroup {
             return;
         }
         let before = self.0.selected.replace(Some(index));
-        self.0.animation.set(Some((Instant::now(), before)));
+        self.0.animation.set(Some((crate::ui::animation::now(), before)));
         self.fire(index);
     }
 
@@ -243,7 +244,7 @@ impl RadioGroup {
     pub fn clear_selection(&self) {
         let before = self.0.selected.take();
         if before.is_some() {
-            self.0.animation.set(Some((Instant::now(), before)));
+            self.0.animation.set(Some((crate::ui::animation::now(), before)));
         }
     }
 
@@ -300,7 +301,7 @@ impl RadioGroup {
     /// The animation's eased progress and the option selected before, if moving.
     fn progress(&self) -> Option<(f32, Option<usize>)> {
         let (start, before) = self.0.animation.get()?;
-        let t = start.elapsed().as_secs_f32() / ANIMATION.as_secs_f32();
+        let t = start.frame_elapsed().as_secs_f32() / ANIMATION.as_secs_f32();
         if t >= 1.0 {
             self.0.animation.set(None);
             return None;

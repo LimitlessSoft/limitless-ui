@@ -21,7 +21,8 @@ pub mod prelude {
     pub use crate::base::color::Color;
     pub use crate::base::geometry::{Point, Rect, Size};
     pub use crate::render::bitmap::Bitmap;
-    pub use crate::render::canvas::{Canvas, ImageStyle};
+    pub use crate::render::canvas::{Arc, Canvas, ImageStyle, Paint, Stops};
+    pub use crate::render::frame::Frame;
     pub use crate::render::text::Text;
     pub use crate::ui::container::{ChildData, Children, Container};
     pub use crate::ui::animation::request_frame;

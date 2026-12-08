@@ -39,19 +39,7 @@ pub(crate) fn contrast(bg: Color) -> Color {
 /// A rounded-rectangle outline `width` thick, inside the edge of `r`.
 /// Unlike filling twice, it leaves the middle untouched.
 pub(crate) fn ring(canvas: &mut Canvas, r: Rect, radius: f32, width: f32, color: Color) {
-    let radius = radius.min(r.w / 2.0).min(r.h / 2.0).max(0.0);
-    // Distance outside a rounded rect (negative inside).
-    let sdf = |p: Point, r: Rect, rad: f32| {
-        let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
-        let qx = (p.x - cx).abs() - (r.w / 2.0 - rad);
-        let qy = (p.y - cy).abs() - (r.h / 2.0 - rad);
-        let out = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt();
-        out + qx.max(qy).min(0.0) - rad
-    };
-    canvas.fill_shape(r, color, |p| {
-        let d = sdf(p, r, radius);
-        d <= 0.0 && d > -width
-    });
+    canvas.stroke_rounded_rect(r, radius, width, color);
 }
 
 /// Byte length of the longest start of `s` no wider than `max`; at least

@@ -3,6 +3,7 @@
 //! runtime then draws another frame right after the current one.
 
 use std::cell::Cell;
+use std::time::{Duration, Instant};
 
 thread_local! {
     static FRAME_REQUESTED: Cell<bool> = const { Cell::new(false) };
@@ -22,4 +23,36 @@ pub(crate) fn take_frame_request() -> bool {
 pub fn ease_out(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     1.0 - (1.0 - t).powi(3)
+}
+
+thread_local! {
+    /// The time the frame being drawn is drawn at; `None` between frames.
+    static FRAME_TIME: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+/// The current time for animations. While a frame is drawn it stays fixed
+/// at the frame's start, so painting twice (as partial redraws do) draws
+/// the same picture; between frames it is the real time.
+pub fn now() -> Instant {
+    FRAME_TIME.with(|t| t.get()).unwrap_or_else(Instant::now)
+}
+
+/// Fix `now()` at `at` until `end_frame`.
+pub(crate) fn begin_frame(at: Instant) {
+    FRAME_TIME.with(|t| t.set(Some(at)));
+}
+
+pub(crate) fn end_frame() {
+    FRAME_TIME.with(|t| t.set(None));
+}
+
+/// `Instant::elapsed`, measured to `now()`.
+pub trait FrameClock {
+    fn frame_elapsed(&self) -> Duration;
+}
+
+impl FrameClock for Instant {
+    fn frame_elapsed(&self) -> Duration {
+        now().saturating_duration_since(*self)
+    }
 }

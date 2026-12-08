@@ -2,6 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use crate::ui::animation::FrameClock;
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
@@ -325,7 +326,7 @@ impl ScrollView {
 
     /// Move a smooth scroll or fling on by the time since the last frame.
     fn step(&self) {
-        let now = Instant::now();
+        let now = crate::ui::animation::now();
         let dt = self
             .0
             .last_tick
@@ -396,7 +397,7 @@ impl ScrollView {
         let view = self.clone();
         let start = self.offset();
         // Last pointer position and time, and the smoothed speed.
-        let last = Rc::new(Cell::new((at, Instant::now())));
+        let last = Rc::new(Cell::new((at, crate::ui::animation::now())));
         let speed = Rc::new(Cell::new(Point::ZERO));
         let moved = Rc::new(Cell::new(false));
         {
@@ -406,7 +407,7 @@ impl ScrollView {
                     return true; // never really dragged: a click
                 }
                 // Let go while moving: fling.
-                if last.get().1.elapsed() < Duration::from_millis(80) {
+                if last.get().1.frame_elapsed() < Duration::from_millis(80) {
                     view.0.velocity.set(speed.get());
                     request_frame();
                 }
@@ -422,7 +423,7 @@ impl ScrollView {
             view.0.offset.set(Point::new((start.x - dx).max(0.0), (start.y - dy).max(0.0)));
             view.clamp();
             let (prev, then) = last.get();
-            let now = Instant::now();
+            let now = crate::ui::animation::now();
             let dt = now.duration_since(then).as_secs_f32();
             if dt > 0.0 {
                 let v = Point::new(-(p.x - prev.x) / dt, -(p.y - prev.y) / dt);
