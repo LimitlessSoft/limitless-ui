@@ -36,6 +36,19 @@ pub(super) fn fade(color: Color, a: f32) -> Color {
     }
 }
 
+/// The color `t` (0..=1) of the way from `a` to `b`.
+pub(super) fn mix(a: Color, b: Color, t: f32) -> Color {
+    let t = t.clamp(0.0, 1.0);
+    let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+    Color { r: m(a.r, b.r), g: m(a.g, b.g), b: m(a.b, b.b), a: m(a.a, b.a) }
+}
+
+/// White or near-black, whichever reads better on `background`.
+pub(super) fn text_on(background: Color) -> Color {
+    let l = 0.299 * background.r as f32 + 0.587 * background.g as f32 + 0.114 * background.b as f32;
+    if l > 150.0 { Color::rgb(0x1A1C22) } else { Color::rgb(0xFFFFFF) }
+}
+
 /// Font size of axis labels, legends and hover boxes.
 pub(super) fn small_font() -> f32 {
     theme::current().font_size * 0.75
@@ -304,25 +317,7 @@ pub(super) fn marker(canvas: &mut Canvas, at: Point, color: Color) {
     dot(canvas, at, 4.0, color);
 }
 
-/// One row of legend entries (color square and name) starting at `(x, y)`.
-/// Returns the width used.
-pub(super) fn paint_legend(canvas: &mut Canvas, x: f32, y: f32, items: &[(Color, &str)]) -> f32 {
-    let theme = theme::current();
-    let text = canvas.text();
-    let font = small_font();
-    let lh = text.line_height(font);
-    let mut at = x;
-    for (color, name) in items {
-        let swatch = rect(at, y + (lh - SWATCH) / 2.0, SWATCH, SWATCH);
-        canvas.fill_rounded_rect(swatch, 2.0, *color);
-        at += SWATCH + 6.0;
-        canvas.draw_text(name, Point::new(at, y), font, theme.text);
-        at += text.measure(name, font).w + 14.0;
-    }
-    (at - x - 14.0).max(0.0)
-}
-
-/// Width `paint_legend` takes for `items`.
+/// Width a legend row of `items` takes.
 pub(super) fn legend_width(text: &crate::render::text::Text, items: &[(Color, &str)]) -> f32 {
     let font = small_font();
     let w: f32 = items.iter().map(|(_, name)| SWATCH + 6.0 + text.measure(name, font).w + 14.0).sum();
@@ -374,6 +369,271 @@ pub(super) fn draw_tip(canvas: &mut Canvas, tip: Rect, rows: &[(Option<Color>, S
         let c = if color.is_some() { theme.text } else { theme.text_dim };
         canvas.draw_text(line, at, font, c);
     }
+}
+
+/// How the points of a line series are marked.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Marker {
+    /// Circles on lines when the points are far enough apart, none on areas.
+    #[default]
+    Auto,
+    None,
+    Circle,
+    Square,
+    Diamond,
+    Triangle,
+}
+
+/// Draw a point marker of `shape` with "radius" `r` at `at`. `Auto` and
+/// `None` draw a circle (callers decide whether to draw at all).
+pub(super) fn draw_marker(canvas: &mut Canvas, at: Point, r: f32, shape: Marker, color: Color) {
+    match shape {
+        Marker::Square => canvas.fill_rect(rect(at.x - r * 0.85, at.y - r * 0.85, r * 1.7, r * 1.7), color),
+        Marker::Diamond => {
+            let r = r * 1.2;
+            let corners = [
+                Point::new(at.x, at.y - r),
+                Point::new(at.x + r, at.y),
+                Point::new(at.x, at.y + r),
+                Point::new(at.x - r, at.y),
+            ];
+            fill_polygon(canvas, &corners, color);
+        }
+        Marker::Triangle => {
+            let r = r * 1.25;
+            canvas.fill_triangle(
+                Point::new(at.x, at.y - r),
+                Point::new(at.x + r * 0.95, at.y + r * 0.7),
+                Point::new(at.x - r * 0.95, at.y + r * 0.7),
+                color,
+            );
+        }
+        _ => dot(canvas, at, r, color),
+    }
+}
+
+/// `points` (sorted by x) as steps: each value holds until halfway to the
+/// next point, then jumps.
+pub(super) fn stepped(points: &[Point]) -> Vec<Point> {
+    let mut out = Vec::with_capacity(points.len() * 3);
+    for (k, p) in points.iter().enumerate() {
+        if k > 0 {
+            let prev = points[k - 1];
+            let mid = (prev.x + p.x) / 2.0;
+            out.push(Point::new(mid, prev.y));
+            out.push(Point::new(mid, p.y));
+        }
+        out.push(*p);
+    }
+    out
+}
+
+/// Length of a dash and of the gap after it, for dashed lines.
+const DASH: f32 = 6.0;
+const DASH_GAP: f32 = 4.0;
+
+/// The pieces of the polyline `points` that a dashed line draws.
+pub(super) fn dashes(points: &[Point]) -> Vec<(Point, Point)> {
+    let mut out = Vec::new();
+    // Distance into the current dash + gap cycle.
+    let mut phase = 0.0;
+    for w in points.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let len = ((b.x - a.x).powi(2) + (b.y - a.y).powi(2)).sqrt();
+        if len <= 0.0 {
+            continue;
+        }
+        let at = |d: f32| Point::new(a.x + (b.x - a.x) * d / len, a.y + (b.y - a.y) * d / len);
+        let mut d = 0.0;
+        while d < len {
+            if phase < DASH {
+                let end = (d + DASH - phase).min(len);
+                out.push((at(d), at(end)));
+                phase += end - d;
+                d = end;
+            } else {
+                let end = (d + DASH + DASH_GAP - phase).min(len);
+                phase += end - d;
+                d = end;
+            }
+            if phase >= DASH + DASH_GAP - 1e-4 {
+                phase = 0.0;
+            }
+        }
+    }
+    out
+}
+
+/// A dashed line through `points`, in order.
+pub(super) fn stroke_dashed(canvas: &mut Canvas, points: &[Point], width: f32, color: Color) {
+    for (a, b) in dashes(points) {
+        canvas.stroke_line(a, b, width, color);
+    }
+}
+
+/// `a` moved towards `b` by `t` (0..=1).
+pub(super) fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+/// Options for a value axis: fixed ends, a log scale, how many ticks and
+/// how values are written.
+#[derive(Clone, Default)]
+pub(super) struct AxisOpts {
+    pub min: Option<f32>,
+    pub max: Option<f32>,
+    pub log: bool,
+    pub ticks: Option<usize>,
+    pub format: Option<Format>,
+}
+
+/// A value axis: its range, tick step and whether it is logarithmic.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Scale {
+    pub lo: f32,
+    pub hi: f32,
+    pub step: f32,
+    pub log: bool,
+}
+
+/// Smallest value a log scale can show.
+const LOG_FLOOR: f32 = 1e-6;
+
+impl Scale {
+    /// A plain linear scale.
+    #[cfg(test)]
+    pub fn linear(lo: f32, hi: f32, step: f32) -> Self {
+        Scale { lo, hi, step, log: false }
+    }
+
+    /// A scale showing `data` (smallest, largest) in about `ticks` steps,
+    /// following `opts`.
+    pub fn fit(data: Option<(f32, f32)>, ticks: usize, opts: &AxisOpts) -> Self {
+        let ticks = opts.ticks.unwrap_or(ticks).max(1);
+        if opts.log {
+            let positive = |v: f32| if v.is_finite() && v > 0.0 { Some(v) } else { None };
+            let (dlo, dhi) = data.unwrap_or((1.0, 10.0));
+            let lo = opts.min.and_then(positive).unwrap_or_else(|| {
+                10f32.powf(positive(dlo).unwrap_or(1.0).max(LOG_FLOOR).log10().floor())
+            });
+            let hi = opts.max.and_then(positive).unwrap_or_else(|| {
+                10f32.powf(positive(dhi).unwrap_or(10.0).max(LOG_FLOOR).log10().ceil())
+            });
+            let hi = if hi <= lo { lo * 10.0 } else { hi };
+            return Scale { lo, hi, step: 1.0, log: true };
+        }
+        let (dlo, dhi) = data.unwrap_or((0.0, 1.0));
+        let dlo = opts.min.unwrap_or(dlo);
+        let dhi = opts.max.unwrap_or(dhi);
+        let (nlo, nhi, step) = nice_range(dlo.min(dhi), dhi.max(dlo), ticks);
+        let lo = opts.min.unwrap_or(nlo);
+        let hi = opts.max.unwrap_or(nhi);
+        let hi = if hi - lo < 1e-6 { lo + step } else { hi };
+        Scale { lo, hi, step, log: false }
+    }
+
+    /// Where `v` sits between the ends: 0 at `lo`, 1 at `hi`.
+    pub fn t(&self, v: f32) -> f32 {
+        if self.log {
+            let l = |v: f32| v.max(LOG_FLOOR).log10();
+            (l(v) - l(self.lo)) / (l(self.hi) - l(self.lo)).max(1e-6)
+        } else {
+            (v - self.lo) / (self.hi - self.lo)
+        }
+    }
+
+    /// The value at `t` between the ends (the opposite of `t(..)`).
+    pub fn at(&self, t: f32) -> f32 {
+        if self.log {
+            let (a, b) = (self.lo.max(LOG_FLOOR).log10(), self.hi.max(LOG_FLOOR).log10());
+            10f32.powf(a + (b - a) * t)
+        } else {
+            self.lo + (self.hi - self.lo) * t
+        }
+    }
+
+    /// Where bars start: zero (or the nearest end), or the bottom of a log scale.
+    pub fn base(&self) -> f32 {
+        if self.log { self.lo } else { 0.0_f32.clamp(self.lo, self.hi) }
+    }
+
+    /// The values that get a grid line and a label.
+    pub fn ticks(&self) -> Vec<f32> {
+        if self.log {
+            let a = (self.lo.log10() - 1e-4).ceil() as i32;
+            let b = (self.hi.log10() + 1e-4).floor() as i32;
+            let every = (((b - a) / 8) + 1).max(1);
+            return (a..=b).step_by(every as usize).map(|e| 10f32.powi(e)).collect();
+        }
+        let first = (self.lo / self.step - 1e-4).ceil() * self.step;
+        let n = ((self.hi - first) / self.step + 1e-4).floor().max(-1.0);
+        (0..=n as i64).map(|i| first + self.step * i as f32).collect()
+    }
+
+    /// The text for tick `v`.
+    pub fn label(&self, v: f32, format: Option<&Format>) -> String {
+        match format {
+            Some(f) => f(v),
+            None if self.log => format_value(v, v),
+            None => format_value(v, self.step),
+        }
+    }
+
+    /// The text for a value under the pointer, a bit more precise than ticks.
+    pub fn value(&self, v: f32, format: Option<&Format>) -> String {
+        match format {
+            Some(f) => f(v),
+            None if self.log => plain(v),
+            None => format_value(v, self.step / 10.0),
+        }
+    }
+}
+
+/// A legend row whose entries can be switched off (drawn dim, with a
+/// hollow square). Returns each entry's rect, for clicks.
+pub(super) fn paint_toggle_legend(canvas: &mut Canvas, x: f32, y: f32, items: &[(Color, &str, bool)]) -> Vec<Rect> {
+    let theme = theme::current();
+    let text = canvas.text();
+    let font = small_font();
+    let lh = text.line_height(font);
+    let mut at = x;
+    let mut hits = Vec::with_capacity(items.len());
+    for (color, name, off) in items {
+        let start = at;
+        let swatch = rect(at, y + (lh - SWATCH) / 2.0, SWATCH, SWATCH);
+        if *off {
+            canvas.fill_rounded_rect(swatch, 2.0, fade(*color, 0.6));
+            canvas.fill_rounded_rect(swatch.inset(1.5), 1.0, theme.background);
+        } else {
+            canvas.fill_rounded_rect(swatch, 2.0, *color);
+        }
+        at += SWATCH + 6.0;
+        let c = if *off { fade(theme.text_dim, 0.6) } else { theme.text };
+        canvas.draw_text(name, Point::new(at, y), font, c);
+        let w = text.measure(name, font).w;
+        if *off {
+            canvas.fill_rect(rect(at, y + lh / 2.0, w, 1.0), fade(theme.text_dim, 0.6));
+        }
+        at += w;
+        hits.push(rect(start - 2.0, y - 2.0, at - start + 4.0, lh + 4.0));
+        at += 14.0;
+    }
+    hits
+}
+
+/// Size of the box `draw_pill` draws for `label`.
+pub(super) fn pill_size(text: &crate::render::text::Text, label: &str) -> Size {
+    let font = small_font();
+    Size::new(text.measure(label, font).w + 10.0, text.line_height(font) + 4.0)
+}
+
+/// Small text in a rounded box centered on `at`.
+pub(super) fn draw_pill(canvas: &mut Canvas, label: &str, at: Point, fill: Color, color: Color) -> Rect {
+    let size = pill_size(canvas.text(), label);
+    let r = rect(at.x - size.w / 2.0, at.y - size.h / 2.0, size.w, size.h);
+    canvas.fill_rounded_rect(r, 4.0_f32.min(r.h / 2.0), fill);
+    canvas.draw_text(label, Point::new(r.x + 5.0, r.y + 2.0), small_font(), color);
+    r
 }
 
 #[cfg(test)]
@@ -428,5 +688,43 @@ mod tests {
         let square = [Point::new(0.0, 0.0), Point::new(10.0, 0.0), Point::new(10.0, 10.0), Point::new(0.0, 10.0)];
         assert!(point_in_polygon(Point::new(5.0, 5.0), &square));
         assert!(!point_in_polygon(Point::new(15.0, 5.0), &square));
+    }
+
+    #[test]
+    fn steps_hold_until_halfway() {
+        let pts = [Point::new(0.0, 5.0), Point::new(10.0, 1.0)];
+        let s = stepped(&pts);
+        assert_eq!(s, [Point::new(0.0, 5.0), Point::new(5.0, 5.0), Point::new(5.0, 1.0), Point::new(10.0, 1.0)]);
+    }
+
+    #[test]
+    fn dashes_alternate_along_the_line() {
+        let d = dashes(&[Point::new(0.0, 0.0), Point::new(25.0, 0.0)]);
+        let xs: Vec<(f32, f32)> = d.iter().map(|(a, b)| (a.x, b.x)).collect();
+        assert_eq!(xs, [(0.0, 6.0), (10.0, 16.0), (20.0, 25.0)]);
+        // The pattern carries on round corners.
+        let d = dashes(&[Point::new(0.0, 0.0), Point::new(3.0, 0.0), Point::new(3.0, 10.0)]);
+        assert_eq!(d[1], (Point::new(3.0, 0.0), Point::new(3.0, 3.0)));
+    }
+
+    #[test]
+    fn scales_follow_their_options() {
+        let s = Scale::fit(Some((3.0, 97.0)), 5, &AxisOpts::default());
+        assert_eq!((s.lo, s.hi, s.step), (0.0, 100.0, 20.0));
+        assert_eq!(s.t(50.0), 0.5);
+        let fixed = AxisOpts { min: Some(10.0), max: Some(50.0), ..Default::default() };
+        let s = Scale::fit(Some((3.0, 97.0)), 4, &fixed);
+        assert_eq!((s.lo, s.hi), (10.0, 50.0));
+        assert_eq!(s.ticks(), [10.0, 20.0, 30.0, 40.0, 50.0]);
+        let log = AxisOpts { log: true, ..Default::default() };
+        let s = Scale::fit(Some((3.0, 4200.0)), 4, &log);
+        assert_eq!((s.lo, s.hi), (1.0, 10000.0));
+        assert_eq!(s.ticks(), [1.0, 10.0, 100.0, 1000.0, 10000.0]);
+        assert!((s.t(100.0) - 0.5).abs() < 1e-5);
+        assert!((s.at(0.5) - 100.0).abs() < 1e-2);
+        assert_eq!(s.base(), 1.0);
+        assert_eq!(s.label(1000.0, None), "1k");
+        let f: Format = Rc::new(|v| format!("${v}"));
+        assert_eq!(s.label(10.0, Some(&f)), "$10");
     }
 }

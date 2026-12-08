@@ -15,10 +15,11 @@ use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
 use crate::ui::clipboard;
+use crate::ui::icons::{self, Icon};
 use crate::ui::modifiers;
 use crate::ui::syntax::{Span, Syntax};
 use crate::ui::theme;
-use crate::ui::widget::{Constraints, Key, WidgetBase};
+use crate::ui::widget::{Align, Constraints, Key, WidgetBase};
 
 const PAD_X: f32 = 10.0;
 const PAD_Y: f32 = 8.0;
@@ -35,12 +36,28 @@ const MAX_UNDO: usize = 500;
 const SELECTION_ALPHA: u8 = 0x70;
 const SELECTION_ALPHA_UNFOCUSED: u8 = 0x38;
 const CURRENT_LINE_ALPHA: u8 = 0x50;
+/// The frame and message color of a field with an error.
+pub(crate) const ERROR_COLOR: Color = Color::rgb(0xF85149);
+/// Size of the icon left of the text, and the space after it.
+const ICON_SIZE: f32 = 14.0;
+const ICON_GAP: f32 = 8.0;
+/// Space between a prefix or suffix and the text.
+const AFFIX_GAP: f32 = 4.0;
+/// How faded a disabled field is drawn.
+const DISABLED_OPACITY: f32 = 0.5;
 
 /// Caret positions of one line, measured in `layout`.
+/// One row on screen: a whole line, or with word wrap a piece of one.
 struct LineLayout {
-    /// (byte index into the whole text, x from the line start) for every
+    /// (byte index into the whole text, x from the row start) for every
     /// position the caret can be in, including after the last character.
     stops: Vec<(usize, f32)>,
+    /// Which line of the text (from 0) this row shows.
+    line: usize,
+    /// The first row of its line (only that one gets a line number).
+    first: bool,
+    /// The line goes on in the next row (word wrap).
+    wrapped: bool,
 }
 
 impl LineLayout {
@@ -105,6 +122,8 @@ pub(crate) struct Editor {
     placeholder: RefCell<String>,
     on_change: RefCell<Option<Box<dyn FnMut()>>>,
     on_select: RefCell<Option<Box<dyn FnMut()>>>,
+    /// Ctrl+Enter in a multi-line editor.
+    on_submit: RefCell<Option<Box<dyn FnMut()>>>,
     /// Language used to color the text; plain text when `None`.
     syntax: RefCell<Option<Rc<Syntax>>>,
 
@@ -117,6 +136,30 @@ pub(crate) struct Editor {
     auto_indent: Cell<bool>,
     auto_close: Cell<bool>,
     tab_size: Cell<usize>,
+    /// Indent with tab characters instead of spaces.
+    use_tabs: Cell<bool>,
+    /// Break long lines at the right edge instead of scrolling sideways.
+    wrap: Cell<bool>,
+    /// Show spaces and tabs as faint marks.
+    show_whitespace: Cell<bool>,
+    /// Grow and shrink with the text, between these many rows.
+    auto_grow: Cell<Option<(usize, usize)>>,
+    /// Draw this character in place of each real one (passwords).
+    mask: Cell<Option<char>>,
+    /// Which characters the user may type or paste; all when `None`.
+    filter: RefCell<Option<Rc<dyn Fn(char) -> bool>>>,
+    /// An icon left of the text.
+    icon: Cell<Option<Icon>>,
+    /// Fixed text before and after the editable text (units, `https://`).
+    prefix: RefCell<String>,
+    suffix: RefCell<String>,
+    /// Room kept under the frame for the owner's message line.
+    footer: Cell<f32>,
+    /// Draw the frame in `ERROR_COLOR`.
+    error: Cell<bool>,
+    enabled: Cell<bool>,
+    /// Where a one-line text shorter than the box sits.
+    align: Cell<Align>,
 
     history: RefCell<History>,
     /// When and where the last click was, and how many in a row.
@@ -127,6 +170,10 @@ pub(crate) struct Editor {
     line_height: Cell<f32>,
     /// Width of the line number column (0 without line numbers).
     gutter: Cell<f32>,
+    /// Widths of the prefix and suffix, gaps included.
+    affix_w: Cell<(f32, f32)>,
+    /// The row (in `lines`) the caret is on.
+    caret_row: Cell<usize>,
     /// Caret position relative to the text's top-left, unscrolled.
     caret_at: Cell<Point>,
     /// How far the text is scrolled: by the wheel, or to keep the caret
@@ -156,6 +203,7 @@ impl Editor {
             placeholder: RefCell::new(String::new()),
             on_change: RefCell::new(None),
             on_select: RefCell::new(None),
+            on_submit: RefCell::new(None),
             syntax: RefCell::new(None),
             read_only: Cell::new(false),
             max_length: Cell::new(None),
@@ -164,11 +212,26 @@ impl Editor {
             auto_indent: Cell::new(multiline),
             auto_close: Cell::new(false),
             tab_size: Cell::new(4),
+            use_tabs: Cell::new(false),
+            wrap: Cell::new(false),
+            show_whitespace: Cell::new(false),
+            auto_grow: Cell::new(None),
+            mask: Cell::new(None),
+            filter: RefCell::new(None),
+            icon: Cell::new(None),
+            prefix: RefCell::new(String::new()),
+            suffix: RefCell::new(String::new()),
+            footer: Cell::new(0.0),
+            error: Cell::new(false),
+            enabled: Cell::new(true),
+            align: Cell::new(Align::Start),
             history: RefCell::new(History::default()),
             last_click: Cell::new(None),
             lines: RefCell::new(Vec::new()),
             line_height: Cell::new(0.0),
             gutter: Cell::new(0.0),
+            affix_w: Cell::new((0.0, 0.0)),
+            caret_row: Cell::new(0),
             caret_at: Cell::new(Point::ZERO),
             scroll: Cell::new(Point::ZERO),
             follow_caret: Cell::new(true),
@@ -213,6 +276,23 @@ impl Editor {
         *self.on_select.borrow_mut() = Some(f);
     }
 
+    pub(crate) fn set_on_submit(&self, f: Box<dyn FnMut()>) {
+        *self.on_submit.borrow_mut() = Some(f);
+    }
+
+    /// Call `on_submit`; false if there is none.
+    pub(crate) fn submit(&self) -> bool {
+        let Some(mut f) = self.on_submit.borrow_mut().take() else {
+            return false;
+        };
+        f();
+        let mut slot = self.on_submit.borrow_mut();
+        if slot.is_none() {
+            *slot = Some(f);
+        }
+        true
+    }
+
     pub(crate) fn set_read_only(&self, on: bool) {
         self.read_only.set(on);
     }
@@ -243,6 +323,65 @@ impl Editor {
 
     pub(crate) fn set_tab_size(&self, size: usize) {
         self.tab_size.set(size.clamp(1, 16));
+    }
+
+    pub(crate) fn set_use_tabs(&self, on: bool) {
+        self.use_tabs.set(on);
+    }
+
+    pub(crate) fn set_wrap(&self, on: bool) {
+        self.wrap.set(on);
+        self.follow_caret.set(true);
+    }
+
+    pub(crate) fn set_show_whitespace(&self, on: bool) {
+        self.show_whitespace.set(on);
+    }
+
+    /// Grow with the text between `min` and `max` rows; `None`: fixed rows.
+    pub(crate) fn set_auto_grow(&self, rows: Option<(usize, usize)>) {
+        self.auto_grow.set(rows.map(|(a, b)| (a.max(1), b.max(a.max(1)))));
+    }
+
+    pub(crate) fn set_mask(&self, mask: Option<char>) {
+        self.mask.set(mask);
+        self.follow_caret.set(true);
+    }
+
+    pub(crate) fn set_filter(&self, filter: Option<Rc<dyn Fn(char) -> bool>>) {
+        *self.filter.borrow_mut() = filter;
+    }
+
+    pub(crate) fn set_icon(&self, icon: Option<Icon>) {
+        self.icon.set(icon);
+    }
+
+    pub(crate) fn set_prefix(&self, text: String) {
+        *self.prefix.borrow_mut() = text;
+    }
+
+    pub(crate) fn set_suffix(&self, text: String) {
+        *self.suffix.borrow_mut() = text;
+    }
+
+    pub(crate) fn set_footer(&self, height: f32) {
+        self.footer.set(height.max(0.0));
+    }
+
+    pub(crate) fn set_error(&self, on: bool) {
+        self.error.set(on);
+    }
+
+    pub(crate) fn set_enabled(&self, on: bool) {
+        self.enabled.set(on);
+    }
+
+    pub(crate) fn is_enabled(&self) -> bool {
+        self.enabled.get()
+    }
+
+    pub(crate) fn set_align(&self, align: Align) {
+        self.align.set(align);
     }
 
     // ---- reading and setting the text ----
@@ -464,6 +603,9 @@ impl Editor {
     /// Returns whether the key was used. A multi-line editor keeps Tab
     /// (indenting) unless Ctrl is held, so Ctrl+Tab leaves it.
     pub(crate) fn key(&self, key: &Key) -> bool {
+        if !self.enabled.get() {
+            return false;
+        }
         self.follow_caret.set(true);
         if !matches!(key, Key::Text(_) | Key::Backspace) {
             self.history.borrow_mut().typing = false;
@@ -473,7 +615,11 @@ impl Editor {
         let (shift, word, alt) = (m.shift, m.command(), m.alt);
         let multi = self.multiline;
         let changed = match key {
-            Key::Text(s) => self.type_text(&self.clean(s)),
+            Key::Text(s) => self.type_text(&self.allowed(&self.clean(s))),
+            Key::Enter if multi && m.command() && self.on_submit.borrow().is_some() => {
+                self.submit();
+                false
+            }
             Key::Enter if multi => self.newline(),
             Key::Tab if multi && !m.ctrl => self.tab(shift),
             Key::Backspace => self.backspace(word),
@@ -519,6 +665,8 @@ impl Editor {
                 self.select_all();
                 false
             }
+            // A masked text (a password) is never copied out.
+            Key::Copy | Key::Cut if self.mask.get().is_some() => false,
             Key::Copy => {
                 if !self.selection().is_empty() {
                     clipboard::set(self.selected_text());
@@ -534,12 +682,12 @@ impl Editor {
                     self.replace(r.start, r.end, "", EditKind::Other)
                 }
             }
-            Key::Paste => match clipboard::get() {
-                Some(s) => {
+            Key::Paste => match clipboard::get().map(|s| self.allowed(&self.clean(&s))) {
+                Some(s) if !s.is_empty() => {
                     let r = self.selection();
-                    self.replace(r.start, r.end, &self.clean(&s), EditKind::Other)
+                    self.replace(r.start, r.end, &s, EditKind::Other)
                 }
-                None => false,
+                _ => false,
             },
             Key::Undo => {
                 self.undo();
@@ -641,7 +789,7 @@ impl Editor {
                 && PAIRS.iter().any(|&(o, c)| Some(o) == prev && Some(c) == next);
             (indent, opens, closes)
         };
-        let step = " ".repeat(self.tab_size.get());
+        let step = self.indent_unit();
         if closes {
             let inner = format!("\n{indent}{step}");
             let s = format!("{inner}\n{indent}");
@@ -670,8 +818,13 @@ impl Editor {
             text[start..r.start].chars().count()
         };
         let size = self.tab_size.get();
-        let spaces = " ".repeat(size - column % size);
+        let spaces = if self.use_tabs.get() { "\t".to_string() } else { " ".repeat(size - column % size) };
         self.replace(r.start, r.end, &spaces, EditKind::Other)
+    }
+
+    /// One indent step: a tab, or `tab_size` spaces.
+    fn indent_unit(&self) -> String {
+        if self.use_tabs.get() { "\t".to_string() } else { " ".repeat(self.tab_size.get()) }
     }
 
     /// Add one indent step to the start of every line the selection
@@ -685,6 +838,7 @@ impl Editor {
             let text = self.text.borrow();
             let block = self.touched_lines(&text, self.selection());
             let step = self.tab_size.get();
+            let unit = self.indent_unit();
             let mut new = String::new();
             // (line start, line length, how far the text after its indent
             // moved), to move the caret and anchor along.
@@ -696,14 +850,14 @@ impl Editor {
                 }
                 let shift = if indent {
                     // Empty lines stay empty.
-                    if line.is_empty() { 0 } else { step as isize }
+                    if line.is_empty() { 0 } else { unit.len() as isize }
                 } else if line.starts_with('\t') {
                     -1
                 } else {
                     -(line.chars().take(step).take_while(|c| *c == ' ').count() as isize)
                 };
                 if shift > 0 {
-                    new.push_str(&" ".repeat(step));
+                    new.push_str(&unit);
                     new.push_str(line);
                 } else {
                     new.push_str(&line[(-shift) as usize..]);
@@ -938,6 +1092,14 @@ impl Editor {
             .collect()
     }
 
+    /// Drop characters the `filter` refuses, from typed or pasted text.
+    fn allowed(&self, s: &str) -> String {
+        match &*self.filter.borrow() {
+            Some(keep) => s.chars().filter(|&c| c == '\n' || keep(c)).collect(),
+            None => s.to_string(),
+        }
+    }
+
     // ---- caret positions ----
 
     fn prev_stop(&self) -> usize {
@@ -954,6 +1116,9 @@ impl Editor {
 
     /// Start of the word before the caret (skipping spaces first).
     fn prev_word(&self) -> usize {
+        if self.mask.get().is_some() {
+            return 0; // a hidden text has no words to show
+        }
         let text = self.text.borrow();
         let at = self.caret.get();
         let mut chars = text[..at].char_indices().rev().peekable();
@@ -974,6 +1139,9 @@ impl Editor {
 
     /// End of the word after the caret (and the spaces after it).
     fn next_word(&self) -> usize {
+        if self.mask.get().is_some() {
+            return self.text.borrow().len();
+        }
         let text = self.text.borrow();
         let at = self.caret.get();
         let mut chars = text[at..].char_indices().map(|(i, c)| (at + i, c)).peekable();
@@ -992,6 +1160,9 @@ impl Editor {
     /// The word (or run of spaces, or of punctuation) around `at`.
     fn word_at(&self, at: usize) -> Range<usize> {
         let text = self.text.borrow();
+        if self.mask.get().is_some() {
+            return 0..text.len();
+        }
         let Some(c) = text[at..].chars().next().filter(|c| *c != '\n') else {
             // At a line end: the word before, if any.
             return match text[..at].chars().next_back() {
@@ -1047,6 +1218,9 @@ impl Editor {
     /// column. Past the first line it goes to the start, past the last to
     /// the end.
     fn vertical(&self, lines: isize) -> usize {
+        if let Some(at) = self.vertical_wrapped(lines) {
+            return at;
+        }
         let text = self.text.borrow();
         let at = self.caret.get();
         let starts = line_starts(&text);
@@ -1065,6 +1239,35 @@ impl Editor {
             .char_indices()
             .nth(column)
             .map_or(end, |(i, _)| start + i)
+    }
+
+    /// With word wrap: the caret `rows` rows on screen up or down, nearest
+    /// to its x. `None` without wrap (or before a fresh layout).
+    fn vertical_wrapped(&self, rows: isize) -> Option<usize> {
+        if !(self.wrap.get() && self.multiline) {
+            return None;
+        }
+        let lines = self.lines.borrow();
+        let len = self.text.borrow().len();
+        if lines.last().map(|l| l.end()) != Some(len) {
+            return None; // laid out for another text
+        }
+        let at = self.caret.get();
+        let row = lines.iter().rposition(|l| l.start() <= at && at <= l.end())?;
+        let x = lines[row].x_of(at);
+        let target = row as isize + rows;
+        if target < 0 {
+            return Some(0);
+        }
+        let Some(line) = lines.get(target as usize) else {
+            return Some(len);
+        };
+        // A wrapped row's last stop is the next row's first: leave it to that row.
+        let stops = if line.wrapped { &line.stops[..line.stops.len() - 1] } else { &line.stops[..] };
+        stops
+            .iter()
+            .min_by(|a, b| (a.1 - x).abs().total_cmp(&(b.1 - x).abs()))
+            .map(|s| s.0)
     }
 
     /// Lines in one PageUp/PageDown.
@@ -1098,65 +1301,131 @@ impl Editor {
 
     // ---- layout, paint, mouse ----
 
-    fn inner(&self) -> Rect {
+    /// The box drawn around the text: the widget minus the footer.
+    pub(crate) fn frame(&self) -> Rect {
         let r = self.base.rect();
+        Rect::new(r.origin(), Size::new(r.w, (r.h - self.footer.get()).max(0.0)))
+    }
+
+    /// Room taken left of the text by the icon.
+    fn icon_room(&self) -> f32 {
+        if self.icon.get().is_some() { ICON_SIZE + ICON_GAP } else { 0.0 }
+    }
+
+    /// Where the editable text goes.
+    fn inner(&self) -> Rect {
+        let r = self.frame();
         let (pad_x, pad_y) = self.pad.get();
-        let gutter = self.gutter.get();
+        let (prefix, suffix) = self.affix_w.get();
+        let lead = self.gutter.get() + self.icon_room() + prefix;
         Rect::new(
-            Point::new(r.x + pad_x + gutter, r.y + pad_y),
+            Point::new(r.x + pad_x + lead, r.y + pad_y),
             Size::new(
-                (r.w - 2.0 * pad_x - gutter - self.inset_right.get()).max(0.0),
+                (r.w - 2.0 * pad_x - lead - suffix - self.inset_right.get()).max(0.0),
                 (r.h - 2.0 * pad_y).max(0.0),
             ),
         )
+    }
+
+    /// Where the first line's text ends, in window coordinates (top of
+    /// the line), e.g. to draw a completion after it.
+    pub(crate) fn text_end(&self) -> Point {
+        let view = self.inner();
+        let width = self.lines.borrow().first().and_then(|l| l.stops.last()).map_or(0.0, |s| s.1);
+        Point::new(self.text_x(view) + width, view.y - self.scroll.get().y)
+    }
+
+    /// The area the text is drawn in, in window coordinates.
+    pub(crate) fn text_view(&self) -> Rect {
+        self.inner()
+    }
+
+    /// x of the text's left end: the view, scrolled, and moved over for
+    /// a short single line that is centered or right-aligned.
+    fn text_x(&self, view: Rect) -> f32 {
+        let shift = if self.multiline {
+            0.0
+        } else {
+            self.align.get().offset(view.w, self.content.get().w)
+        };
+        view.x - self.scroll.get().x + shift
     }
 
     pub(crate) fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {
         let font_size = theme::current().font_size;
         let line_height = text.line_height(font_size);
         self.line_height.set(line_height);
-        let size = constraints.constrain(Size::new(
-            self.width.get(),
-            self.rows.get() as f32 * line_height + 2.0 * self.pad.get().1,
-        ));
+        let footer = self.footer.get();
+        let height = |rows: usize| rows as f32 * line_height + 2.0 * self.pad.get().1 + footer;
+        let mut size = constraints.constrain(Size::new(self.width.get(), height(self.rows.get())));
         self.base.set_rect(Rect::new(origin, size));
 
-        // Measure every caret stop, and find where the caret is.
+        let affix = |s: &str| if s.is_empty() { 0.0 } else { text.measure(s, font_size).w + AFFIX_GAP };
+        self.affix_w.set((affix(&self.prefix.borrow()), affix(&self.suffix.borrow())));
+
         let content = self.text.borrow();
-        let caret = self.caret.get();
+        // Room for the widest line number (at least two digits).
+        let gutter = if self.line_numbers.get() && self.multiline {
+            let digits = (content.matches('\n').count() + 1).to_string().len().max(2);
+            text.measure(&"0".repeat(digits), font_size).w + 2.0 * GUTTER_PAD
+        } else {
+            0.0
+        };
+        self.gutter.set(gutter);
+        let wrap_width = (self.wrap.get() && self.multiline).then(|| (self.inner().w - CARET_WIDTH).max(1.0));
+
+        // Measure every caret stop.
+        let tab_w = text.measure(" ", font_size).w * self.tab_size.get() as f32;
+        let mask_w = self.mask.get().map(|m| text.measure(m.encode_utf8(&mut [0; 4]), font_size).w);
         let mut lines = Vec::new();
         let mut start = 0;
         let mut widest = 0.0f32;
-        for (row, line) in content.split('\n').enumerate() {
+        for (line_no, line) in content.split('\n').enumerate() {
             let mut x = 0.0;
             let mut stops = Vec::with_capacity(line.len() + 1);
             for (i, ch) in line.char_indices() {
                 stops.push((start + i, x));
-                x += text.measure(ch.encode_utf8(&mut [0; 4]), font_size).w;
+                x += match (mask_w, ch) {
+                    (Some(w), _) => w,
+                    (None, '\t') if tab_w > 0.0 => tab_w - x % tab_w,
+                    _ => text.measure(ch.encode_utf8(&mut [0; 4]), font_size).w,
+                };
             }
             stops.push((start + line.len(), x));
-            widest = widest.max(x);
-            if let Some(&(_, cx)) = stops.iter().find(|(i, _)| *i == caret) {
-                self.caret_at.set(Point::new(cx, row as f32 * line_height));
+            let rows = match wrap_width {
+                Some(w) => wrap_stops(stops, line, start, w),
+                None => vec![stops],
+            };
+            let count = rows.len();
+            for (k, stops) in rows.into_iter().enumerate() {
+                widest = widest.max(stops.last().map_or(0.0, |s| s.1));
+                lines.push(LineLayout { stops, line: line_no, first: k == 0, wrapped: k + 1 < count });
             }
-            lines.push(LineLayout { stops });
             start += line.len() + 1;
         }
+        // The last row holding the caret: at a wrap, the start of the next
+        // row rather than the end of the one before.
+        let caret = self.caret.get();
+        let caret_row = lines
+            .iter()
+            .rposition(|l| l.start() <= caret && caret <= l.end())
+            .unwrap_or(0);
+        let caret_x = lines.get(caret_row).map_or(0.0, |l| l.x_of(caret));
+        self.caret_row.set(caret_row);
+        self.caret_at.set(Point::new(caret_x, caret_row as f32 * line_height));
         let rows = lines.len();
         *self.lines.borrow_mut() = lines;
         *self.spans.borrow_mut() = match &*self.syntax.borrow() {
             Some(syntax) => syntax.highlight(&content),
             None => Vec::new(),
         };
-        // Room for the widest line number (at least two digits).
-        let gutter = if self.line_numbers.get() && self.multiline {
-            let digits = rows.to_string().len().max(2);
-            text.measure(&"0".repeat(digits), font_size).w + 2.0 * GUTTER_PAD
-        } else {
-            0.0
-        };
-        self.gutter.set(gutter);
         self.content.set(Size::new(widest + CARET_WIDTH, rows as f32 * line_height));
+
+        // Grow with the text.
+        if let (Some((min, max)), true) = (self.auto_grow.get(), self.multiline) {
+            size = constraints.constrain(Size::new(size.w, height(rows.clamp(min, max))));
+            self.base.set_rect(Rect::new(origin, size));
+        }
 
         // After the caret moved: scroll just enough to show it.
         let view = self.inner();
@@ -1176,9 +1445,21 @@ impl Editor {
     }
 
     pub(crate) fn paint(&self, canvas: &mut Canvas, focused: bool) {
+        if self.enabled.get() {
+            self.paint_enabled(canvas, focused);
+        } else {
+            canvas.with_opacity(DISABLED_OPACITY, |canvas| self.paint_enabled(canvas, false));
+        }
+    }
+
+    fn paint_enabled(&self, canvas: &mut Canvas, focused: bool) {
         let t = theme::current();
-        let rect = self.base.rect();
-        let (edge, width) = if focused { (t.accent, 1.5) } else { (t.border, 1.0) };
+        let rect = self.frame();
+        let (edge, width) = match (self.error.get(), focused) {
+            (true, focused) => (ERROR_COLOR, if focused { 1.5 } else { 1.0 }),
+            (false, true) => (t.accent, 1.5),
+            (false, false) => (t.border, 1.0),
+        };
         canvas.fill_rounded_rect(rect, t.radius, edge);
         canvas.fill_rounded_rect(rect.inset(width), t.radius - width, t.surface);
 
@@ -1186,12 +1467,38 @@ impl Editor {
         let line_height = self.line_height.get();
         let scroll = self.scroll.get();
         let content = self.text.borrow();
-        let caret_row = content[..self.caret.get()].matches('\n').count();
+        let lines = self.lines.borrow();
+        // Laid out for an older text (changed since): draw nothing until
+        // the next layout rather than slice the text wrongly.
+        if lines.last().map(|l| l.end()) != Some(content.len()) {
+            return;
+        }
+        let caret_row = self.caret_row.get().min(lines.len().saturating_sub(1));
         let row_y = |row: usize| view.y + row as f32 * line_height - scroll.y;
         let visible = |row: usize| {
             let y = row_y(row);
             y + line_height >= view.y && y <= view.y + view.h
         };
+        let x0 = self.text_x(view);
+
+        // The icon, prefix and suffix around the text.
+        if let Some(icon) = self.icon.get() {
+            let area = Rect::new(
+                Point::new(rect.x + self.pad.get().0, rect.y + (rect.h - ICON_SIZE) / 2.0),
+                Size::new(ICON_SIZE, ICON_SIZE),
+            );
+            icons::draw(canvas, icon, area, t.text_dim);
+        }
+        let (prefix_w, _) = self.affix_w.get();
+        let prefix = self.prefix.borrow();
+        if !prefix.is_empty() {
+            canvas.draw_text(&prefix, Point::new(view.x - prefix_w, view.y), t.font_size, t.text_dim);
+        }
+        let suffix = self.suffix.borrow();
+        if !suffix.is_empty() {
+            canvas.draw_text(&suffix, Point::new(view.x + view.w + AFFIX_GAP, view.y), t.font_size, t.text_dim);
+        }
+
         // The text area, at full width (under the padding too), clipped to
         // the text's height.
         let band = Rect::new(
@@ -1200,7 +1507,7 @@ impl Editor {
         );
 
         if self.line_numbers.get() && self.multiline {
-            self.paint_gutter(canvas, rect, width, view, caret_row, &visible, &row_y);
+            self.paint_gutter(canvas, rect, width, view, &lines, caret_row, &visible, &row_y);
         }
         if self.highlight_line.get() && focused && self.multiline {
             let line = Rect::new(Point::new(band.x, row_y(caret_row)), Size::new(band.w, line_height));
@@ -1220,34 +1527,39 @@ impl Editor {
                 let color = Color { a: alpha, ..t.accent };
                 // Room shown for a selected line break.
                 let newline_w = (t.font_size * 0.35).round();
-                for (row, layout) in self.lines.borrow().iter().enumerate() {
+                for (row, layout) in lines.iter().enumerate() {
                     let (start, end) = (layout.start(), layout.end());
                     if selection.end < start || selection.start > end || !visible(row) {
                         continue;
                     }
                     let from = layout.x_of(selection.start.max(start));
                     let mut to = layout.x_of(selection.end.min(end));
-                    if selection.end > end {
+                    if selection.end > end && !layout.wrapped {
                         to += newline_w;
                     }
                     if to > from {
-                        let r = Rect::new(
-                            Point::new(view.x - scroll.x + from, row_y(row)),
-                            Size::new(to - from, line_height),
-                        );
+                        let r = Rect::new(Point::new(x0 + from, row_y(row)), Size::new(to - from, line_height));
                         canvas.fill_rect(r, color);
                     }
                 }
             }
-            for (row, line) in content.split('\n').enumerate() {
-                if visible(row) {
-                    self.paint_line(canvas, row, line, Point::new(view.x - scroll.x, row_y(row)));
+            for (row, layout) in lines.iter().enumerate() {
+                if !visible(row) {
+                    continue;
                 }
+                let at = Point::new(x0, row_y(row));
+                let Some(line) = content.get(layout.start()..layout.end()) else {
+                    continue;
+                };
+                if self.show_whitespace.get() {
+                    self.paint_whitespace(canvas, layout, line, at);
+                }
+                self.paint_line(canvas, layout, line, at);
             }
             if focused && !self.read_only.get() {
                 let c = self.caret_at.get();
                 let caret = Rect::new(
-                    Point::new(view.x + c.x - scroll.x, view.y + c.y - scroll.y),
+                    Point::new(x0 + c.x, view.y + c.y - scroll.y),
                     Size::new(CARET_WIDTH, line_height),
                 );
                 canvas.fill_rect(caret, t.text);
@@ -1256,6 +1568,7 @@ impl Editor {
     }
 
     /// Line numbers, right-aligned in the gutter; the caret's line brighter.
+    /// A wrapped line is numbered on its first row only.
     #[allow(clippy::too_many_arguments)]
     fn paint_gutter(
         &self,
@@ -1263,6 +1576,7 @@ impl Editor {
         rect: Rect,
         border: f32,
         view: Rect,
+        lines: &[LineLayout],
         caret_row: usize,
         visible: &dyn Fn(usize) -> bool,
         row_y: &dyn Fn(usize) -> f32,
@@ -1273,38 +1587,37 @@ impl Editor {
         let edge = Rect::new(Point::new(x + gutter - 1.0, rect.y + border), Size::new(1.0, rect.h - 2.0 * border));
         canvas.fill_rect(edge, t.border);
         let area = Rect::new(Point::new(x, view.y), Size::new(gutter, view.h));
+        let caret_line = lines.get(caret_row).map(|l| l.line);
         canvas.with_clip(area, |canvas| {
-            for row in 0..self.lines.borrow().len() {
-                if !visible(row) {
+            for (row, layout) in lines.iter().enumerate() {
+                if !layout.first || !visible(row) {
                     continue;
                 }
-                let label = (row + 1).to_string();
+                let label = (layout.line + 1).to_string();
                 let w = canvas.text().measure(&label, t.font_size).w;
-                let color = if row == caret_row { t.text } else { t.text_dim };
+                let color = if Some(layout.line) == caret_line { t.text } else { t.text_dim };
                 let at = Point::new(x + gutter - GUTTER_PAD - w, row_y(row));
                 canvas.draw_text(&label, at, t.font_size, color);
             }
         });
     }
 
-    /// Draw one line at `at`, colored by `spans` where they cover it.
-    fn paint_line(&self, canvas: &mut Canvas, row: usize, line: &str, at: Point) {
+    /// Draw one row's text at `at`, colored by `spans` where they cover it.
+    fn paint_line(&self, canvas: &mut Canvas, layout: &LineLayout, line: &str, at: Point) {
         let theme = theme::current();
         let spans = self.spans.borrow();
-        let lines = self.lines.borrow();
-        let Some(layout) = lines.get(row).filter(|_| !spans.is_empty()) else {
-            canvas.draw_text(line, at, theme.font_size, theme.text);
-            return;
-        };
-        // Byte offset of this line in the whole text, and x of a byte in it.
+        // Byte offset of this row in the whole text.
         let start = layout.start();
         let end = start + line.len();
         let draw = |canvas: &mut Canvas, from: usize, to: usize, color| {
             if from < to {
-                let pos = Point::new(at.x + layout.x_of(from), at.y);
-                canvas.draw_text(&line[from - start..to - start], pos, theme.font_size, color);
+                self.draw_run(canvas, layout, &line[from - start..to - start], from, at, color);
             }
         };
+        if spans.is_empty() || self.mask.get().is_some() {
+            draw(canvas, start, end, theme.text);
+            return;
+        }
         let mut pos = start;
         let first = spans.partition_point(|(r, _)| r.end <= start);
         for (range, kind) in &spans[first..] {
@@ -1317,6 +1630,51 @@ impl Editor {
             pos = b;
         }
         draw(canvas, pos, end, theme.text);
+    }
+
+    /// Draw `s`, which starts at byte `from` of the text, on the row laid
+    /// out as `layout` at `at`. Tabs are left as room (the layout made it);
+    /// with a mask, every character is drawn as the mask.
+    fn draw_run(&self, canvas: &mut Canvas, layout: &LineLayout, s: &str, from: usize, at: Point, color: Color) {
+        let size = theme::current().font_size;
+        if let Some(mask) = self.mask.get() {
+            let hidden: String = std::iter::repeat(mask).take(s.chars().count()).collect();
+            canvas.draw_text(&hidden, Point::new(at.x + layout.x_of(from), at.y), size, color);
+            return;
+        }
+        let mut offset = 0;
+        for part in s.split('\t') {
+            if !part.is_empty() {
+                let x = at.x + layout.x_of(from + offset);
+                canvas.draw_text(part, Point::new(x, at.y), size, color);
+            }
+            offset += part.len() + 1;
+        }
+    }
+
+    /// Faint marks for spaces (a dot) and tabs (a line) on one row.
+    fn paint_whitespace(&self, canvas: &mut Canvas, layout: &LineLayout, line: &str, at: Point) {
+        let t = theme::current();
+        let h = self.line_height.get();
+        let start = layout.start();
+        for pair in layout.stops.windows(2) {
+            let (i, x) = pair[0];
+            let w = pair[1].1 - x;
+            match line[i - start..].chars().next() {
+                Some(' ') => {
+                    let dot = Rect::new(Point::new(at.x + x + w / 2.0 - 1.0, at.y + h / 2.0 - 1.0), Size::new(2.0, 2.0));
+                    canvas.fill_rect(dot, t.border);
+                }
+                Some('\t') => {
+                    let y = at.y + h / 2.0;
+                    let (a, b) = (Point::new(at.x + x + 2.0, y), Point::new(at.x + x + w - 2.0, y));
+                    canvas.stroke_line(a, b, 1.0, t.border);
+                    canvas.stroke_line(Point::new(b.x - 3.0, y - 3.0), b, 1.0, t.border);
+                    canvas.stroke_line(Point::new(b.x - 3.0, y + 3.0), b, 1.0, t.border);
+                }
+                _ => {}
+            }
+        }
     }
 
     /// How far the text can scroll each way: 0 where it fits.
@@ -1348,8 +1706,10 @@ impl Editor {
         let line_height = self.line_height.get().max(1.0);
         let row = ((p.y - view.y + scroll.y) / line_height).max(0.0) as usize;
         let line = lines.get(row.min(lines.len().saturating_sub(1)))?;
-        let x = p.x - view.x + scroll.x;
-        line.stops
+        let x = p.x - self.text_x(view);
+        // A wrapped row's last stop belongs to the next row.
+        let stops = if line.wrapped { &line.stops[..line.stops.len() - 1] } else { &line.stops[..] };
+        stops
             .iter()
             .min_by(|a, b| (a.1 - x).abs().total_cmp(&(b.1 - x).abs()))
             .map(|&(i, _)| i)
@@ -1358,6 +1718,9 @@ impl Editor {
     /// Put the caret at the stop nearest to `p` (window coordinates),
     /// dropping any selection.
     pub(crate) fn place_caret(&self, p: Point) {
+        if !self.enabled.get() {
+            return;
+        }
         self.follow_caret.set(true);
         self.history.borrow_mut().typing = false;
         if let Some(i) = self.stop_at(p) {
@@ -1384,6 +1747,9 @@ impl Editor {
     /// A click at `p`: places the caret; a second click selects the word
     /// there, a third the line. With Shift held, extends the selection.
     pub(crate) fn click(&self, p: Point) {
+        if !self.enabled.get() {
+            return;
+        }
         let now = Instant::now();
         let count = match self.last_click.get() {
             Some((when, at, n))
@@ -1416,6 +1782,36 @@ impl Editor {
         self.set_selection(range);
         self.notify_select();
     }
+}
+
+/// Split one line's caret stops into rows at most `width` wide, breaking
+/// after a space where possible (else mid-word). `line` starts at byte
+/// `start`. Each row's x restarts from 0; neighbors share the stop between
+/// them.
+fn wrap_stops(stops: Vec<(usize, f32)>, line: &str, start: usize, width: f32) -> Vec<Vec<(usize, f32)>> {
+    let rebase = |part: &[(usize, f32)]| {
+        let x0 = part[0].1;
+        part.iter().map(|&(i, x)| (i, x - x0)).collect::<Vec<_>>()
+    };
+    let is_space = |k: usize| line[stops[k].0 - start..].starts_with(char::is_whitespace);
+    let mut rows = Vec::new();
+    let mut from = 0;
+    // The stop just after the last space in this row.
+    let mut after_space = None;
+    for k in 1..stops.len() {
+        // Character k-1 sticks out (spaces may hang over the edge).
+        if stops[k].1 - stops[from].1 > width && k - 1 > from && !is_space(k - 1) {
+            let cut = after_space.filter(|&s| s > from).unwrap_or(k - 1);
+            rows.push(rebase(&stops[from..=cut]));
+            from = cut;
+            after_space = None;
+        }
+        if is_space(k - 1) {
+            after_space = Some(k);
+        }
+    }
+    rows.push(rebase(&stops[from..]));
+    rows
 }
 
 /// Byte offset of every line's start.
@@ -1480,6 +1876,74 @@ mod tests {
 
     use super::Editor;
     use crate::ui::modifiers::{self, Modifiers};
+
+    #[test]
+    fn wrap_breaks_between_words() {
+        let stops: Vec<(usize, f32)> = (0..=11).map(|i| (i, i as f32 * 10.0)).collect();
+        // "hello world" plus the end: 11 characters, 10 wide each.
+        let rows = super::wrap_stops(stops, "hello world", 0, 75.0);
+        let ends: Vec<_> = rows.iter().map(|r| (r[0].0, r.last().unwrap().0)).collect();
+        assert_eq!(ends, [(0, 6), (6, 11)]);
+        assert_eq!(rows[1][0].1, 0.0, "x restarts on each row");
+        // One long word breaks mid-word.
+        let stops: Vec<(usize, f32)> = (0..=6).map(|i| (i, i as f32 * 10.0)).collect();
+        let rows = super::wrap_stops(stops, "abcdef", 0, 25.0);
+        assert_eq!(rows.len(), 3);
+    }
+
+    #[test]
+    fn wrapped_rows_and_vertical_moves() {
+        let Ok(font) = Text::load_default() else { return };
+        let e = Editor::new(true, 3);
+        e.set_wrap(true);
+        e.set_width(120.0);
+        e.set_text("one two three four five six seven eight nine ten".into());
+        e.layout(&font, Point::ZERO, Constraints::loose(Size::new(400.0, 400.0)));
+        let rows = e.lines.borrow().len();
+        assert!(rows > 1, "the long line wraps");
+        assert!(e.lines.borrow().iter().all(|l| l.line == 0));
+        e.key(&Key::Down);
+        assert!(e.caret() > 0 && e.caret() < e.text().len(), "Down moves one row, not to the end");
+    }
+
+    #[test]
+    fn auto_grow_follows_the_rows() {
+        let Ok(font) = Text::load_default() else { return };
+        let e = Editor::new(true, 5);
+        e.set_auto_grow(Some((2, 4)));
+        let room = Constraints::loose(Size::new(400.0, 400.0));
+        let h = |e: &Editor| e.layout(&font, Point::ZERO, room).h;
+        let two = h(&e);
+        e.set_text("a\nb\nc".into());
+        let three = h(&e);
+        e.set_text("a\nb\nc\nd\ne\nf".into());
+        let four = h(&e);
+        assert!(two < three && three < four);
+        e.set_text("a\nb\nc\nd\ne\nf\ng".into());
+        assert_eq!(h(&e), four, "stops growing at max");
+    }
+
+    #[test]
+    fn tabs_indent_with_tab_characters() {
+        let e = editor("x");
+        e.set_use_tabs(true);
+        e.key(&Key::Home);
+        e.key(&Key::Tab);
+        assert_eq!(e.text(), "\tx");
+        e.key(&Key::End);
+        e.key(&Key::Enter);
+        assert_eq!(e.text(), "\tx\n\t", "new lines keep the tab indent");
+    }
+
+    #[test]
+    fn filter_applies_to_typing_and_paste() {
+        let e = Editor::new(false, 1);
+        e.set_filter(Some(std::rc::Rc::new(|c: char| c.is_ascii_hexdigit())));
+        e.key(&Key::Text("fx9".into()));
+        clipboard::set("zz");
+        e.key(&Key::Paste);
+        assert_eq!(e.text(), "f9");
+    }
 
     fn editor(text: &str) -> Editor {
         let e = Editor::new(true, 5);

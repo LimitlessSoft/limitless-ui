@@ -3,7 +3,7 @@ name = "limitless-themes"
 version = "0.1.0"
 edition = "2021"
 description = "A collection of extra themes for limitless-ui."
-license = "MIT OR Apache-2.0"
+license-file = "../../LICENSE.md"
 
 [dependencies]
 limitless-ui = { path = "../.." }

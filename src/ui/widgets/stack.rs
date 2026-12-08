@@ -5,7 +5,7 @@ use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
-use crate::ui::container::{Children, Container};
+use crate::ui::container::{ChildData, Children, Container};
 use crate::ui::theme;
 use crate::ui::widget::{Action, Align, Constraints, Input, Sizing, Widget, WidgetBase};
 
@@ -54,9 +54,73 @@ pub enum Axis {
 /// let bar = Stack::horizontal().width(Sizing::Fill).main_align(Align::End);
 /// ```
 ///
+/// `justify` spreads them out instead (`Justify::SpaceBetween` and so on),
+/// and `set_grow` lets some children take the room the others leave:
+///
+/// ```ignore
+/// // A toolbar: buttons on the left, a search box taking the rest.
+/// let bar = Stack::horizontal().width(Sizing::Fill);
+/// bar.add(&back);
+/// bar.add(&search);
+/// bar.set_grow(&search, 1.0);
+/// ```
+///
+/// `reverse(true)` lays the children out last to first, and
+/// `dividers(true)` draws a thin line in the gap between each two.
+///
 /// Cloning gives another handle to the same stack, not a copy.
 #[derive(Clone)]
 pub struct Stack(Rc<Inner>);
+
+/// How a group of children is spread along a line that has room to spare
+/// (in a `Stack` or each line of a `Flow`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Justify {
+    /// Packed at the start (left or top).
+    #[default]
+    Start,
+    /// Packed in the middle.
+    Center,
+    /// Packed at the end (right or bottom).
+    End,
+    /// First at the start, last at the end, the rest evenly between.
+    SpaceBetween,
+    /// Equal room around each child (half of it at the two ends).
+    SpaceAround,
+    /// Equal room between the children and at both ends.
+    SpaceEvenly,
+}
+
+impl Justify {
+    /// For `count` children taking `used` of `room` (gaps included): how
+    /// far to move the first one, and how much extra to add after each.
+    pub fn distribute(self, room: f32, used: f32, count: usize) -> (f32, f32) {
+        let free = (room - used).max(0.0);
+        if count == 0 || !free.is_finite() {
+            return (0.0, 0.0);
+        }
+        let n = count as f32;
+        match self {
+            Justify::Start => (0.0, 0.0),
+            Justify::Center => (free / 2.0, 0.0),
+            Justify::End => (free, 0.0),
+            Justify::SpaceBetween if count > 1 => (0.0, free / (n - 1.0)),
+            Justify::SpaceBetween => (0.0, 0.0),
+            Justify::SpaceAround => (free / n / 2.0, free / n),
+            Justify::SpaceEvenly => (free / (n + 1.0), free / (n + 1.0)),
+        }
+    }
+}
+
+impl From<Align> for Justify {
+    fn from(align: Align) -> Self {
+        match align {
+            Align::Start => Justify::Start,
+            Align::Center => Justify::Center,
+            Align::End => Justify::End,
+        }
+    }
+}
 
 struct Inner {
     base: WidgetBase,
@@ -74,6 +138,16 @@ struct Inner {
     content_align: Cell<Align>,
     /// Where the children as a group sit along the stack.
     main_align: Cell<Align>,
+    /// Overrides `main_align` when set.
+    justify: Cell<Option<Justify>>,
+    /// Lay children out last to first.
+    reverse: Cell<bool>,
+    /// Draw a line in the gap between children.
+    dividers: Cell<bool>,
+    /// `None`: the theme's border color.
+    divider_color: Cell<Option<Color>>,
+    /// Share of the leftover room each child takes (see `set_grow`).
+    grow: ChildData<f32>,
 }
 
 impl Stack {
@@ -99,6 +173,11 @@ impl Stack {
             content_height: Cell::new(Sizing::Fit),
             content_align: Cell::new(Align::Start),
             main_align: Cell::new(Align::Start),
+            justify: Cell::new(None),
+            reverse: Cell::new(false),
+            dividers: Cell::new(false),
+            divider_color: Cell::new(None),
+            grow: ChildData::default(),
         }))
     }
 
@@ -156,14 +235,64 @@ impl Stack {
         self
     }
 
+    /// Spread the children along the stack (overrides `main_align`). Like
+    /// `main_align`, it needs a `Fill` or `Fixed` size along the axis.
+    pub fn justify(self, justify: Justify) -> Self {
+        self.0.justify.set(Some(justify));
+        self
+    }
+
+    /// Lay the children out last to first: bottom up, or right to left
+    /// (default false). The order they were added in is kept.
+    pub fn reverse(self, reverse: bool) -> Self {
+        self.0.reverse.set(reverse);
+        self
+    }
+
+    /// Draw a thin line in the middle of each gap between two children
+    /// (default false). Give the stack some `spacing` to make room for it.
+    pub fn dividers(self, on: bool) -> Self {
+        self.0.dividers.set(on);
+        self
+    }
+
+    /// Color of the `dividers` (default: the theme's border color).
+    pub fn divider_color(self, color: Color) -> Self {
+        self.0.divider_color.set(Some(color));
+        self
+    }
+
     pub fn background(self, color: Color) -> Self {
         self.0.background.set(Some(color));
         self
     }
+
+    /// Let `widget` (a child of this stack) grow along the stack to take
+    /// the room the other children leave; children with a `weight` share it
+    /// in proportion (like CSS `flex-grow`). 0 stops it growing. Needs a
+    /// `Fill` or `Fixed` size along the axis, like `main_align`.
+    pub fn set_grow(&self, widget: &dyn Widget, weight: f32) {
+        self.0.grow.set(widget, weight.max(0.0));
+    }
+
+    /// The `set_grow` weight of a child (0 if never set).
+    pub fn grow_of(&self, widget: &dyn Widget) -> f32 {
+        self.0.grow.get(widget).unwrap_or(0.0)
+    }
+
+    /// The visible children in the order they are laid out.
+    fn ordered(&self) -> Vec<Box<dyn Widget>> {
+        let mut kids = Vec::new();
+        self.0.children.for_each(|child| kids.push(child.clone_box()));
+        if self.0.reverse.get() {
+            kids.reverse();
+        }
+        kids
+    }
 }
 
 /// Split a size into (along the stack, across it).
-fn split(axis: Axis, s: Size) -> (f32, f32) {
+pub(crate) fn split(axis: Axis, s: Size) -> (f32, f32) {
     match axis {
         Axis::Vertical => (s.h, s.w),
         Axis::Horizontal => (s.w, s.h),
@@ -171,7 +300,7 @@ fn split(axis: Axis, s: Size) -> (f32, f32) {
 }
 
 /// Inverse of `split`.
-fn join(axis: Axis, main: f32, cross: f32) -> Size {
+pub(crate) fn join(axis: Axis, main: f32, cross: f32) -> Size {
     match axis {
         Axis::Vertical => Size::new(cross, main),
         Axis::Horizontal => Size::new(main, cross),
@@ -188,6 +317,7 @@ impl Widget for Stack {
         let spacing = self.0.spacing.get().unwrap_or(theme::current().spacing);
         let p = self.0.padding.get();
         let max = constraints.max;
+        self.0.grow.forget_removed(&self.0.children);
         let (width, height) = (self.0.width.get(), self.0.height.get());
         // The stack's own box, as far as it is known before the children:
         // a fixed size, or else everything the parent offers.
@@ -199,9 +329,10 @@ impl Widget for Stack {
             self.0.content_width.get(),
             self.0.content_height.get(),
         );
+        let kids = self.ordered();
 
         // Fill along the stack: every child gets an equal share.
-        let count = self.0.children.visible_count();
+        let count = kids.len();
         let gaps = spacing * count.saturating_sub(1) as f32;
         let share = ((inner_main - gaps) / count.max(1) as f32).max(0.0);
 
@@ -210,33 +341,57 @@ impl Widget for Stack {
             Sizing::Fill => (inner_cross, inner_cross),
             Sizing::Fixed(v) => (v, v),
         };
+        let constraints_for = |main_min: f32, main_max: f32| Constraints {
+            min: join(axis, main_min, cross_min),
+            max: join(axis, main_max, cross_max),
+        };
+
+        // Growing children share what the others leave, so measure the
+        // others first.
+        let weights: Vec<f32> = kids.iter().map(|k| self.grow_of(k.as_ref())).collect();
+        let total_weight: f32 = weights.iter().sum();
+        let grows = total_weight > 0.0 && inner_main.is_finite() && main_sizing != Sizing::Fill;
+        let mut leftover = 0.0;
+        if grows {
+            let mut used = gaps;
+            for (kid, &w) in kids.iter().zip(&weights) {
+                if w == 0.0 {
+                    let c = match main_sizing {
+                        Sizing::Fixed(v) => constraints_for(v, v),
+                        _ => constraints_for(0.0, inner_main),
+                    };
+                    used += split(axis, kid.layout(text, origin, c)).0;
+                }
+            }
+            leftover = (inner_main - used).max(0.0);
+        }
 
         let mut main = 0.0f32;
         let mut cross = 0.0f32;
-        let mut first = true;
         // Per child: where it went, its constraints and its size across.
         let mut placed = Vec::new();
-        self.0.children.for_each(|child| {
-            if !first {
+        for (i, child) in kids.iter().enumerate() {
+            if i > 0 {
                 main += spacing;
             }
-            first = false;
-            let (main_min, main_max) = match main_sizing {
-                Sizing::Fit => (0.0, (inner_main - main).max(0.0)),
-                Sizing::Fill => (share, share),
-                Sizing::Fixed(v) => (v, v),
+            let (main_min, main_max) = if grows && weights[i] > 0.0 {
+                let w = leftover * weights[i] / total_weight;
+                (w, w)
+            } else {
+                match main_sizing {
+                    Sizing::Fit => (0.0, (inner_main - main).max(0.0)),
+                    Sizing::Fill => (share, share),
+                    Sizing::Fixed(v) => (v, v),
+                }
             };
-            let child_constraints = Constraints {
-                min: join(axis, main_min, cross_min),
-                max: join(axis, main_max, cross_max),
-            };
+            let child_constraints = constraints_for(main_min, main_max);
             let offset = join(axis, main, 0.0);
             let at = Point::new(origin.x + p + offset.w, origin.y + p + offset.h);
             let (s_main, s_cross) = split(axis, child.layout(text, at, child_constraints));
             placed.push((at, child_constraints, s_cross));
             main += s_main;
             cross = cross.max(s_cross);
-        });
+        }
 
         let content = join(axis, main + 2.0 * p, cross + 2.0 * p);
         let size = constraints.constrain(Size::new(
@@ -249,21 +404,23 @@ impl Widget for Stack {
         // span it across. Laying out again is the only way to move a
         // container's own children along with it.
         let align = self.0.content_align.get();
-        let main_align = self.0.main_align.get();
-        if align != Align::Start || main_align != Align::Start {
+        let justify = self
+            .0
+            .justify
+            .get()
+            .unwrap_or_else(|| self.0.main_align.get().into());
+        if align != Align::Start || justify != Justify::Start {
             let (size_main, size_cross) = split(axis, size);
             let room = (size_cross - 2.0 * p).max(0.0);
-            let main_shift = main_align.offset((size_main - 2.0 * p).max(0.0), main);
-            let mut i = 0;
-            self.0.children.for_each(|child| {
+            let (lead, extra) = justify.distribute((size_main - 2.0 * p).max(0.0), main, count);
+            for (i, child) in kids.iter().enumerate() {
                 let (at, child_constraints, s_cross) = placed[i];
-                i += 1;
-                let shift = join(axis, main_shift, align.offset(room, s_cross));
+                let shift = join(axis, lead + extra * i as f32, align.offset(room, s_cross));
                 if shift.w != 0.0 || shift.h != 0.0 {
                     let at = Point::new(at.x + shift.w, at.y + shift.h);
                     child.layout(text, at, child_constraints);
                 }
-            });
+            }
         }
         size
     }
@@ -271,6 +428,9 @@ impl Widget for Stack {
     fn paint(&self, canvas: &mut Canvas, input: &Input) {
         if let Some(bg) = self.0.background.get() {
             canvas.fill_rounded_rect(self.rect(), theme::current().radius, bg);
+        }
+        if self.0.dividers.get() {
+            self.paint_dividers(canvas);
         }
         self.0.children.paint(canvas, input);
     }
@@ -281,6 +441,33 @@ impl Widget for Stack {
 
     fn as_container(&self) -> Option<&dyn Container> {
         Some(self)
+    }
+}
+
+impl Stack {
+    /// A 1px line across the stack in the middle of each gap.
+    fn paint_dividers(&self, canvas: &mut Canvas) {
+        let color = self
+            .0
+            .divider_color
+            .get()
+            .unwrap_or_else(|| theme::current().border);
+        let (r, p) = (self.rect(), self.0.padding.get());
+        let kids = self.ordered();
+        for pair in kids.windows(2) {
+            let (a, b) = (pair[0].rect(), pair[1].rect());
+            let line = match self.0.axis {
+                Axis::Vertical => {
+                    let y = ((a.y + a.h + b.y) / 2.0).floor();
+                    Rect::new(Point::new(r.x + p, y), Size::new((r.w - 2.0 * p).max(0.0), 1.0))
+                }
+                Axis::Horizontal => {
+                    let x = ((a.x + a.w + b.x) / 2.0).floor();
+                    Rect::new(Point::new(x, r.y + p), Size::new(1.0, (r.h - 2.0 * p).max(0.0)))
+                }
+            };
+            canvas.fill_rect(line, color);
+        }
     }
 }
 

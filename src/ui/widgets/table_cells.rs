@@ -1,6 +1,7 @@
 //! `Table` cells: the cell cursor and cell selection, moving between cells
-//! with the keyboard, editing in place (with undo and redo), copy and
-//! paste, CSV/TSV export, cell renderers and per-cell styles.
+//! with the keyboard, editing in place (with undo and redo), copy, cut and
+//! paste of cell blocks, filling, CSV/TSV/Markdown export, cell renderers
+//! (checkboxes, bars, icons, badges, sparklines, stars) and per-cell styles.
 //!
 //! Cells are named by data row (as in the rest of the `Table` API) and
 //! column. The cursor is kept by data row, so it stays on the same row
@@ -12,12 +13,14 @@ use std::ops::RangeInclusive;
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect};
 use crate::render::canvas::Canvas;
+use crate::ui::clipboard;
 use crate::ui::icons::{self, Icon};
 use crate::ui::modifiers;
 use crate::ui::theme;
 use crate::ui::widget::{Align, Key};
 use crate::ui::widgets::table_rows::draw_cell_text;
 use crate::ui::widgets::rows::{self, rect, PAD_X};
+use crate::ui::widgets::table_format::merge;
 use crate::ui::widgets::Table;
 
 /// Whether clicks and arrow keys in a `Table` select whole rows or cells.
@@ -47,6 +50,14 @@ pub enum CellKind {
     /// case, spaces, dashes and underscores are ignored), or the text if
     /// no icon has that name.
     Icon,
+    /// The text in a rounded pill. Each different text gets its own color
+    /// (the same text always the same one), like a status tag.
+    Badge,
+    /// A small line chart of the numbers in the text, separated by spaces,
+    /// commas or semicolons ("3 5 2 8"), with a dot on the last one.
+    Sparkline,
+    /// Up to five stars, as many filled as the number (rounded).
+    Rating,
 }
 
 /// How one cell looks, from `Table::cell_style`. Parts left unset keep the
@@ -91,11 +102,29 @@ impl CellStyle {
 }
 
 type CopyFn = Box<dyn FnMut(&Table, String)>;
+
+/// One cell's change, kept for undo.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Change {
+    row: usize,
+    col: usize,
+    old: String,
+    new: String,
+}
+
+/// Most undo steps kept.
+const HISTORY: usize = 200;
+/// Badge colors, picked by the text.
+const BADGES: [u32; 8] = [0x3b82f6, 0x22a06b, 0xe0a100, 0xd9534f, 0x8b5cf6, 0x0ea5a4, 0xe8590c, 0xdb2777];
 type StyleFn = Box<dyn Fn(usize, usize, &str) -> Option<CellStyle>>;
 
 /// Size of a drawn checkbox at most, and the height of a progress bar.
 const CHECK_MAX: f32 = 16.0;
 const BAR_H: f32 = 6.0;
+/// Room left and right of a badge's text.
+const BADGE_PAD: f32 = 7.0;
+/// Behind text matching `Table::set_find`.
+const FIND_COLOR: Color = Color::rgba(0xffc107, 110);
 /// How far the second pass of bold text is shifted.
 const BOLD_SHIFT: f32 = 0.7;
 /// Every icon a `CellKind::Icon` cell can name.
@@ -131,6 +160,9 @@ pub(super) struct CellState {
     kinds: RefCell<Vec<CellKind>>,
     on_copy: RefCell<Option<CopyFn>>,
     style: RefCell<Option<StyleFn>>,
+    /// Edits to undo and redo, a batch per step.
+    undo: RefCell<Vec<Vec<Change>>>,
+    redo: RefCell<Vec<Vec<Change>>>,
 }
 
 /// What `paint_cell` needs to know, worked out once per paint.
@@ -142,6 +174,8 @@ pub(super) struct CellPaint {
     /// The cursor cell (display position, column), outlined.
     cursor: Option<(usize, usize)>,
     kinds: Vec<CellKind>,
+    /// Text to highlight (lower case), if any.
+    find: String,
 }
 
 impl Table {
@@ -174,8 +208,9 @@ impl Table {
         self
     }
 
-    /// What to do on Ctrl+C: gets the selection as tab-separated text (see
-    /// `copy_selection`), e.g. to put it on the clipboard.
+    /// What to do on Ctrl+C (and Ctrl+X): gets the selection as
+    /// tab-separated text (see `copy_selection`), which is also put on the
+    /// `clipboard`.
     pub fn on_copy(&self, f: impl FnMut(&Table, String) + 'static) {
         *self.0.cells.on_copy.borrow_mut() = Some(Box::new(f));
     }
@@ -210,6 +245,131 @@ impl Table {
 
     // ---- editing ----
 
+    /// Undo the last change the user made to cells (an edit, paste, fill
+    /// or clear; Ctrl+Z). Each cell goes back through `on_edit`. Returns
+    /// false if there was nothing to undo.
+    pub fn undo(&self) -> bool {
+        self.commit_edit();
+        let Some(batch) = self.0.cells.undo.borrow_mut().pop() else {
+            return false;
+        };
+        self.apply_edits(batch.iter().rev().map(|c| (c.row, c.col, c.old.clone())).collect(), false);
+        self.show_change(&batch);
+        self.0.cells.redo.borrow_mut().push(batch);
+        true
+    }
+
+    /// Redo what `undo` took back (Ctrl+Y or Ctrl+Shift+Z).
+    pub fn redo(&self) -> bool {
+        self.commit_edit();
+        let Some(batch) = self.0.cells.redo.borrow_mut().pop() else {
+            return false;
+        };
+        self.apply_edits(batch.iter().map(|c| (c.row, c.col, c.new.clone())).collect(), false);
+        self.show_change(&batch);
+        self.0.cells.undo.borrow_mut().push(batch);
+        true
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.0.cells.undo.borrow().is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.0.cells.redo.borrow().is_empty()
+    }
+
+    /// Forget every undo and redo step.
+    pub fn clear_history(&self) {
+        self.0.cells.undo.borrow_mut().clear();
+        self.0.cells.redo.borrow_mut().clear();
+    }
+
+    /// Change cells as the user would, as one undo step: each goes
+    /// through `on_edit` (which may refuse it); columns that are not
+    /// editable, and a table that is not, are skipped. Returns how many
+    /// cells changed.
+    pub fn edit_cells(&self, cells: impl IntoIterator<Item = (usize, usize, String)>) -> usize {
+        if !self.is_editable() {
+            return 0;
+        }
+        let done = self.apply_edits(cells.into_iter().collect(), true);
+        let n = done.len();
+        self.record_edits(done);
+        n
+    }
+
+    /// Put `text` into every selected cell (Ctrl+Enter while editing).
+    pub fn fill_selection(&self, text: &str) -> usize {
+        let cells = self.selected_cells_or_current();
+        self.edit_cells(cells.into_iter().map(|(r, c)| (r, c, text.to_string())))
+    }
+
+    /// Copy the top cell of each selected column down into the rest of the
+    /// selection, as one undo step. Returns how many cells changed.
+    pub fn fill_down(&self) -> usize {
+        let (positions, cols) = self.selected_block();
+        let rows: Vec<usize> = positions.into_iter().filter_map(|p| self.row_at_pos(p)).collect();
+        let Some((&top, rest)) = rows.split_first() else { return 0 };
+        let mut edits = Vec::new();
+        for &c in &cols {
+            let value = self.cell(top, c).unwrap_or_default();
+            edits.extend(rest.iter().map(|&r| (r, c, value.clone())));
+        }
+        self.edit_cells(edits)
+    }
+
+    /// Copy the left cell of each selected row across the rest of the
+    /// selection, as one undo step. Returns how many cells changed.
+    pub fn fill_right(&self) -> usize {
+        let (positions, cols) = self.selected_block();
+        let Some((&first, rest)) = cols.split_first() else { return 0 };
+        let mut edits = Vec::new();
+        for r in positions.into_iter().filter_map(|p| self.row_at_pos(p)) {
+            let value = self.cell(r, first).unwrap_or_default();
+            edits.extend(rest.iter().map(|&c| (r, c, value.clone())));
+        }
+        self.edit_cells(edits)
+    }
+
+    /// Empty the selected cells (Delete; in row mode just the current
+    /// cell), as one undo step.
+    pub fn clear_selected_cells(&self) -> usize {
+        let cells = if self.cell_mode() {
+            self.selected_cells()
+        } else {
+            self.current_cell().into_iter().collect()
+        };
+        self.edit_cells(cells.into_iter().map(|(r, c)| (r, c, String::new())))
+    }
+
+    /// Paste tab-separated text (as Ctrl+V does with the clipboard): rows
+    /// by line, cells by tab, from the top-left selected cell, over the
+    /// shown columns and rows in display order; what falls outside the
+    /// table is dropped. A single value with several cells selected goes
+    /// into each of them. One undo step; returns how many cells changed.
+    pub fn paste_text(&self, text: &str) -> usize {
+        let text = text.strip_suffix('\n').unwrap_or(text);
+        let grid: Vec<Vec<&str>> =
+            text.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l).split('\t').collect()).collect();
+        if grid.len() == 1 && grid[0].len() == 1 && self.selected_cells_or_current().len() > 1 {
+            return self.fill_selection(grid[0][0]);
+        }
+        let Some((top, left)) = self.block_start() else { return 0 };
+        let shown = self.shown_order();
+        let Some(ci) = shown.iter().position(|&c| c == left) else { return 0 };
+        // Data rows from the top one down, in display order.
+        let len = self.0.rows.len();
+        let rows: Vec<usize> = (top..len).filter_map(|p| self.row_at_pos(p)).take(grid.len()).collect();
+        let mut edits = Vec::new();
+        for (line, &row) in grid.iter().zip(&rows) {
+            for (value, &col) in line.iter().zip(&shown[ci..]) {
+                edits.push((row, col, value.to_string()));
+            }
+        }
+        self.edit_cells(edits)
+    }
+
     // ---- copy, paste, export ----
 
     /// The selection as tab-separated text: one line per row (display
@@ -243,6 +403,46 @@ impl Table {
         self.export('\t', tsv_field)
     }
 
+    /// The selection as CSV with a title line: the selected rows (row
+    /// mode) or the selected block of cells (cell mode), in display order.
+    pub fn selection_to_csv(&self) -> String {
+        let (positions, cols) = self.selected_block();
+        self.export_block(',', csv_field, &positions, &cols)
+    }
+
+    /// The selection as tab-separated text with a title line.
+    pub fn selection_to_tsv(&self) -> String {
+        let (positions, cols) = self.selected_block();
+        self.export_block('\t', tsv_field, &positions, &cols)
+    }
+
+    /// The table as a Markdown table: the shown columns (aligned as in the
+    /// table) and every row shown, in display order. `|` in cells is
+    /// escaped.
+    pub fn to_markdown(&self) -> String {
+        let shown = self.shown_order();
+        let field = |s: &str| s.replace('|', "\\|").replace(['\n', '\r'], " ");
+        let line = |cells: Vec<String>| format!("| {} |\n", cells.join(" | "));
+        let titles: Vec<String> = {
+            let columns = self.0.columns.borrow();
+            shown.iter().map(|&c| field(&columns[c].title)).collect()
+        };
+        let mut out = line(titles);
+        let rules = shown.iter().map(|&c| {
+            match self.column_alignment(c) {
+                Align::Start => "---",
+                Align::Center => ":---:",
+                Align::End => "---:",
+            }
+            .to_string()
+        });
+        out += &line(rules.collect());
+        for r in self.display_order() {
+            out += &line(shown.iter().map(|&c| field(&self.export_text(r, c))).collect());
+        }
+        out
+    }
+
     // ---- hooks used by table.rs ----
 
     /// Forget the cursor (new rows).
@@ -250,15 +450,38 @@ impl Table {
         let s = &self.0.cells;
         s.cursor.set(None);
         s.anchor.set(None);
+        s.undo.borrow_mut().clear();
+        s.redo.borrow_mut().clear();
     }
 
     /// A key, before the table's own handling. `Some(used)` if it was
     /// handled here.
     pub(super) fn cells_key(&self, key: &Key) -> Option<bool> {
-        if let Key::Copy = key {
+        if let Key::Copy | Key::Cut = key {
             let text = self.copy_selection();
+            clipboard::set(text.clone());
             rows::fire(&self.0.cells.on_copy, |f| f(self, text));
+            if let Key::Cut = key {
+                self.clear_selected_cells();
+            }
             return Some(true);
+        }
+        if self.is_editable() {
+            match key {
+                Key::Paste => {
+                    if let Some(text) = clipboard::get() {
+                        self.paste_text(&text);
+                    }
+                    return Some(true);
+                }
+                Key::Undo => return Some(self.undo() || true),
+                Key::Redo => return Some(self.redo() || true),
+                Key::Delete | Key::Backspace => {
+                    self.clear_selected_cells();
+                    return Some(true);
+                }
+                _ => {}
+            }
         }
         if self.cell_mode() {
             return self.cell_nav(key);
@@ -303,6 +526,7 @@ impl Table {
                 None
             },
             kinds: s.kinds.borrow().clone(),
+            find: self.find_highlight(),
         }
     }
 
@@ -330,18 +554,31 @@ impl Table {
             canvas.fill_rect(full, if ctx.focused { t.accent } else { t.hover });
             fg = if ctx.focused { t.on_accent } else { t.text };
         }
+        // Conditional formats first, then the `cell_style` function.
+        let look = self.rule_look(col, text);
         let style = self.0.cells.style.borrow();
-        let style = style.as_ref().and_then(|f| f(row, col, text)).unwrap_or_default();
+        let own = style.as_ref().and_then(|f| f(row, col, text)).unwrap_or_default();
+        let style = merge(look.style, own);
         if !selected && !row_selected {
             if let Some(bg) = style.background {
                 canvas.fill_rect(full, bg);
             }
             fg = style.color.unwrap_or(fg);
         }
+        if let Some((len, from, color)) = look.bar {
+            let room = full.w - 4.0;
+            let bar = rect(full.x + 2.0 + room * from, full.y + 3.0, room * len, full.h - 6.0);
+            if bar.w > 0.0 {
+                canvas.fill_rounded_rect(bar, 2.0_f32.min(bar.w / 2.0), color);
+            }
+        }
         let mut cut = false;
         let kind = ctx.kinds.get(col).copied().unwrap_or_default();
         let inner = rect(full.x + PAD_X, full.y, full.w - 2.0 * PAD_X, full.h);
-        canvas.with_clip(full, |canvas| cut = draw_content(canvas, kind, text, inner, align, fg, style.bold));
+        let shown = self.format_text(col, text);
+        let find = (!ctx.find.is_empty()).then_some(ctx.find.as_str());
+        let look = Look { align, fg, bold: style.bold, find };
+        canvas.with_clip(full, |canvas| cut = draw_content(canvas, kind, &shown, text, inner, &look));
         if ctx.cursor == Some((pos, col)) {
             let c = if selected && ctx.focused { t.on_accent } else { t.accent };
             frame(canvas, full, c);
@@ -424,6 +661,84 @@ impl Table {
         if let Some((r, c)) = self.0.editing.get() {
             self.0.editing.set(Some((map(r), c)));
         }
+        for list in [&s.undo, &s.redo] {
+            for change in list.borrow_mut().iter_mut().flatten() {
+                change.row = map(change.row);
+            }
+        }
+    }
+
+    /// Change cells: each through `on_edit` (skipping columns that are not
+    /// editable if `check`), then re-sort once. Returns what changed.
+    pub(super) fn apply_edits(&self, edits: Vec<(usize, usize, String)>, check: bool) -> Vec<Change> {
+        let mut done = Vec::new();
+        for (row, col, new) in edits {
+            if (check && !self.can_edit(col)) || row >= self.0.data.borrow().len() || col >= self.column_count() {
+                continue;
+            }
+            let old = self.cell(row, col).unwrap_or_default();
+            if old == new {
+                continue;
+            }
+            let mut accept = true;
+            rows::fire(&self.0.on_edit, |f| accept = f(self, row, col, &new));
+            if !accept {
+                continue;
+            }
+            {
+                let mut data = self.0.data.borrow_mut();
+                let Some(cells) = data.get_mut(row) else { continue };
+                if cells.len() <= col {
+                    cells.resize(col + 1, String::new());
+                }
+                cells[col] = new.clone();
+            }
+            done.push(Change { row, col, old, new });
+        }
+        if !done.is_empty() {
+            self.apply_sort();
+        }
+        done
+    }
+
+    /// Keep `done` as one undo step (if anything changed).
+    pub(super) fn record_edits(&self, done: Vec<Change>) {
+        if done.is_empty() {
+            return;
+        }
+        let mut undo = self.0.cells.undo.borrow_mut();
+        undo.push(done);
+        if undo.len() > HISTORY {
+            undo.remove(0);
+        }
+        self.0.cells.redo.borrow_mut().clear();
+    }
+
+    /// After an undo or redo: move to the first cell it changed.
+    fn show_change(&self, batch: &[Change]) {
+        if let Some(c) = batch.first() {
+            self.set_current_cell(c.row, c.col);
+        }
+    }
+
+    /// The selected cells, or the current cell if none is selected.
+    fn selected_cells_or_current(&self) -> Vec<(usize, usize)> {
+        let cells = if self.cell_mode() { self.selected_cells() } else { Vec::new() };
+        if cells.is_empty() {
+            self.current_cell().into_iter().collect()
+        } else {
+            cells
+        }
+    }
+
+    /// The top-left selected cell as (display position, column): where a
+    /// paste starts.
+    fn block_start(&self) -> Option<(usize, usize)> {
+        if self.cell_mode() {
+            let (p, c) = self.selection_box()?;
+            return Some((*p.start(), *c.first()?));
+        }
+        self.cursor_pos()
     }
 
     /// Selected display positions and columns in cell mode: the rectangle
@@ -552,34 +867,52 @@ impl Table {
     }
 
     fn export(&self, sep: char, field: fn(&str) -> String) -> String {
+        // The shown columns, in display order.
+        let shown = self.shown_order();
+        let positions: Vec<usize> = (0..self.0.rows.len()).collect();
+        self.export_block(sep, field, &positions, &shown)
+    }
+
+    /// Titles of `cols`, then the data rows at `positions`.
+    fn export_block(&self, sep: char, field: fn(&str) -> String, positions: &[usize], cols: &[usize]) -> String {
         let line = |cells: Vec<String>| {
             let mut s = cells.join(&sep.to_string());
             s.push('\n');
             s
         };
-        // The shown columns, in display order.
-        let shown = self.shown_order();
         let titles: Vec<String> = {
             let columns = self.0.columns.borrow();
-            shown.iter().map(|&c| field(&columns[c].title)).collect()
+            cols.iter().map(|&c| field(&columns[c].title)).collect()
         };
         let mut out = line(titles);
-        for r in self.display_order() {
-            out += &line(shown.iter().map(|&c| field(&self.cell(r, c).unwrap_or_default())).collect());
+        for r in positions.iter().filter_map(|&p| self.row_at_pos(p)) {
+            out += &line(cols.iter().map(|&c| field(&self.export_text(r, c))).collect());
         }
         out
     }
 }
 
-/// Draw a cell's content of kind `kind` in `area` (the cell less padding).
-/// Returns whether text was cut short (drawn with "…").
-fn draw_content(canvas: &mut Canvas, kind: CellKind, text: &str, area: Rect, align: Align, fg: Color, bold: bool) -> bool {
+/// How a cell's text is drawn.
+struct Look<'a> {
+    align: Align,
+    fg: Color,
+    bold: bool,
+    /// Text to highlight (lower case).
+    find: Option<&'a str>,
+}
+
+/// Draw a cell's content of kind `kind` in `area` (the cell less padding):
+/// `shown` is the text in the column's format, `raw` as stored. Returns
+/// whether text was cut short (drawn with "…").
+fn draw_content(canvas: &mut Canvas, kind: CellKind, shown: &str, raw: &str, area: Rect, look: &Look) -> bool {
     let t = theme::current();
+    let fg = look.fg;
+    let selected = fg == t.on_accent;
     match kind {
         CellKind::Check => {
             let b = check_rect(rect(area.x - PAD_X, area.y, area.w + 2.0 * PAD_X, area.h));
             let radius = (t.radius / 2.0).min(b.w / 4.0);
-            if is_true(text) {
+            if is_true(raw) {
                 canvas.fill_rounded_rect(b, radius, t.switch_on);
                 icons::draw(canvas, Icon::Check, b.inset(b.w * 0.2), t.switch_knob_on);
             } else {
@@ -589,39 +922,149 @@ fn draw_content(canvas: &mut Canvas, kind: CellKind, text: &str, area: Rect, ali
             return false;
         }
         CellKind::Progress => {
-            if let Some(v) = parse_number(text) {
+            if let Some(v) = parse_number(raw) {
                 let track = rect(area.x, area.y + (area.h - BAR_H) / 2.0, area.w, BAR_H);
                 canvas.fill_rounded_rect(track, BAR_H / 2.0, t.border);
                 let w = track.w * (v as f32 / 100.0).clamp(0.0, 1.0);
                 if w > 0.0 {
                     let bar = rect(track.x, track.y, w, BAR_H);
-                    let color = if fg == t.on_accent { t.on_accent } else { t.accent };
+                    let color = if selected { t.on_accent } else { t.accent };
                     canvas.fill_rounded_rect(bar, (BAR_H / 2.0).min(w / 2.0), color);
                 }
                 return false;
             }
         }
         CellKind::Icon => {
-            if let Some(icon) = icon_named(text) {
+            if let Some(icon) = icon_named(raw) {
                 let size = (area.h - 8.0).clamp(8.0, CHECK_MAX);
                 let r = rect(area.x, area.y + (area.h - size) / 2.0, size, size);
                 icons::draw(canvas, icon, r, fg);
                 return false;
             }
         }
+        CellKind::Badge => {
+            if raw.trim().is_empty() {
+                return false;
+            }
+            let size = t.font_size * 0.9;
+            let text = canvas.text();
+            let (tw, line_h) = (text.measure(shown, size).w, text.line_height(size));
+            let h = (line_h + 4.0).min(area.h);
+            let w = (tw + 2.0 * BADGE_PAD).min(area.w);
+            let pill = rect(area.x + look.align.offset(area.w, w), area.y + (area.h - h) / 2.0, w, h);
+            let base = badge_color(raw);
+            let color = Color { a: 70, ..base };
+            canvas.fill_rounded_rect(pill, h / 2.0, if selected { Color { a: 90, ..t.on_accent } } else { color });
+            let at = Point::new(pill.x + BADGE_PAD, pill.y + (h - line_h) / 2.0);
+            let mut cut = false;
+            canvas.with_clip(pill, |canvas| {
+                cut = draw_text_sized(canvas, shown, at, pill.w - 2.0 * BADGE_PAD, size, fg);
+            });
+            return cut;
+        }
+        CellKind::Sparkline => {
+            let values: Vec<f64> = raw
+                .split(|c: char| c.is_whitespace() || c == ',' || c == ';')
+                .filter_map(parse_number)
+                .collect();
+            if values.len() >= 2 {
+                let (lo, hi) = values.iter().fold((f64::MAX, f64::MIN), |(a, b), &v| (a.min(v), b.max(v)));
+                let box_ = rect(area.x, area.y + 4.0, area.w - 3.0, area.h - 8.0);
+                let point = |i: usize, v: f64| {
+                    let k = if hi > lo { ((v - lo) / (hi - lo)) as f32 } else { 0.5 };
+                    Point::new(box_.x + box_.w * i as f32 / (values.len() - 1) as f32, box_.y + box_.h * (1.0 - k))
+                };
+                let color = if selected { t.on_accent } else { t.accent };
+                for i in 1..values.len() {
+                    canvas.stroke_line(point(i - 1, values[i - 1]), point(i, values[i]), 1.5, color);
+                }
+                let last = point(values.len() - 1, values[values.len() - 1]);
+                let dot = rect(last.x - 2.5, last.y - 2.5, 5.0, 5.0);
+                canvas.fill_rounded_rect(dot, 2.5, color);
+                return false;
+            }
+        }
+        CellKind::Rating => {
+            if let Some(v) = parse_number(raw) {
+                let filled = v.round().clamp(0.0, 5.0) as usize;
+                let size = (area.h - 10.0).clamp(8.0, 14.0);
+                let y = area.y + (area.h - size) / 2.0;
+                let total = 5.0 * size + 4.0 * 2.0;
+                let x0 = area.x + look.align.offset(area.w, total.min(area.w));
+                let on = if selected { t.on_accent } else { Color::rgb(0xf5b301) };
+                let off = if selected { Color { a: 90, ..t.on_accent } } else { t.border };
+                for i in 0..5 {
+                    let r = rect(x0 + i as f32 * (size + 2.0), y, size, size);
+                    icons::draw(canvas, Icon::Star, r, if i < filled { on } else { off });
+                }
+                return false;
+            }
+        }
         CellKind::Text => {}
     }
     let line_h = canvas.text().line_height(t.font_size);
-    let w = canvas.text().measure(text, t.font_size).w.min(area.w);
-    let at = Point::new(area.x + align.offset(area.w, w), area.y + (area.h - line_h) / 2.0);
+    let w = canvas.text().measure(shown, t.font_size).w.min(area.w);
+    let at = Point::new(area.x + look.align.offset(area.w, w), area.y + (area.h - line_h) / 2.0);
     let mut cut = false;
     canvas.with_clip(area, |canvas| {
-        cut = draw_cell_text(canvas, text, at, area.w, fg);
-        if bold {
-            draw_cell_text(canvas, text, Point::new(at.x + BOLD_SHIFT, at.y), area.w, fg);
+        if let Some(find) = look.find {
+            highlight(canvas, shown, find, at, line_h);
+        }
+        cut = draw_cell_text(canvas, shown, at, area.w, fg);
+        if look.bold {
+            draw_cell_text(canvas, shown, Point::new(at.x + BOLD_SHIFT, at.y), area.w, fg);
         }
     });
     cut
+}
+
+/// Mark every place `find` (lower case) shows in `text`, drawn at `at`.
+fn highlight(canvas: &mut Canvas, text: &str, find: &str, at: Point, line_h: f32) {
+    let lower = text.to_lowercase();
+    // Lower-casing may change byte lengths (rare letters): then no marks.
+    if lower.len() != text.len() || find.is_empty() {
+        return;
+    }
+    let size = theme::current().font_size;
+    let measure = |s: &str| canvas.text().measure(s, size).w;
+    let mut marks = Vec::new();
+    let mut from = 0;
+    while let Some(i) = lower[from..].find(find).map(|i| i + from) {
+        let end = i + find.len();
+        if text.is_char_boundary(i) && text.is_char_boundary(end) {
+            marks.push(rect(at.x + measure(&text[..i]), at.y, measure(&text[i..end]), line_h));
+        }
+        from = end;
+    }
+    for m in marks {
+        canvas.fill_rounded_rect(m, 2.0, FIND_COLOR);
+    }
+}
+
+/// `s` at `at` in font size `size`, cut short with "…" to fit `w`.
+fn draw_text_sized(canvas: &mut Canvas, s: &str, at: Point, w: f32, size: f32, color: Color) -> bool {
+    let text = canvas.text();
+    if text.measure(s, size).w <= w {
+        canvas.draw_text(s, at, size, color);
+        return false;
+    }
+    let room = w - text.measure("\u{2026}", size).w;
+    let mut end = 0;
+    for (i, c) in s.char_indices() {
+        if text.measure(&s[..i + c.len_utf8()], size).w > room {
+            break;
+        }
+        end = i + c.len_utf8();
+    }
+    canvas.draw_text(&format!("{}\u{2026}", s[..end].trim_end()), at, size, color);
+    true
+}
+
+/// A badge's color: the same text always gets the same one.
+fn badge_color(text: &str) -> Color {
+    let key = text.trim().to_lowercase();
+    let hash = key.bytes().fold(5381u32, |h, b| h.wrapping_mul(33) ^ b as u32);
+    Color::rgb(BADGES[hash as usize % BADGES.len()])
 }
 
 /// A one-pixel frame just inside `r`.
@@ -684,6 +1127,7 @@ mod tests {
     use std::rc::Rc;
 
     use super::icon_named;
+    use crate::ui::clipboard;
     use crate::prelude::*;
 
     fn table() -> Table {
@@ -794,6 +1238,101 @@ mod tests {
         with_mods(SHIFT, || keys(&t, &[Key::Tab]));
         assert_eq!(t.current_cell(), Some((0, 2)));
         assert_eq!(t.selected_cells(), vec![(0, 2)], "Shift+Tab does not extend");
+    }
+
+    #[test]
+    fn undo_redo_paste_fill_and_clear() {
+        let t = table().editable(true).selection_unit(SelectionUnit::Cell).column_editable(2, false);
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let s = seen.clone();
+        t.on_edit(move |_, row, col, text| {
+            s.borrow_mut().push((row, col, text.to_string()));
+            text != "no"
+        });
+        // An edit, then undo and redo.
+        t.edit_cell(0, 1);
+        keys(&t, &[Key::Backspace, text_key("5"), Key::Enter]);
+        assert_eq!(t.cell(0, 1).as_deref(), Some("5"));
+        assert!(t.can_undo());
+        keys(&t, &[Key::Undo]);
+        assert_eq!(t.cell(0, 1).as_deref(), Some("3"));
+        assert!(t.can_redo());
+        keys(&t, &[Key::Redo]);
+        assert_eq!(t.cell(0, 1).as_deref(), Some("5"));
+        assert_eq!(seen.borrow().len(), 3, "undo and redo go through on_edit");
+
+        // Paste a 2x2 block from (0, 0); the read-only column is skipped.
+        t.set_current_cell(0, 0);
+        assert_eq!(t.paste_text("a\t1\tfalse\nb\tno\n"), 3);
+        assert_eq!(t.row(0), Some(vec!["a".into(), "1".into(), "false".into()]));
+        assert_eq!(t.row(1), Some(vec!["b".into(), "10".into(), "true".into()]), "on_edit refused \"no\"");
+        t.undo();
+        assert_eq!(t.cell(0, 0).as_deref(), Some("apple"));
+        assert_eq!(t.cell(1, 0).as_deref(), Some("pear"));
+
+        // Through the clipboard with Ctrl+C / Ctrl+V.
+        t.set_current_cell(2, 0);
+        keys(&t, &[Key::Copy]);
+        assert_eq!(clipboard::get().as_deref(), Some("fig"));
+        t.set_current_cell(0, 0);
+        keys(&t, &[Key::Paste]);
+        assert_eq!(t.cell(0, 0).as_deref(), Some("fig"));
+
+        // One value into a selected block, fill down, and Delete.
+        t.set_current_cell(0, 1);
+        with_mods(SHIFT, || keys(&t, &[Key::Down, Key::Down]));
+        assert_eq!(t.paste_text("8"), 3);
+        assert_eq!(t.cell(2, 1).as_deref(), Some("8"));
+        t.set_cell(0, 1, "1");
+        assert_eq!(t.fill_down(), 2);
+        assert_eq!(t.cell(1, 1).as_deref(), Some("1"));
+        keys(&t, &[Key::Delete]);
+        assert_eq!(t.cell(2, 1).as_deref(), Some(""));
+        t.undo();
+        assert_eq!(t.cell(2, 1).as_deref(), Some("1"));
+
+        // Ctrl+Enter while editing fills the selection.
+        t.set_current_cell(0, 1);
+        with_mods(SHIFT, || keys(&t, &[Key::Down, Key::Down]));
+        t.edit_cell(0, 1);
+        keys(&t, &[text_key("7")]);
+        with_mods(CTRL, || keys(&t, &[Key::Enter]));
+        assert_eq!(t.editing_cell(), None);
+        assert!((0..3).all(|r| t.cell(r, 1).as_deref() == Some("17")));
+    }
+
+    #[test]
+    fn selection_and_markdown_exports() {
+        let t = table().selection_mode(SelectionMode::Multiple);
+        t.set_selected_rows([2, 0]);
+        assert_eq!(t.selection_to_csv(), "Name,Qty,Done\napple,3,false\nfig,7,false\n");
+        let t = table().selection_unit(SelectionUnit::Cell).column_align(1, Align::End);
+        t.set_current_cell(1, 0);
+        with_mods(SHIFT, || keys(&t, &[Key::Right]));
+        assert_eq!(t.selection_to_tsv(), "Name\tQty\npear\t10\n");
+        let md = Table::new(["A", "B"]).rows([["x|y", "1"]]).column_align(1, Align::End).to_markdown();
+        assert_eq!(md, "| A | B |\n| --- | ---: |\n| x\\|y | 1 |\n");
+        let f = Table::new(["P"]).rows([["2.5"]]).column_format(0, CellFormat::currency("$", 2)).export_formatted(true);
+        assert_eq!(f.to_csv(), "P\n$2.50\n");
+    }
+
+    #[test]
+    fn new_kinds_and_find_paint() {
+        let Some((t, text)) = laid_out(
+            Table::new(["Status", "Trend", "Stars"])
+                .rows([["Open", "1 3 2 5", "4"], ["Done", "5,4,6", "2.6"], ["", "x", "y"]])
+                .column_kind(0, CellKind::Badge)
+                .column_kind(1, CellKind::Sparkline)
+                .column_kind(2, CellKind::Rating),
+        ) else {
+            return;
+        };
+        t.set_find("op");
+        let mut buf = vec![0u32; 400 * 300];
+        let mut canvas = Canvas::new(&mut buf, 400, 300, 1.0, &text);
+        t.paint(&mut canvas, &Input::default());
+        assert_ne!(super::badge_color("Open"), Color::rgb(0));
+        assert_eq!(super::badge_color("open"), super::badge_color(" Open "));
     }
 
     #[test]

@@ -6,9 +6,11 @@ use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
 use crate::ui::theme;
-use crate::ui::widget::{Constraints, Input, Sizing, Widget, WidgetBase};
+use crate::ui::widget::{Action, Constraints, Input, Sizing, Widget, WidgetBase};
 
-use super::chart_kit::{fade, plain_format, rect, Format};
+use super::chart_kit::{fade, percent, plain_format, rect, small_font, Format};
+
+type ClickFn = Box<dyn FnMut(&BarList, &str, f32)>;
 
 /// Width used for `Sizing::Fit`, or when the parent offers unlimited room.
 const NATURAL_W: f32 = 360.0;
@@ -39,6 +41,9 @@ struct Item {
 /// ```
 ///
 /// Rows are sorted from largest to smallest unless `.sort(false)`.
+/// `.max_rows(n)` shows only the first rows (with a note of how many are
+/// left out), `.show_share(true)` adds each row's share of the total, and
+/// `on_click` hears which row was clicked.
 /// Width: `Sizing::Fill` (default), `Sizing::Fixed(px)` or `Sizing::Fit`
 /// (360); the height fits the rows.
 ///
@@ -53,6 +58,11 @@ struct Inner {
     sort: Cell<bool>,
     format: RefCell<Format>,
     width: Cell<Sizing>,
+    max_rows: Cell<Option<usize>>,
+    share: Cell<bool>,
+    on_click: RefCell<Option<ClickFn>>,
+    /// Row height from the last layout, for clicks.
+    row_h_cache: Cell<f32>,
 }
 
 impl Default for BarList {
@@ -70,6 +80,10 @@ impl BarList {
             sort: Cell::new(true),
             format: RefCell::new(plain_format()),
             width: Cell::new(Sizing::Fill),
+            max_rows: Cell::new(None),
+            share: Cell::new(false),
+            on_click: RefCell::new(None),
+            row_h_cache: Cell::new(0.0),
         }))
     }
 
@@ -110,6 +124,24 @@ impl BarList {
         self
     }
 
+    /// Show at most `n` rows; a note under them says how many more there are.
+    pub fn max_rows(self, n: usize) -> Self {
+        self.0.max_rows.set(Some(n));
+        self
+    }
+
+    /// Show each row's share of the total next to its value (default false).
+    pub fn show_share(self, show: bool) -> Self {
+        self.0.share.set(show);
+        self
+    }
+
+    /// What to do when a row is clicked. The function gets this list and
+    /// the row's name and value.
+    pub fn on_click(&self, f: impl FnMut(&BarList, &str, f32) + 'static) {
+        *self.0.on_click.borrow_mut() = Some(Box::new(f));
+    }
+
     pub fn add_item(&self, name: impl Into<String>, value: f32, color: Option<Color>) {
         self.0.items.borrow_mut().push(Item {
             name: name.into(),
@@ -134,13 +166,59 @@ impl BarList {
         self.0.items.borrow_mut().clear();
     }
 
-    /// The rows in display order.
-    fn rows(&self) -> Vec<Item> {
+    /// The rows in display order (all of them, also those past `max_rows`).
+    fn all_rows(&self) -> Vec<Item> {
         let mut rows = self.0.items.borrow().clone();
         if self.0.sort.get() {
             rows.sort_by(|a, b| b.value.total_cmp(&a.value));
         }
         rows
+    }
+
+    /// The rows shown, and how many are left out.
+    fn rows(&self) -> Vec<Item> {
+        let mut rows = self.all_rows();
+        rows.truncate(self.0.max_rows.get().unwrap_or(usize::MAX));
+        rows
+    }
+
+    fn left_out(&self) -> usize {
+        self.0.items.borrow().len().saturating_sub(self.0.max_rows.get().unwrap_or(usize::MAX))
+    }
+
+    /// The text in the value column.
+    fn value_text(&self, item: &Item, total: f32) -> String {
+        let value = (self.0.format.borrow())(item.value);
+        if self.0.share.get() {
+            format!("{value}  {}", percent(item.value.max(0.0), total))
+        } else {
+            value
+        }
+    }
+
+    fn total(&self) -> f32 {
+        self.0.items.borrow().iter().map(|i| i.value).filter(|v| v.is_finite() && *v > 0.0).sum()
+    }
+
+    /// The row at `p`, by its place in `rows()`.
+    fn row_at(&self, p: Point) -> Option<usize> {
+        let r = self.rect();
+        if !r.contains(p) {
+            return None;
+        }
+        let row_h = self.0.row_h_cache.get();
+        let n = ((p.y - r.y) / (row_h + ROW_GAP)) as usize;
+        let inside = (p.y - r.y) - n as f32 * (row_h + ROW_GAP) <= row_h;
+        (inside && n < self.rows().len()).then_some(n)
+    }
+
+    fn fire_click(&self, name: &str, value: f32) {
+        let Some(mut f) = self.0.on_click.borrow_mut().take() else { return };
+        f(self, name, value);
+        let mut slot = self.0.on_click.borrow_mut();
+        if slot.is_none() {
+            *slot = Some(f);
+        }
     }
 
     fn row_h(text: &Text) -> f32 {
@@ -154,13 +232,17 @@ impl Widget for BarList {
     }
 
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {
-        let n = self.0.items.borrow().len();
+        let n = self.rows().len();
+        self.0.row_h_cache.set(Self::row_h(text));
         let w = match self.0.width.get() {
             Sizing::Fill if constraints.max.w.is_finite() => constraints.max.w,
             Sizing::Fixed(v) => v,
             _ => NATURAL_W,
         };
-        let h = n as f32 * (Self::row_h(text) + ROW_GAP) - if n > 0 { ROW_GAP } else { 0.0 };
+        let mut h = n as f32 * (Self::row_h(text) + ROW_GAP) - if n > 0 { ROW_GAP } else { 0.0 };
+        if self.left_out() > 0 {
+            h += ROW_GAP + text.line_height(small_font());
+        }
         let size = constraints.constrain(Size::new(w, h));
         self.0.base.set_rect(Rect::new(origin, size));
         size
@@ -170,13 +252,13 @@ impl Widget for BarList {
         let theme = theme::current();
         let r = self.rect();
         let rows = self.rows();
-        let format = self.0.format.borrow().clone();
         let text = canvas.text();
         let font = theme.font_size;
         let lh = text.line_height(font);
         let row_h = Self::row_h(text);
 
-        let values: Vec<String> = rows.iter().map(|i| format(i.value)).collect();
+        let total = self.total();
+        let values: Vec<String> = rows.iter().map(|i| self.value_text(i, total)).collect();
         let value_w = values.iter().map(|v| text.measure(v, font).w).fold(0.0, f32::max);
         let bar_room = (r.w - value_w - VALUE_GAP).max(0.0);
         let max = rows.iter().map(|i| i.value).filter(|v| v.is_finite()).fold(0.0, f32::max);
@@ -186,7 +268,7 @@ impl Widget for BarList {
             for (n, (item, value)) in rows.iter().zip(&values).enumerate() {
                 let y = r.y + n as f32 * (row_h + ROW_GAP);
                 let row = rect(r.x, y, r.w, row_h);
-                let hover = input.mouse.is_some_and(|m| row.contains(m));
+                let hover = input.mouse.is_some_and(|m| row.contains(m) && r.contains(m));
                 if hover {
                     canvas.fill_rounded_rect(row, theme.radius, fade(theme.hover, 0.35));
                 }
@@ -201,7 +283,27 @@ impl Widget for BarList {
                 let vw = text.measure(value, font).w;
                 canvas.draw_text(value, Point::new(r.x + r.w - vw, ty), font, theme.text);
             }
+            let more = self.left_out();
+            if more > 0 {
+                let y = r.y + rows.len() as f32 * (row_h + ROW_GAP);
+                let note = format!("and {more} more");
+                canvas.draw_text(&note, Point::new(r.x + NAME_PAD, y), small_font(), theme.text_dim);
+            }
         });
+    }
+
+    fn click(&self, press: Point, release: Point, out: &mut Vec<Action>) {
+        if self.0.on_click.borrow().is_none() {
+            return;
+        }
+        let (Some(a), Some(b)) = (self.row_at(press), self.row_at(release)) else { return };
+        if a != b {
+            return;
+        }
+        if let Some(item) = self.rows().into_iter().nth(b) {
+            let list = self.clone();
+            out.push(Box::new(move || list.fire_click(&item.name, item.value)));
+        }
     }
 }
 
@@ -218,5 +320,14 @@ mod tests {
         assert_eq!(names(&list), ["a", "b", "c"]);
         list.set_items([("x", 5.0)]);
         assert_eq!(names(&list), ["x"]);
+    }
+
+    #[test]
+    fn max_rows_keeps_the_first_rows() {
+        let list = BarList::new().item("a", 1.0).item("b", 3.0).item("c", 2.0).max_rows(2).show_share(true);
+        assert_eq!(list.rows().len(), 2);
+        assert_eq!(list.left_out(), 1);
+        let first = &list.rows()[0];
+        assert_eq!(list.value_text(first, list.total()), "3  50%");
     }
 }

@@ -7,13 +7,15 @@ use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
 use crate::ui::theme;
-use crate::ui::widget::{Constraints, Input, Sizing, Widget, WidgetBase};
+use crate::ui::widget::{Action, Constraints, Input, Sizing, Widget, WidgetBase};
 
 use super::chart::Series;
 use super::chart_kit::{
-    dot, fade, fill_polygon, format_value, marker, nice_range, paint_legend, paint_tip, palette,
-    pick_size, small_font, stroke_polyline, ticks, LINE_WIDTH, PAD,
+    dot, fade, fill_polygon, format_value, marker, nice_range, paint_tip, paint_toggle_legend, palette,
+    pick_size, small_font, stroke_dashed, stroke_polyline, ticks, Format, LINE_WIDTH, PAD,
 };
+
+type ClickFn = Box<dyn FnMut(&RadarChart, usize, &str)>;
 
 /// Size used for `Sizing::Fit`, or when the parent offers unlimited room.
 const NATURAL: Size = Size::new(360.0, 300.0);
@@ -24,7 +26,9 @@ const LABEL_GAP: f32 = 8.0;
 /// closed shape joining its values: good for comparing a few things over
 /// several qualities. `Series::area` shapes are filled, `Series::line`
 /// shapes only outlined; other series kinds are drawn like lines.
-/// Hovering near a spoke shows every series' value on it.
+/// Hovering near a spoke shows every series' value on it; clicking a
+/// legend entry hides or shows its series. Dashed series
+/// (`Series::dashed`) are outlined dashed.
 ///
 /// ```ignore
 /// let radar = RadarChart::new()
@@ -49,6 +53,14 @@ struct Inner {
     legend: Cell<bool>,
     width: Cell<Sizing>,
     height: Cell<Sizing>,
+    /// Names of series switched off in the legend.
+    hidden: RefCell<Vec<String>>,
+    legend_toggles: Cell<bool>,
+    circular: Cell<bool>,
+    format: RefCell<Option<Format>>,
+    on_click: RefCell<Option<ClickFn>>,
+    last: RefCell<Option<Frame>>,
+    legend_hits: RefCell<Vec<(Rect, String)>>,
 }
 
 impl Default for RadarChart {
@@ -58,6 +70,7 @@ impl Default for RadarChart {
 }
 
 /// Where everything goes, worked out from the rect at paint time.
+#[derive(Clone)]
 struct Frame {
     center: Point,
     radius: f32,
@@ -102,6 +115,13 @@ impl RadarChart {
             legend: Cell::new(true),
             width: Cell::new(Sizing::Fill),
             height: Cell::new(Sizing::Fill),
+            hidden: RefCell::new(Vec::new()),
+            legend_toggles: Cell::new(true),
+            circular: Cell::new(false),
+            format: RefCell::new(None),
+            on_click: RefCell::new(None),
+            last: RefCell::new(None),
+            legend_hits: RefCell::new(Vec::new()),
         }))
     }
 
@@ -139,6 +159,61 @@ impl RadarChart {
     pub fn legend(self, show: bool) -> Self {
         self.0.legend.set(show);
         self
+    }
+
+    /// Clicking a legend entry hides or shows its series (default true).
+    pub fn legend_toggles(self, on: bool) -> Self {
+        self.0.legend_toggles.set(on);
+        self
+    }
+
+    /// Draw the rings as circles instead of polygons (default false).
+    pub fn circular(self, on: bool) -> Self {
+        self.0.circular.set(on);
+        self
+    }
+
+    /// How values are written on the rings and in the hover box, e.g.
+    /// `|v| format!("{v:.0}%")`.
+    pub fn format(self, f: impl Fn(f32) -> String + 'static) -> Self {
+        *self.0.format.borrow_mut() = Some(Rc::new(f));
+        self
+    }
+
+    /// What to do when a spoke is clicked. The function gets this chart,
+    /// the spoke's index and its name.
+    pub fn on_click(&self, f: impl FnMut(&RadarChart, usize, &str) + 'static) {
+        *self.0.on_click.borrow_mut() = Some(Box::new(f));
+    }
+
+    /// Show or hide the series named `name` (as clicking its legend entry does).
+    pub fn set_series_visible(&self, name: &str, visible: bool) {
+        let mut hidden = self.0.hidden.borrow_mut();
+        hidden.retain(|n| n != name);
+        if !visible {
+            hidden.push(name.to_string());
+        }
+    }
+
+    pub fn is_series_visible(&self, name: &str) -> bool {
+        !self.0.hidden.borrow().iter().any(|n| n == name)
+    }
+
+    /// `v` as written on the chart; `step` decides the decimals by default.
+    fn write(&self, v: f32, step: f32) -> String {
+        match &*self.0.format.borrow() {
+            Some(f) => f(v),
+            None => format_value(v, step),
+        }
+    }
+
+    fn fire_click(&self, i: usize) {
+        let Some(mut f) = self.0.on_click.borrow_mut().take() else { return };
+        f(self, i, &self.axis(i));
+        let mut slot = self.0.on_click.borrow_mut();
+        if slot.is_none() {
+            *slot = Some(f);
+        }
     }
 
     pub fn set_axes<S: Into<String>>(&self, axes: impl IntoIterator<Item = S>) {
@@ -193,6 +268,7 @@ impl RadarChart {
 
         let largest = series
             .iter()
+            .filter(|s| self.is_series_visible(s.name()))
             .filter_map(|s| s.values())
             .flatten()
             .copied()
@@ -223,13 +299,24 @@ impl RadarChart {
         let grid = fade(theme.border, 0.8);
 
         // Rings, one per scale step, and their values up the first spoke.
+        let circular = self.0.circular.get();
         for v in ticks(0.0, f.hi, f.step).skip(1) {
-            let mut ring: Vec<Point> = (0..f.count).map(|i| f.at(i, v)).collect();
+            let mut ring: Vec<Point> = if circular {
+                let r = f.radius * v / f.hi;
+                (0..=72)
+                    .map(|k| {
+                        let a = std::f32::consts::TAU * k as f32 / 72.0;
+                        Point::new(f.center.x + r * a.cos(), f.center.y + r * a.sin())
+                    })
+                    .collect()
+            } else {
+                (0..f.count).map(|i| f.at(i, v)).collect()
+            };
             ring.push(ring[0]);
             stroke_polyline(canvas, &ring, 1.0, grid);
         }
         for v in ticks(0.0, f.hi, f.step).skip(1) {
-            let label = format_value(v, f.step);
+            let label = self.write(v, f.step);
             let p = f.at(0, v);
             canvas.draw_text(&label, Point::new(p.x + 4.0, p.y - lh / 2.0 - 1.0), font * 0.9, theme.text_dim);
         }
@@ -269,6 +356,9 @@ impl RadarChart {
     fn paint_series(&self, canvas: &mut Canvas, f: &Frame) {
         for (index, s) in self.0.series.borrow().iter().enumerate() {
             let Some(values) = s.values() else { continue };
+            if !self.is_series_visible(s.name()) {
+                continue;
+            }
             let color = Self::color_of(index, s);
             let corners: Vec<Point> = (0..f.count)
                 .map(|i| f.at(i, values.get(i).copied().unwrap_or(0.0)))
@@ -278,7 +368,11 @@ impl RadarChart {
             }
             let mut outline = corners.clone();
             outline.extend(corners.first().copied());
-            stroke_polyline(canvas, &outline, LINE_WIDTH, color);
+            if s.is_dashed() {
+                stroke_dashed(canvas, &outline, LINE_WIDTH, color);
+            } else {
+                stroke_polyline(canvas, &outline, LINE_WIDTH, color);
+            }
             for p in corners {
                 dot(canvas, p, 2.5, color);
             }
@@ -292,9 +386,12 @@ impl RadarChart {
             let Some(v) = s.values().and_then(|v| v.get(i)).filter(|v| v.is_finite()) else {
                 continue;
             };
+            if !self.is_series_visible(s.name()) {
+                continue;
+            }
             let color = Self::color_of(index, s);
             marker(canvas, f.at(i, *v), color);
-            let value = format_value(*v, f.step / 10.0);
+            let value = self.write(*v, f.step / 10.0);
             let line = if s.name().is_empty() { value } else { format!("{}: {value}", s.name()) };
             rows.push((Some(color), line));
         }
@@ -319,23 +416,45 @@ impl Widget for RadarChart {
             return; // a radar needs at least a triangle
         }
         let hovered = input.mouse.and_then(|m| f.spoke_at(m));
+        *self.0.last.borrow_mut() = Some(f.clone());
         canvas.with_clip(self.rect(), |canvas| {
             self.paint_grid(canvas, &f, hovered);
             self.paint_series(canvas, &f);
             if let Some(y) = f.legend_y {
                 let series = self.0.series.borrow();
-                let items: Vec<(Color, &str)> = series
+                let items: Vec<(Color, &str, bool)> = series
                     .iter()
                     .enumerate()
                     .filter(|(_, s)| !s.name().is_empty())
-                    .map(|(i, s)| (Self::color_of(i, s), s.name()))
+                    .map(|(i, s)| (Self::color_of(i, s), s.name(), !self.is_series_visible(s.name())))
                     .collect();
-                paint_legend(canvas, self.rect().x + PAD, y, &items);
+                let rects = paint_toggle_legend(canvas, self.rect().x + PAD, y, &items);
+                *self.0.legend_hits.borrow_mut() =
+                    rects.into_iter().zip(items.iter().map(|it| it.1.to_string())).collect();
             }
             if let (Some(i), Some(mouse)) = (hovered, input.mouse) {
                 self.paint_hover(canvas, &f, i, mouse);
             }
         });
+    }
+
+    fn click(&self, _press: Point, release: Point, out: &mut Vec<Action>) {
+        if !self.rect().contains(release) {
+            return;
+        }
+        if self.0.legend_toggles.get() {
+            let hit = self.0.legend_hits.borrow().iter().find(|(r, _)| r.contains(release)).map(|h| h.1.clone());
+            if let Some(name) = hit {
+                let radar = self.clone();
+                out.push(Box::new(move || radar.set_series_visible(&name, !radar.is_series_visible(&name))));
+                return;
+            }
+        }
+        let spoke = self.0.last.borrow().as_ref().and_then(|f| f.spoke_at(release));
+        if let (Some(i), true) = (spoke, self.0.on_click.borrow().is_some()) {
+            let radar = self.clone();
+            out.push(Box::new(move || radar.fire_click(i)));
+        }
     }
 }
 

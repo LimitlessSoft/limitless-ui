@@ -8,7 +8,9 @@ use crate::render::text::Text;
 use crate::ui::theme;
 use crate::ui::widget::{Constraints, Input, Sizing, Widget, WidgetBase};
 
-use super::chart_kit::{dot, fade, fill_area, marker, pick_size, smooth, span, stroke_polyline, Floor};
+use super::chart_kit::{
+    dot, fade, fill_area, marker, pick_size, rect, smooth, span, stroke_dashed, stroke_polyline, Floor,
+};
 
 /// Size used for `Sizing::Fit`, or when the parent offers unlimited room.
 const NATURAL: Size = Size::new(120.0, 32.0);
@@ -26,6 +28,9 @@ pub enum SparkKind {
     Area,
     /// A bar per value, from zero.
     Bars,
+    /// A win/loss strip: an up block for every positive value, a down
+    /// block for every negative one, nothing for zero.
+    WinLoss,
 }
 
 /// A small chart with no axes, labels or legend, just the shape of the
@@ -52,6 +57,9 @@ struct Inner {
     curved: Cell<bool>,
     width: Cell<Sizing>,
     height: Cell<Sizing>,
+    negative_color: Cell<Option<Color>>,
+    extremes: Cell<bool>,
+    reference: Cell<Option<f32>>,
 }
 
 impl Sparkline {
@@ -64,6 +72,9 @@ impl Sparkline {
             curved: Cell::new(false),
             width: Cell::new(Sizing::Fit),
             height: Cell::new(Sizing::Fit),
+            negative_color: Cell::new(None),
+            extremes: Cell::new(false),
+            reference: Cell::new(None),
         }))
     }
 
@@ -94,6 +105,24 @@ impl Sparkline {
         self
     }
 
+    /// Color of bars and win/loss blocks below zero (default: a red).
+    pub fn negative_color(self, color: Color) -> Self {
+        self.0.negative_color.set(Some(color));
+        self
+    }
+
+    /// Mark the lowest and highest value with a dot each (default false).
+    pub fn show_extremes(self, show: bool) -> Self {
+        self.0.extremes.set(show);
+        self
+    }
+
+    /// A faint dashed line at `value`, e.g. a target or the opening price.
+    pub fn reference_line(self, value: f32) -> Self {
+        self.0.reference.set(Some(value));
+        self
+    }
+
     pub fn set_values(&self, values: impl Into<Vec<f32>>) {
         *self.0.values.borrow_mut() = values.into();
     }
@@ -119,9 +148,18 @@ impl Sparkline {
             lo = lo.min(v);
             hi = hi.max(v);
         }
-        if self.0.kind.get() == SparkKind::Bars {
-            lo = lo.min(0.0);
-            hi = hi.max(0.0);
+        if let Some(r) = self.0.reference.get().filter(|r| r.is_finite()) {
+            lo = lo.min(r);
+            hi = hi.max(r);
+        }
+        match self.0.kind.get() {
+            SparkKind::Bars => {
+                lo = lo.min(0.0);
+                hi = hi.max(0.0);
+            }
+            // Every block is the same size: only the sign counts.
+            SparkKind::WinLoss => return (-1.0, 1.0),
+            _ => {}
         }
         if !lo.is_finite() {
             return (0.0, 1.0);
@@ -143,7 +181,8 @@ impl Sparkline {
         let p = self.plot();
         let (lo, hi) = self.range();
         let n = self.0.values.borrow().len();
-        let x = if self.0.kind.get() == SparkKind::Bars {
+        let slots = matches!(self.0.kind.get(), SparkKind::Bars | SparkKind::WinLoss);
+        let x = if slots {
             p.x + p.w * (i as f32 + 0.5) / n.max(1) as f32
         } else if n > 1 {
             p.x + p.w * i as f32 / (n - 1) as f32
@@ -161,7 +200,7 @@ impl Sparkline {
         }
         let p = self.plot();
         let t = ((x - p.x) / p.w).clamp(0.0, 1.0);
-        Some(if self.0.kind.get() == SparkKind::Bars {
+        Some(if matches!(self.0.kind.get(), SparkKind::Bars | SparkKind::WinLoss) {
             ((t * n as f32) as usize).min(n - 1)
         } else {
             (t * (n - 1) as f32).round() as usize
@@ -191,7 +230,30 @@ impl Widget for Sparkline {
             .and_then(|m| self.index_at(m.x))
             .filter(|&i| values[i].is_finite());
 
+        let negative = self.0.negative_color.get().unwrap_or(Color::rgb(0xE0566B));
         canvas.with_clip(self.rect(), |canvas| {
+            if let Some(r) = self.0.reference.get().filter(|_| kind != SparkKind::WinLoss) {
+                let y = self.position(0, r).y;
+                let p = self.plot();
+                stroke_dashed(canvas, &[Point::new(p.x, y), Point::new(p.x + p.w, y)], 1.0, fade(theme.text_dim, 0.7));
+            }
+            if kind == SparkKind::WinLoss {
+                let p = self.plot();
+                let slot = p.w / values.len().max(1) as f32;
+                let w = (slot * 0.75).max(1.0);
+                let mid = p.y + p.h / 2.0;
+                for (i, &v) in values.iter().enumerate() {
+                    if !v.is_finite() || v == 0.0 {
+                        continue;
+                    }
+                    let x = self.position(i, v).x - w / 2.0;
+                    let c = if v > 0.0 { color } else { negative };
+                    let c = if hovered.is_some_and(|h| h != i) { fade(c, 0.5) } else { c };
+                    let block = if v > 0.0 { rect(x, p.y, w, p.h / 2.0 - 1.0) } else { rect(x, mid + 1.0, w, p.h / 2.0 - 1.0) };
+                    canvas.fill_rect(block, c);
+                }
+                return;
+            }
             if kind == SparkKind::Bars {
                 let p = self.plot();
                 let slot = p.w / values.len().max(1) as f32;
@@ -202,7 +264,8 @@ impl Widget for Sparkline {
                         continue;
                     }
                     let x = self.position(i, v).x;
-                    let c = if hovered.is_some_and(|h| h != i) { fade(color, 0.5) } else { color };
+                    let c = if v < 0.0 && self.0.negative_color.get().is_some() { negative } else { color };
+                    let c = if hovered.is_some_and(|h| h != i) { fade(c, 0.5) } else { c };
                     let mut bar = span(x - w / 2.0, w, zero, self.position(i, v).y);
                     bar.h = bar.h.max(1.0);
                     canvas.fill_rounded_rect(bar, (w / 2.0).min(1.5), c);
@@ -228,6 +291,15 @@ impl Widget for Sparkline {
                 stroke_polyline(canvas, &line, LINE_WIDTH, color);
                 if line.len() == 1 {
                     dot(canvas, line[0], LINE_WIDTH, color);
+                }
+            }
+            if self.0.extremes.get() {
+                let finite = || values.iter().enumerate().filter(|(_, v)| v.is_finite());
+                let low = finite().min_by(|a, b| a.1.total_cmp(b.1));
+                let high = finite().max_by(|a, b| a.1.total_cmp(b.1));
+                if let (Some((li, &lv)), Some((hi, &hv))) = (low, high) {
+                    dot(canvas, self.position(li, lv), 2.5, negative);
+                    dot(canvas, self.position(hi, hv), 2.5, Color::rgb(0x3FB68B));
                 }
             }
             match hovered {
@@ -267,5 +339,10 @@ mod tests {
         // Bars reach down to zero.
         let bars = Sparkline::new([2.0, 4.0]).kind(SparkKind::Bars);
         assert_eq!(bars.range(), (0.0, 4.0));
+        // A reference line is kept in view.
+        let line = Sparkline::new([2.0, 4.0]).reference_line(10.0);
+        assert_eq!(line.range(), (2.0, 10.0));
+        let wl = Sparkline::new([3.0, -2.0, 0.0]).kind(SparkKind::WinLoss);
+        assert_eq!(wl.range(), (-1.0, 1.0));
     }
 }

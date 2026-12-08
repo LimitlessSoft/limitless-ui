@@ -11,8 +11,8 @@ use crate::render::text::Text;
 use crate::ui::container::{ChildData, Children, Container};
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
-use crate::ui::widget::{self, Action, Constraints, Cursor, DragFn, Input, Sizing, Widget, WidgetBase};
-use crate::ui::widgets::{Axis, Button};
+use crate::ui::widget::{self, Action, Constraints, Cursor, DragFn, Input, Key, Sizing, Widget, WidgetBase};
+use crate::ui::widgets::{Axis, Badge, Button};
 
 const HEADER_PAD_X: f32 = 12.0;
 const HEADER_PAD_Y: f32 = 8.0;
@@ -47,6 +47,26 @@ const POPUP_GAP: f32 = 6.0;
 const POPUP_MIN_WIDTH: f32 = 200.0;
 /// How far a popup's shadow reaches past its edge.
 const SHADOW: f32 = 8.0;
+/// Size of a header action button.
+const ACTION: f32 = 22.0;
+/// Gap between header action buttons, badge and subtitle.
+const EXTRA_GAP: f32 = 6.0;
+/// How long a section takes to open or close, when animated.
+const OPENING: Duration = Duration::from_millis(160);
+
+/// Called with the accordion and the section's content.
+type SectionFn = Rc<RefCell<dyn FnMut(&Accordion, &dyn Widget)>>;
+/// Called with the accordion, the section's content and whether it is now open.
+type ToggleFn = Box<dyn FnMut(&Accordion, &dyn Widget, bool)>;
+
+/// A small icon button at the right end of a section's header.
+#[derive(Clone)]
+struct HeaderAction {
+    icon: Icon,
+    f: SectionFn,
+    /// Where it was drawn in the last layout.
+    rect: Rect,
+}
 
 /// A list of sections, each a clickable header that shows or hides its
 /// content. Any number of sections can be open; with `.allow_multiple(false)`
@@ -92,6 +112,22 @@ const SHADOW: f32 = 8.0;
 /// let right = Accordion::new().drag_group("tools");
 /// right.on_drop(|accordion, item| println!("{} items now", accordion.count()));
 /// ```
+///
+/// A section's header can also show a dim subtitle, a badge and small icon
+/// buttons at its right end; a section can be disabled:
+///
+/// ```ignore
+/// accordion.set_subtitle(&inbox, "3 unread");
+/// accordion.set_badge(&inbox, Some(Badge::count(3)));
+/// accordion.add_action(&inbox, Icon::Plus, |_, _| println!("new message"));
+/// accordion.set_enabled(&archive, false);
+/// ```
+///
+/// `expand_all` and `collapse_all` open or close every section, and
+/// `on_toggle` runs whenever one opens or closes. `.animated(true)` slides
+/// sections open and shut. `.keyboard(true)` lets it take keys once clicked
+/// or reached with Tab: Up/Down move between headers, Enter or Space
+/// toggles (or clicks a button), Right opens, Left closes, Home/End jump.
 ///
 /// Cloning gives another handle to the same accordion, not a copy.
 #[derive(Clone)]
@@ -172,10 +208,30 @@ struct Inner {
     /// Items can be dragged between accordions with the same group.
     group: RefCell<Option<String>>,
     on_drop: RefCell<Option<DropFn>>,
+    /// Slide sections open and shut.
+    animated: Cell<bool>,
+    keyboard: Cell<bool>,
+    /// The item the keyboard is on (an index among shown items).
+    focus_item: Cell<usize>,
+    on_toggle: RefCell<Option<ToggleFn>>,
 }
 
 #[derive(Clone, Default)]
 struct Section {
+    /// Dim text after the title.
+    subtitle: String,
+    /// Drawn at the right end of the header.
+    badge: Option<Badge>,
+    actions: Vec<HeaderAction>,
+    disabled: bool,
+    /// An open/close animation: when it started, and how open the section
+    /// was then (0 = closed, 1 = open).
+    animation: Option<(Instant, f32)>,
+    /// The part of the content showing (all of it unless animating), and
+    /// where the badge and title end, from the last layout.
+    shown: Rect,
+    badge_at: Point,
+    title_end: f32,
     title: String,
     open: bool,
     /// Where the header (or, collapsed, the letter square) was drawn in
@@ -235,6 +291,10 @@ impl Accordion {
             popup: RefCell::new(None),
             group: RefCell::new(None),
             on_drop: RefCell::new(None),
+            animated: Cell::new(false),
+            keyboard: Cell::new(false),
+            focus_item: Cell::new(0),
+            on_toggle: RefCell::new(None),
         }))
     }
 
@@ -399,22 +459,177 @@ impl Accordion {
         self.section(content).open
     }
 
-    /// Open or close the section holding `content`.
+    /// Open or close the section holding `content`. Calls `on_toggle` for
+    /// every section that changes (also ones closed by `allow_multiple(false)`).
     pub fn set_open(&self, content: &dyn Widget, open: bool) {
+        let mut changed: Vec<(Box<dyn Widget>, bool)> = Vec::new();
         if open && !self.0.allow_multiple.get() {
             self.0.children.for_each(|other| {
-                let mut section = self.section(other);
-                section.open = false;
-                self.0.sections.set(other, section);
+                if !std::ptr::eq(other.base(), content.base()) && self.change_open(other, false) {
+                    changed.push((other.clone_box(), false));
+                }
             });
         }
+        if self.has_item(content) && self.change_open(content, open) {
+            changed.push((content.clone_box(), open));
+        }
+        for (item, open) in changed {
+            self.fire_toggle(item.as_ref(), open);
+        }
+    }
+
+    /// Set one section's open state, starting its animation. Returns
+    /// whether it changed.
+    fn change_open(&self, content: &dyn Widget, open: bool) -> bool {
         let mut section = self.section(content);
+        if section.open == open || section.button.is_some() {
+            return false;
+        }
+        let from = Self::open_amount(&section);
         section.open = open;
+        section.animation = self.0.animated.get().then(|| (Instant::now(), from));
         self.0.sections.set(content, section);
+        true
+    }
+
+    fn fire_toggle(&self, content: &dyn Widget, open: bool) {
+        let Some(mut f) = self.0.on_toggle.borrow_mut().take() else {
+            return;
+        };
+        f(self, content, open);
+        let mut slot = self.0.on_toggle.borrow_mut();
+        if slot.is_none() {
+            *slot = Some(f);
+        }
+    }
+
+    /// How open a section is right now: 0 = closed, 1 = open, in between
+    /// while it slides (and then asks for another frame).
+    fn open_amount(section: &Section) -> f32 {
+        let target = if section.open { 1.0 } else { 0.0 };
+        let Some((start, from)) = section.animation else {
+            return target;
+        };
+        let t = start.elapsed().as_secs_f32() / OPENING.as_secs_f32();
+        if t >= 1.0 {
+            return target;
+        }
+        crate::ui::animation::request_frame();
+        from + (target - from) * crate::ui::animation::ease_out(t)
     }
 
     pub fn toggle(&self, content: &dyn Widget) {
         self.set_open(content, !self.is_open(content));
+    }
+
+    /// Open every enabled section (with `allow_multiple(false)`, just the
+    /// first one).
+    pub fn expand_all(&self) {
+        let mut sections = Vec::new();
+        self.0.children.for_each(|c| {
+            let s = self.section(c);
+            if s.button.is_none() && !s.disabled {
+                sections.push(c.clone_box());
+            }
+        });
+        let take = if self.0.allow_multiple.get() { sections.len() } else { 1 };
+        for content in sections.iter().take(take) {
+            self.set_open(content.as_ref(), true);
+        }
+    }
+
+    /// Close every section.
+    pub fn collapse_all(&self) {
+        let mut sections = Vec::new();
+        self.0.children.for_each_all(|c| sections.push(c.clone_box()));
+        for content in &sections {
+            self.set_open(content.as_ref(), false);
+        }
+    }
+
+    /// How many sections are open.
+    pub fn open_count(&self) -> usize {
+        let mut n = 0;
+        self.0.children.for_each_all(|c| n += self.section(c).open as usize);
+        n
+    }
+
+    /// Run `f` whenever a section opens or closes, by a click, a key or
+    /// `set_open`, with its content and whether it is now open. Replaces
+    /// any earlier handler.
+    pub fn on_toggle(&self, f: impl FnMut(&Accordion, &dyn Widget, bool) + 'static) {
+        *self.0.on_toggle.borrow_mut() = Some(Box::new(f));
+    }
+
+    /// Slide sections open and shut instead of snapping (default false).
+    pub fn animated(self, animated: bool) -> Self {
+        self.0.animated.set(animated);
+        self
+    }
+
+    /// Take keys once clicked or reached with Tab (default false): Up/Down
+    /// move between headers, Enter/Space toggle, Right/Left open/close.
+    pub fn keyboard(self, keyboard: bool) -> Self {
+        self.0.keyboard.set(keyboard);
+        self
+    }
+
+    /// The header text of the section holding `content` (a button's text).
+    pub fn title(&self, content: &dyn Widget) -> String {
+        self.section(content).title()
+    }
+
+    pub fn set_title(&self, content: &dyn Widget, title: impl Into<String>) {
+        self.update(content, |s| s.title = title.into());
+    }
+
+    /// Dim text after the section's title, e.g. "3 files". Empty for none.
+    pub fn set_subtitle(&self, content: &dyn Widget, subtitle: impl Into<String>) {
+        self.update(content, |s| s.subtitle = subtitle.into());
+    }
+
+    /// Show `badge` at the right end of the section's header. Keep a handle
+    /// to update it; a count of 0 hides it.
+    pub fn set_badge(&self, content: &dyn Widget, badge: Option<Badge>) {
+        self.update(content, |s| s.badge = badge);
+    }
+
+    /// A disabled section is greyed out: it can't be opened, closed or
+    /// dragged by the user, and its header actions don't run. `set_open`
+    /// still works.
+    pub fn set_enabled(&self, content: &dyn Widget, enabled: bool) {
+        self.update(content, |s| s.disabled = !enabled);
+    }
+
+    pub fn is_enabled(&self, content: &dyn Widget) -> bool {
+        !self.section(content).disabled
+    }
+
+    /// Put a small `icon` button at the right end of the section's header,
+    /// e.g. "add" or "refresh". Clicking it runs `f` with the accordion and
+    /// the content, without opening or closing the section. Buttons sit
+    /// right to left in the order added.
+    pub fn add_action(&self, content: &dyn Widget, icon: Icon, f: impl FnMut(&Accordion, &dyn Widget) + 'static) {
+        let action = HeaderAction {
+            icon,
+            f: Rc::new(RefCell::new(f)),
+            rect: Rect::default(),
+        };
+        self.update(content, |s| s.actions.push(action));
+    }
+
+    /// Remove the section's header actions.
+    pub fn clear_actions(&self, content: &dyn Widget) {
+        self.update(content, |s| s.actions.clear());
+    }
+
+    fn update(&self, content: &dyn Widget, f: impl FnOnce(&mut Section)) {
+        if !self.has_item(content) {
+            return;
+        }
+        let mut section = self.section(content);
+        f(&mut section);
+        self.0.sections.set(content, section);
     }
 
     /// Show the section holding `content` in a popup beside the collapsed
@@ -486,9 +701,52 @@ impl Accordion {
             let section = self.section(content);
             let title = text.measure(&section.title(), theme::current().font_size);
             let icon = if section.icon.is_some() { MENU_ICON_SIZE + ICON_GAP } else { 0.0 };
-            widest = widest.max(title.w + icon);
+            widest = widest.max(title.w + icon + Self::extras_width(text, &section));
         });
         widest + 2.0 * HEADER_PAD_X + MARKER_WIDTH + 2.0 * self.inner_pad()
+    }
+
+    fn badge_size(text: &Text, badge: &Badge) -> Size {
+        badge.layout(text, Point::ZERO, Constraints::loose(Size::new(f32::INFINITY, f32::INFINITY)))
+    }
+
+    /// Room a header needs after its title: subtitle, badge and actions.
+    fn extras_width(text: &Text, section: &Section) -> f32 {
+        if section.button.is_some() {
+            return 0.0;
+        }
+        let mut w = 0.0;
+        if !section.subtitle.is_empty() {
+            w += EXTRA_GAP + text.measure(&section.subtitle, theme::current().font_size).w;
+        }
+        if let Some(badge) = &section.badge {
+            let size = Self::badge_size(text, badge);
+            if size.w > 0.0 {
+                w += EXTRA_GAP + size.w;
+            }
+        }
+        w + section.actions.len() as f32 * (ACTION + 2.0)
+    }
+
+    /// Place a header's actions and badge from its right end, and note
+    /// where the title must stop.
+    fn place_extras(text: &Text, section: &mut Section) {
+        let header = section.header;
+        let cy = header.y + header.h / 2.0;
+        let mut right = header.x + header.w - (HEADER_PAD_X - ACTION / 4.0).max(0.0);
+        for action in section.actions.iter_mut() {
+            action.rect = Rect::new(Point::new(right - ACTION, cy - ACTION / 2.0), Size::new(ACTION, ACTION));
+            right -= ACTION + 2.0;
+        }
+        if let Some(badge) = &section.badge {
+            let size = Self::badge_size(text, badge);
+            if size.w > 0.0 {
+                right -= EXTRA_GAP / 2.0;
+                section.badge_at = Point::new(right - size.w, cy - size.h / 2.0);
+                right -= size.w + EXTRA_GAP;
+            }
+        }
+        section.title_end = right;
     }
 
     /// Where sections may show: the background less its top and bottom
@@ -698,21 +956,34 @@ impl Widget for Accordion {
                 return;
             }
             y += header_height;
+            Self::place_extras(text, &mut section);
+            section.shown = Rect::default();
 
-            if section.open {
-                y += (CONTENT_GAP * spacing).round().max(MIN_GAP);
+            // Open, closed, or sliding between (then only part shows).
+            let amount = Self::open_amount(&section);
+            if amount > 0.0 {
+                y += (CONTENT_GAP * spacing).round().max(MIN_GAP) * amount;
                 // Content gets the full width less the indent, and up to
                 // the whole height the sections show in: they scroll, so
                 // the sections above don't take room from it.
                 let indent = self.0.indent.get().min(inner_width);
                 let content_width = inner_width - indent;
-                let room = Size::new(content_width, (constraints.max.h - top - p).max(0.0));
-                let content_constraints = Constraints {
+                let room = (constraints.max.h - top - p).max(0.0);
+                let content_constraints = |h: f32| Constraints {
                     min: Size::new(content_width, 0.0),
-                    max: room,
+                    max: Size::new(content_width, h),
                 };
                 let at = Point::new(left + indent, origin.y + y - scroll);
-                y += content.layout(text, at, content_constraints).h;
+                // Unlimited height first, so long content keeps its natural
+                // height and the sections scroll instead of squeezing it.
+                // Content that takes all of it (Fill) gets the view's height.
+                let mut size = content.layout(text, at, content_constraints(f32::INFINITY));
+                if !size.h.is_finite() {
+                    size = content.layout(text, at, content_constraints(room));
+                }
+                let h = size.h * amount;
+                section.shown = Rect::new(at, Size::new(size.w.max(content_width), h));
+                y += h;
             }
             self.0.sections.set(content, section);
         });
@@ -839,8 +1110,31 @@ impl Widget for Accordion {
         self.0.scroll.get() != before
     }
 
+    fn key(&self, key: &Key) -> bool {
+        if !self.0.keyboard.get() || self.is_collapsed() {
+            return false;
+        }
+        self.key_on_item(key)
+    }
+
+    fn focusable(&self) -> bool {
+        self.0.keyboard.get() && !self.is_collapsed() && self.0.children.visible_count() > 0
+    }
+
     fn as_container(&self) -> Option<&dyn Container> {
         Some(self)
+    }
+}
+
+/// A thin ring just inside `r`, showing where the keyboard is.
+fn focus_ring(canvas: &mut Canvas, r: Rect, color: Color) {
+    for side in [
+        Rect::new(r.origin(), Size::new(r.w, 1.0)),
+        Rect::new(Point::new(r.x, r.y + r.h - 1.0), Size::new(r.w, 1.0)),
+        Rect::new(r.origin(), Size::new(1.0, r.h)),
+        Rect::new(Point::new(r.x + r.w - 1.0, r.y), Size::new(1.0, r.h)),
+    ] {
+        canvas.fill_rect(side, color);
     }
 }
 
@@ -890,15 +1184,29 @@ impl Accordion {
             });
             return;
         }
+        // The item the keyboard is on, while the accordion has focus.
+        let focus = (self.0.keyboard.get() && self.has_focus()).then(|| self.0.focus_item.get());
+        let mut index = 0;
         self.0.children.for_each(|content| {
+            let i = index;
+            index += 1;
             let section = self.section(content);
             if section.button.is_some() {
                 crate::ui::widget::paint_with_badge(content, canvas, input);
+                if focus == Some(i) {
+                    focus_ring(canvas, section.header.inset(2.0), t.text);
+                }
                 return;
             }
             let header = section.header;
-            let bg = if hovered(header) { t.hover } else { t.border };
+            let disabled = section.disabled;
+            let bg = if hovered(header) && !disabled { t.hover } else { t.border };
             canvas.fill_rounded_rect(header, t.radius, bg);
+            let (fg, dim) = if disabled {
+                (Color { a: 120, ..t.text_dim }, Color { a: 90, ..t.text_dim })
+            } else {
+                (t.text, t.text_dim)
+            };
 
             let text_at = Point::new(header.x + HEADER_PAD_X, header.y + HEADER_PAD_Y);
             let icon = if section.open { Icon::ChevronDown } else { Icon::ChevronRight };
@@ -906,34 +1214,74 @@ impl Accordion {
                 Point::new(header.x + HEADER_PAD_X, header.y + (header.h - ICON_SIZE) / 2.0),
                 Size::new(ICON_SIZE, ICON_SIZE),
             );
-            icons::draw(canvas, icon, icon_area, t.text_dim);
+            icons::draw(canvas, icon, icon_area, dim);
             let mut title_at = Point::new(text_at.x + MARKER_WIDTH, text_at.y);
             if let Some(icon) = section.icon {
                 let area = Rect::new(
                     Point::new(title_at.x, header.y + (header.h - MENU_ICON_SIZE) / 2.0),
                     Size::new(MENU_ICON_SIZE, MENU_ICON_SIZE),
                 );
-                canvas.with_clip(header, |canvas| icons::draw(canvas, icon, area, t.text_dim));
+                canvas.with_clip(header, |canvas| icons::draw(canvas, icon, area, dim));
                 title_at.x += MENU_ICON_SIZE + ICON_GAP;
             }
-            // Keep the title inside its header, even if squeezed.
-            canvas.with_clip(header, |canvas| {
-                canvas.draw_text(&section.title, title_at, t.font_size, t.text);
+            // Keep the title inside its header, short of the badge and
+            // actions, even if squeezed.
+            let title_room = Rect::new(header.origin(), Size::new((section.title_end - header.x).max(0.0), header.h));
+            canvas.with_clip(title_room, |canvas| {
+                canvas.draw_text(&section.title, title_at, t.font_size, fg);
+                if !section.subtitle.is_empty() {
+                    let w = canvas.text().measure(&section.title, t.font_size).w;
+                    let at = Point::new(title_at.x + w + EXTRA_GAP, title_at.y);
+                    canvas.draw_text(&section.subtitle, at, t.font_size, dim);
+                }
             });
+            canvas.with_clip(header, |canvas| {
+                if let Some(badge) = &section.badge {
+                    let size = Self::badge_size(canvas.text(), badge);
+                    if size.w > 0.0 {
+                        badge.layout(canvas.text(), section.badge_at, Constraints::tight(size));
+                        canvas.with_opacity(if disabled { 0.5 } else { 1.0 }, |canvas| badge.paint(canvas, input));
+                    }
+                }
+                for action in &section.actions {
+                    let r = action.rect;
+                    if !disabled && hovered(r) {
+                        let pressed = input.pressed_at.is_some_and(|p| r.contains(p));
+                        canvas.fill_rounded_rect(r, t.radius / 2.0, if pressed { t.border } else { t.button_hover });
+                    }
+                    let area = Rect::new(
+                        Point::new(r.x + (r.w - MENU_ICON_SIZE) / 2.0, r.y + (r.h - MENU_ICON_SIZE) / 2.0),
+                        Size::new(MENU_ICON_SIZE, MENU_ICON_SIZE),
+                    );
+                    icons::draw(canvas, action.icon, area, dim);
+                }
+            });
+            if focus == Some(i) {
+                focus_ring(canvas, header.inset(2.0), t.accent);
+            }
 
-            if section.open {
+            // Open, or sliding: only the part that has slid out shows.
+            let amount = Self::open_amount(&section);
+            if amount >= 1.0 {
                 crate::ui::widget::paint_with_badge(content, canvas, input);
+            } else if amount > 0.0 {
+                canvas.with_clip(section.shown, |canvas| {
+                    crate::ui::widget::paint_with_badge(content, canvas, input);
+                });
             }
         });
     }
 
     fn click_sections(&self, press: Point, release: Point, out: &mut Vec<Action>) {
         let collapsed = self.is_collapsed();
+        let mut index = 0;
         self.0.children.for_each(|content| {
+            let i = index;
+            index += 1;
             let section = self.section(content);
             let hit = section.header.contains(press) && section.header.contains(release);
             if collapsed {
-                if !hit {
+                if !hit || section.disabled {
                     return;
                 }
                 if let Some(button) = section.button {
@@ -946,13 +1294,110 @@ impl Accordion {
             } else if section.button.is_some() {
                 content.click(press, release, out);
             } else if hit {
+                if section.disabled {
+                    return;
+                }
                 let accordion = self.clone();
                 let content = content.clone_box();
-                out.push(Box::new(move || accordion.toggle(content.as_ref())));
-            } else if section.open {
+                let action = section
+                    .actions
+                    .iter()
+                    .find(|a| a.rect.contains(press) && a.rect.contains(release))
+                    .map(|a| a.f.clone());
+                out.push(Box::new(move || {
+                    match action {
+                        // A header button runs instead of opening or closing.
+                        Some(f) => (f.borrow_mut())(&accordion, content.as_ref()),
+                        None => accordion.toggle(content.as_ref()),
+                    }
+                    if accordion.0.keyboard.get() {
+                        accordion.0.focus_item.set(i);
+                        accordion.focus();
+                    }
+                }));
+            } else if section.open && section.shown.contains(press) {
                 content.click(press, release, out);
             }
         });
+    }
+
+    /// Move the keyboard to the next item `step` places on (negative: back),
+    /// skipping disabled sections, and scroll it into view.
+    fn move_focus(&self, step: isize) {
+        let items = self.items();
+        let n = items.len() as isize;
+        if n == 0 {
+            return;
+        }
+        // A whole length back or on (Home/End): the first or last enabled
+        // item, searching from the other side of it.
+        let (mut i, step) = match step {
+            s if s <= -n => (-1, 1),
+            s if s >= n => (n, -1),
+            s => ((self.0.focus_item.get() as isize).min(n - 1), s.signum()),
+        };
+        loop {
+            i += step;
+            if i < 0 || i >= n {
+                return;
+            }
+            if !self.section(items[i as usize].as_ref()).disabled {
+                self.focus_index(i as usize);
+                return;
+            }
+        }
+    }
+
+    /// What a key does with the item the keyboard is on.
+    fn key_on_item(&self, key: &Key) -> bool {
+        let n = self.items().len() as isize;
+        match key {
+            Key::Up => self.move_focus(-1),
+            Key::Down => self.move_focus(1),
+            Key::Home => self.move_focus(-n),
+            Key::End => self.move_focus(n),
+            Key::Enter | Key::Left | Key::Right => {
+                let Some(item) = self.items().into_iter().nth(self.0.focus_item.get()) else {
+                    return false;
+                };
+                let section = self.section(item.as_ref());
+                if section.disabled {
+                    return true;
+                }
+                match (&section.button, key) {
+                    (Some(button), Key::Enter) => button.fire(),
+                    (Some(_), _) => return false,
+                    (None, Key::Enter) => self.toggle(item.as_ref()),
+                    (None, Key::Right) => self.set_open(item.as_ref(), true),
+                    (None, _) => self.set_open(item.as_ref(), false),
+                }
+            }
+            Key::Text(s) if s == " " => return self.key_on_item(&Key::Enter),
+            _ => return false,
+        }
+        true
+    }
+
+    /// Put the keyboard on item `i`, scrolling it into view.
+    fn focus_index(&self, i: usize) {
+        let items = self.items();
+        let Some(item) = items.get(i) else { return };
+        self.0.focus_item.set(i);
+        let header = self.section(item.as_ref()).header;
+        let view = self.view();
+        let scroll = self.0.scroll.get();
+        if header.y < view.y {
+            self.scroll_to(scroll - (view.y - header.y));
+        } else if header.y + header.h > view.y + view.h {
+            self.scroll_to(scroll + (header.y + header.h - view.y - view.h));
+        }
+    }
+
+    /// Handles to the shown items (sections and buttons), in order.
+    fn items(&self) -> Vec<Box<dyn Widget>> {
+        let mut out = Vec::new();
+        self.0.children.for_each(|c| out.push(c.clone_box()));
+        out
     }
 }
 
@@ -968,7 +1413,10 @@ impl Accordion {
         }
         let mut item = None;
         self.0.children.for_each(|content| {
-            if item.is_none() && self.section(content).header.contains(at) {
+            let section = self.section(content);
+            // Not by a disabled header, nor by a header action button.
+            let on_action = section.actions.iter().any(|a| a.rect.contains(at));
+            if item.is_none() && section.header.contains(at) && !section.disabled && !on_action {
                 item = Some(content.clone_box());
             }
         });
@@ -1073,8 +1521,8 @@ impl Accordion {
                 return;
             }
             bottom = header.y + header.h;
-            if !collapsed && section.open && section.button.is_none() {
-                bottom = bottom.max(content.rect().y + content.rect().h);
+            if !collapsed && section.shown.h > 0.0 && section.button.is_none() {
+                bottom = bottom.max(section.shown.y + section.shown.h);
             }
         });
         let (i, y) = slot.unwrap_or((index, bottom + gap / 2.0));
@@ -1468,6 +1916,27 @@ mod tests {
         assert!(!accordion.is_open(&b));
     }
 
+    /// A section taller than the accordion keeps its natural height (the
+    /// sections scroll) instead of being squeezed so its items overlap.
+    #[test]
+    fn long_section_is_not_squeezed() {
+        let Ok(text) = Text::load_default() else { return };
+        let list = Stack::vertical().content_width(Sizing::Fill);
+        let buttons: Vec<Button> = (0..30).map(|i| Button::new(format!("Item {i}"))).collect();
+        for b in &buttons {
+            list.add(b);
+        }
+        let natural = list.layout(&text, Point::ZERO, Constraints::loose(Size::new(200.0, f32::INFINITY))).h;
+        let accordion = Accordion::new().width(Sizing::Fixed(200.0)).height(Sizing::Fill);
+        accordion.add_section("Long", &list);
+        accordion.set_open(&list, true);
+        accordion.layout(&text, Point::ZERO, Constraints::loose(Size::new(200.0, 300.0)));
+        assert!(natural > 300.0);
+        assert_eq!(list.rect().h, natural);
+        let (first, last) = (buttons[0].rect(), buttons[29].rect());
+        assert!(last.y - first.y > 29.0 * first.h * 0.9, "items overlap");
+    }
+
     /// Two accordions in a window, side by side, sharing a drag group.
     fn two_lists(text: &Text) -> (Window, Accordion, Accordion, [Button; 3]) {
         let window = Window::new("test");
@@ -1740,6 +2209,109 @@ mod tests {
         notes.focus();
         assert!(notes.has_focus());
         assert_eq!(notes.parent().count(), 1);
+    }
+
+    #[test]
+    fn expand_and_collapse_all_and_on_toggle() {
+        let accordion = Accordion::new();
+        let (a, b, c) = (Label::new("a"), Label::new("b"), Label::new("c"));
+        accordion.add_section("A", &a);
+        accordion.add_section("B", &b);
+        accordion.add_section("C", &c);
+        accordion.set_enabled(&c, false);
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let s = seen.clone();
+        accordion.on_toggle(move |acc, _, open| s.borrow_mut().push((acc.open_count(), open)));
+
+        accordion.expand_all();
+        assert!(accordion.is_open(&a) && accordion.is_open(&b) && !accordion.is_open(&c));
+        assert_eq!(accordion.open_count(), 2);
+        accordion.collapse_all();
+        assert_eq!(accordion.open_count(), 0);
+        assert_eq!(*seen.borrow(), vec![(1, true), (2, true), (1, false), (0, false)]);
+
+        // Opening an open section changes nothing, so nothing is reported.
+        accordion.set_open(&a, true);
+        accordion.set_open(&a, true);
+        assert_eq!(seen.borrow().len(), 5);
+    }
+
+    #[test]
+    fn disabled_sections_and_header_actions_dont_toggle() {
+        let Ok(text) = Text::load_default() else { return };
+        let accordion = Accordion::new();
+        let (a, b) = (Label::new("a"), Label::new("b"));
+        accordion.add_section("A", &a);
+        accordion.add_section("B", &b);
+        accordion.set_enabled(&b, false);
+        let hits = std::rc::Rc::new(std::cell::Cell::new(0));
+        let h = hits.clone();
+        accordion.add_action(&a, Icon::Plus, move |_, _| h.set(h.get() + 1));
+        accordion.set_badge(&a, Some(Badge::count(4)));
+        accordion.layout(&text, Point::ZERO, Constraints::loose(Size::new(300.0, 400.0)));
+
+        let click = |p: Point| {
+            let mut out = Vec::new();
+            accordion.click(p, p, &mut out);
+            out.into_iter().for_each(|f| f());
+        };
+        let section = accordion.section(&a);
+        let action = section.actions[0].rect;
+        assert!(action.x > section.badge_at.x, "action at the far right, badge before it");
+        click(Point::new(action.x + action.w / 2.0, action.y + action.h / 2.0));
+        assert_eq!(hits.get(), 1);
+        assert!(!accordion.is_open(&a), "an action doesn't toggle");
+
+        let header = accordion.section_rect(&b);
+        click(Point::new(header.x + 20.0, header.y + header.h / 2.0));
+        assert!(!accordion.is_open(&b), "disabled");
+    }
+
+    #[test]
+    fn keys_move_between_headers_and_toggle() {
+        let accordion = Accordion::new().keyboard(true);
+        let (a, b, c) = (Label::new("a"), Label::new("b"), Label::new("c"));
+        accordion.add_section("A", &a);
+        accordion.add_section("B", &b);
+        accordion.add_section("C", &c);
+        accordion.set_enabled(&b, false);
+        assert!(accordion.focusable());
+
+        assert!(accordion.key(&Key::Enter));
+        assert!(accordion.is_open(&a));
+        accordion.key(&Key::Down); // skips disabled b
+        accordion.key(&Key::Text(" ".into()));
+        assert!(accordion.is_open(&c));
+        accordion.key(&Key::Left);
+        assert!(!accordion.is_open(&c));
+        accordion.key(&Key::Home);
+        accordion.key(&Key::Left);
+        assert!(!accordion.is_open(&a));
+        accordion.key(&Key::End);
+        accordion.key(&Key::Right);
+        assert!(accordion.is_open(&c));
+
+        // Off by default.
+        assert!(!Accordion::new().key(&Key::Enter));
+    }
+
+    #[test]
+    fn animated_sections_slide_open() {
+        let Ok(text) = Text::load_default() else { return };
+        let accordion = Accordion::new().animated(true);
+        let body = Stack::vertical();
+        for i in 0..5 {
+            body.add(&Label::new(format!("Line {i}")));
+        }
+        accordion.add_section("A", &body);
+        let room = Constraints::loose(Size::new(300.0, 1000.0));
+        let closed = accordion.layout(&text, Point::ZERO, room).h;
+        accordion.set_open(&body, true);
+        let start = accordion.layout(&text, Point::ZERO, room).h;
+        std::thread::sleep(super::OPENING + std::time::Duration::from_millis(20));
+        let end = accordion.layout(&text, Point::ZERO, room).h;
+        assert!(start < end - 20.0, "starts nearly closed: {closed} {start} {end}");
+        assert!(end > closed + 50.0);
     }
 }
 

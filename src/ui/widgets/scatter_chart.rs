@@ -6,12 +6,26 @@ use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
 use crate::ui::theme;
-use crate::ui::widget::{Constraints, Input, Sizing, Widget, WidgetBase};
+use crate::ui::widget::{Action, Constraints, Input, Sizing, Widget, WidgetBase};
 
 use super::chart_kit::{
-    dot, fade, format_value, legend_width, nice_range, paint_legend, paint_tip, palette, pick_size, plain,
-    rect, small_font, ticks, PAD,
+    dot, draw_marker, fade, legend_width, paint_tip, paint_toggle_legend, palette, pick_size, plain, rect,
+    small_font, stroke_dashed, AxisOpts, Format, Marker, Scale, PAD,
 };
+
+type ClickFn = Box<dyn FnMut(&ScatterChart, &ScatterHit)>;
+
+/// What was clicked in a `ScatterChart` (see `ScatterChart::on_click`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScatterHit {
+    /// Index of the series (in the order added) and its name.
+    pub series: usize,
+    pub name: String,
+    /// Index of the point in its series, and its values.
+    pub index: usize,
+    pub x: f32,
+    pub y: f32,
+}
 
 /// Size used for `Sizing::Fit`, or when the parent offers unlimited room.
 const NATURAL: Size = Size::new(400.0, 280.0);
@@ -35,6 +49,8 @@ pub struct ScatterSeries {
     color: Option<Color>,
     points: Vec<(f32, f32)>,
     sizes: Option<Vec<f32>>,
+    marker: Marker,
+    trend: bool,
 }
 
 impl ScatterSeries {
@@ -44,7 +60,22 @@ impl ScatterSeries {
             color: None,
             points: points.into_iter().collect(),
             sizes: None,
+            marker: Marker::Auto,
+            trend: false,
         }
+    }
+
+    /// The shape of the points (default circles).
+    pub fn marker(mut self, marker: Marker) -> Self {
+        self.marker = marker;
+        self
+    }
+
+    /// Draw the straight line that best fits the points (least squares),
+    /// dashed, in the series' color (default false).
+    pub fn trend_line(mut self, on: bool) -> Self {
+        self.trend = on;
+        self
     }
 
     /// A size per point: each is drawn with an area in proportion to its
@@ -71,7 +102,9 @@ impl ScatterSeries {
 
 /// Points placed by two values each, to show how one quantity follows
 /// another. Both axes are numeric and fitted to the data. Give the
-/// series sizes for a bubble chart. Hovering a point shows its values.
+/// series sizes for a bubble chart. Hovering a point shows its values;
+/// clicking a legend entry hides or shows its series. Axes can have fixed
+/// ends (`.x_range`, `.y_range`), a log scale and their own formats.
 ///
 /// ```ignore
 /// let chart = ScatterChart::new()
@@ -95,6 +128,14 @@ struct Inner {
     legend: Cell<bool>,
     width: Cell<Sizing>,
     height: Cell<Sizing>,
+    x_axis: RefCell<AxisOpts>,
+    y_axis: RefCell<AxisOpts>,
+    /// Names of series switched off in the legend.
+    hidden: RefCell<Vec<String>>,
+    legend_toggles: Cell<bool>,
+    on_click: RefCell<Option<ClickFn>>,
+    last: RefCell<Option<Frame>>,
+    legend_hits: RefCell<Vec<(Rect, String)>>,
 }
 
 impl Default for ScatterChart {
@@ -103,15 +144,8 @@ impl Default for ScatterChart {
     }
 }
 
-/// One axis: its range and tick step.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Scale {
-    lo: f32,
-    hi: f32,
-    step: f32,
-}
-
 /// Where everything goes, worked out from the rect at paint time.
+#[derive(Clone)]
 struct Frame {
     plot: Rect,
     x: Scale,
@@ -125,8 +159,8 @@ struct Frame {
 impl Frame {
     fn at(&self, x: f32, y: f32) -> Point {
         Point::new(
-            self.plot.x + self.plot.w * (x - self.x.lo) / (self.x.hi - self.x.lo),
-            self.plot.y + self.plot.h * (self.y.hi - y) / (self.y.hi - self.y.lo),
+            self.plot.x + self.plot.w * self.x.t(x),
+            self.plot.y + self.plot.h * (1.0 - self.y.t(y)),
         )
     }
 
@@ -140,8 +174,25 @@ impl Frame {
     }
 }
 
+/// The least squares line through `points`: `(slope, intercept)`.
+fn fit_line(points: &[(f32, f32)]) -> Option<(f32, f32)> {
+    let pts: Vec<(f32, f32)> = points.iter().copied().filter(|(x, y)| x.is_finite() && y.is_finite()).collect();
+    let n = pts.len() as f32;
+    if pts.len() < 2 {
+        return None;
+    }
+    let (mx, my) = (pts.iter().map(|p| p.0).sum::<f32>() / n, pts.iter().map(|p| p.1).sum::<f32>() / n);
+    let sxx: f32 = pts.iter().map(|p| (p.0 - mx).powi(2)).sum();
+    if sxx <= 0.0 {
+        return None;
+    }
+    let sxy: f32 = pts.iter().map(|p| (p.0 - mx) * (p.1 - my)).sum();
+    let slope = sxy / sxx;
+    Some((slope, my - slope * mx))
+}
+
 /// Smallest and largest x and y over every finite point.
-fn extent(series: &[ScatterSeries]) -> Option<((f32, f32), (f32, f32))> {
+fn extent<'a>(series: impl IntoIterator<Item = &'a ScatterSeries>) -> Option<((f32, f32), (f32, f32))> {
     let mut x = (f32::INFINITY, f32::NEG_INFINITY);
     let mut y = x;
     for s in series {
@@ -165,6 +216,13 @@ impl ScatterChart {
             legend: Cell::new(true),
             width: Cell::new(Sizing::Fill),
             height: Cell::new(Sizing::Fill),
+            x_axis: RefCell::new(AxisOpts::default()),
+            y_axis: RefCell::new(AxisOpts::default()),
+            hidden: RefCell::new(Vec::new()),
+            legend_toggles: Cell::new(true),
+            on_click: RefCell::new(None),
+            last: RefCell::new(None),
+            legend_hits: RefCell::new(Vec::new()),
         }))
     }
 
@@ -202,6 +260,85 @@ impl ScatterChart {
         self
     }
 
+    /// Fixed ends of the x axis (default: fitted to the data).
+    pub fn x_range(self, min: f32, max: f32) -> Self {
+        let mut axis = self.0.x_axis.borrow_mut();
+        (axis.min, axis.max) = (Some(min), Some(max));
+        drop(axis);
+        self
+    }
+
+    /// Fixed ends of the y axis (default: fitted to the data).
+    pub fn y_range(self, min: f32, max: f32) -> Self {
+        let mut axis = self.0.y_axis.borrow_mut();
+        (axis.min, axis.max) = (Some(min), Some(max));
+        drop(axis);
+        self
+    }
+
+    /// A logarithmic x axis (default false), e.g. for incomes.
+    pub fn x_log(self, log: bool) -> Self {
+        self.0.x_axis.borrow_mut().log = log;
+        self
+    }
+
+    /// A logarithmic y axis (default false).
+    pub fn y_log(self, log: bool) -> Self {
+        self.0.y_axis.borrow_mut().log = log;
+        self
+    }
+
+    /// How x values are written on the axis and in the hover box.
+    pub fn x_format(self, f: impl Fn(f32) -> String + 'static) -> Self {
+        self.0.x_axis.borrow_mut().format = Some(Rc::new(f));
+        self
+    }
+
+    /// How y values are written on the axis and in the hover box.
+    pub fn y_format(self, f: impl Fn(f32) -> String + 'static) -> Self {
+        self.0.y_axis.borrow_mut().format = Some(Rc::new(f));
+        self
+    }
+
+    /// Clicking a legend entry hides or shows its series (default true).
+    pub fn legend_toggles(self, on: bool) -> Self {
+        self.0.legend_toggles.set(on);
+        self
+    }
+
+    /// What to do when a point is clicked. The function gets this chart
+    /// and the point.
+    pub fn on_click(&self, f: impl FnMut(&ScatterChart, &ScatterHit) + 'static) {
+        *self.0.on_click.borrow_mut() = Some(Box::new(f));
+    }
+
+    /// Show or hide the series named `name` (as clicking its legend entry does).
+    pub fn set_series_visible(&self, name: &str, visible: bool) {
+        let mut hidden = self.0.hidden.borrow_mut();
+        hidden.retain(|n| n != name);
+        if !visible {
+            hidden.push(name.to_string());
+        }
+    }
+
+    pub fn is_series_visible(&self, name: &str) -> bool {
+        !self.0.hidden.borrow().iter().any(|n| n == name)
+    }
+
+    fn format(&self, x: bool) -> Option<Format> {
+        let axis = if x { &self.0.x_axis } else { &self.0.y_axis };
+        axis.borrow().format.clone()
+    }
+
+    fn fire_click(&self, hit: &ScatterHit) {
+        let Some(mut f) = self.0.on_click.borrow_mut().take() else { return };
+        f(self, hit);
+        let mut slot = self.0.on_click.borrow_mut();
+        if slot.is_none() {
+            *slot = Some(f);
+        }
+    }
+
     pub fn add_series(&self, series: ScatterSeries) {
         self.0.series.borrow_mut().push(series);
     }
@@ -236,19 +373,21 @@ impl ScatterChart {
         let bottom = r.y + r.h - PAD - lh - 4.0 - if x_title { lh + 4.0 } else { 0.0 };
         let plot_h = (bottom - top).max(1.0);
 
-        let ((x0, x1), (y0, y1)) = extent(&series).unwrap_or(((0.0, 1.0), (0.0, 1.0)));
+        let shown = series.iter().filter(|s| self.is_series_visible(&s.name));
+        let (xs, ys) = match extent(shown) {
+            Some((x, y)) => (Some(x), Some(y)),
+            None => (None, None),
+        };
         let ticks_y = (plot_h / TICK_SPACING_Y).floor().max(2.0) as usize;
-        let (lo, hi, step) = nice_range(y0, y1, ticks_y);
-        let y = Scale { lo, hi, step };
+        let y = Scale::fit(ys, ticks_y, &self.0.y_axis.borrow());
+        let y_format = self.format(false);
 
-        let axis_w = ticks(y.lo, y.hi, y.step)
-            .map(|v| text.measure(&format_value(v, y.step), font).w)
-            .fold(0.0, f32::max);
+        let axis_w = y.ticks().iter().map(|&v| text.measure(&y.label(v, y_format.as_ref()), font).w).fold(0.0, f32::max);
         let left = r.x + PAD + axis_w + AXIS_GAP;
         let right = r.x + r.w - PAD - BUBBLE_MAX / 2.0;
         let plot_w = (right - left).max(1.0);
         let ticks_x = (plot_w / TICK_SPACING_X).floor().max(2.0) as usize;
-        let (lo, hi, step) = nice_range(x0, x1, ticks_x);
+        let x = Scale::fit(xs, ticks_x, &self.0.x_axis.borrow());
 
         let max_size = series
             .iter()
@@ -256,7 +395,7 @@ impl ScatterChart {
             .fold(0.0, f32::max);
         Frame {
             plot: rect(left, top, plot_w, plot_h),
-            x: Scale { lo, hi, step },
+            x,
             y,
             max_size,
             top_row: top_row.then_some(r.y + PAD),
@@ -270,17 +409,18 @@ impl ScatterChart {
         let lh = text.line_height(font);
         let grid = fade(theme.border, 0.45);
 
-        for v in ticks(f.y.lo, f.y.hi, f.y.step) {
+        let (x_format, y_format) = (self.format(true), self.format(false));
+        for v in f.y.ticks() {
             let y = f.at(f.x.lo, v).y.round();
             canvas.fill_rect(rect(f.plot.x, y, f.plot.w, 1.0), grid);
-            let label = format_value(v, f.y.step);
+            let label = f.y.label(v, y_format.as_ref());
             let w = text.measure(&label, font).w;
             canvas.draw_text(&label, Point::new(f.plot.x - AXIS_GAP - w, y - lh / 2.0), font, theme.text_dim);
         }
-        for v in ticks(f.x.lo, f.x.hi, f.x.step) {
+        for v in f.x.ticks() {
             let x = f.at(v, f.y.lo).x.round();
             canvas.fill_rect(rect(x, f.plot.y, 1.0, f.plot.h), grid);
-            let label = format_value(v, f.x.step);
+            let label = f.x.label(v, x_format.as_ref());
             let w = text.measure(&label, font).w;
             canvas.draw_text(&label, Point::new(x - w / 2.0, f.plot.y + f.plot.h + 4.0), font, theme.text_dim);
         }
@@ -306,14 +446,16 @@ impl ScatterChart {
             return;
         }
         let series = self.0.series.borrow();
-        let items: Vec<(Color, &str)> = series
+        let items: Vec<(Color, &str, bool)> = series
             .iter()
             .enumerate()
             .filter(|(_, s)| !s.name.is_empty())
-            .map(|(i, s)| (Self::color_of(i, s), s.name.as_str()))
+            .map(|(i, s)| (Self::color_of(i, s), s.name.as_str(), !self.is_series_visible(&s.name)))
             .collect();
-        let width = legend_width(canvas.text(), &items);
-        paint_legend(canvas, r.x + r.w - PAD - width, y, &items);
+        let plain_items: Vec<(Color, &str)> = items.iter().map(|(c, n, _)| (*c, *n)).collect();
+        let width = legend_width(canvas.text(), &plain_items);
+        let rects = paint_toggle_legend(canvas, r.x + r.w - PAD - width, y, &items);
+        *self.0.legend_hits.borrow_mut() = rects.into_iter().zip(items.iter().map(|it| it.1.to_string())).collect();
     }
 
     /// The point nearest to `p` within reach: `(series, point)`.
@@ -321,6 +463,9 @@ impl ScatterChart {
         let mut best = None;
         let mut best_d = f32::INFINITY;
         for (si, s) in self.0.series.borrow().iter().enumerate() {
+            if !self.is_series_visible(&s.name) {
+                continue;
+            }
             for (pi, &(x, y)) in s.points.iter().enumerate() {
                 if !(x.is_finite() && y.is_finite()) {
                     continue;
@@ -339,8 +484,21 @@ impl ScatterChart {
     fn paint_points(&self, canvas: &mut Canvas, f: &Frame, hovered: Option<(usize, usize)>) {
         let theme = theme::current();
         for (si, s) in self.0.series.borrow().iter().enumerate() {
+            if !self.is_series_visible(&s.name) {
+                continue;
+            }
             let color = Self::color_of(si, s);
             let bubbles = s.sizes.is_some();
+            if let Some((slope, intercept)) = s.trend.then(|| fit_line(&s.points)).flatten() {
+                // Across the plot, in data units, sampled so log axes bend it right.
+                let line: Vec<Point> = (0..=32)
+                    .map(|k| {
+                        let x = f.x.at(k as f32 / 32.0);
+                        f.at(x, slope * x + intercept)
+                    })
+                    .collect();
+                canvas.with_clip(f.plot, |canvas| stroke_dashed(canvas, &line, 1.5, color));
+            }
             for (pi, &(x, y)) in s.points.iter().enumerate() {
                 if !(x.is_finite() && y.is_finite()) {
                     continue;
@@ -351,7 +509,8 @@ impl ScatterChart {
                     dot(canvas, c, r + 2.5, theme.text);
                     dot(canvas, c, r + 1.0, theme.background);
                 }
-                dot(canvas, c, r, if bubbles { fade(color, 0.7) } else { color });
+                let fill = if bubbles { fade(color, 0.7) } else { color };
+                draw_marker(canvas, c, r, s.marker, fill);
             }
         }
     }
@@ -371,6 +530,7 @@ impl Widget for ScatterChart {
     fn paint(&self, canvas: &mut Canvas, input: &Input) {
         let f = self.frame(canvas.text());
         let hovered = input.mouse.and_then(|m| self.point_at(&f, m));
+        *self.0.last.borrow_mut() = Some(f.clone());
         canvas.with_clip(self.rect(), |canvas| {
             self.paint_axes(canvas, &f);
             self.paint_top_row(canvas, &f);
@@ -387,14 +547,40 @@ impl Widget for ScatterChart {
                     let t = t.borrow();
                     if t.is_empty() { fallback.to_string() } else { t.clone() }
                 };
-                rows.push((None, format!("{}: {}", title(&self.0.x_title, "x"), format_value(x, f.x.step / 10.0))));
-                rows.push((None, format!("{}: {}", title(&self.0.y_title, "y"), format_value(y, f.y.step / 10.0))));
+                let (fx, fy) = (self.format(true), self.format(false));
+                rows.push((None, format!("{}: {}", title(&self.0.x_title, "x"), f.x.value(x, fx.as_ref()))));
+                rows.push((None, format!("{}: {}", title(&self.0.y_title, "y"), f.y.value(y, fy.as_ref()))));
                 if let Some(size) = s.size(pi) {
                     rows.push((None, format!("size: {}", plain(size))));
                 }
                 paint_tip(canvas, self.rect(), mouse, &rows);
             }
         });
+    }
+
+    fn click(&self, _press: Point, release: Point, out: &mut Vec<Action>) {
+        if !self.rect().contains(release) {
+            return;
+        }
+        if self.0.legend_toggles.get() {
+            let hit = self.0.legend_hits.borrow().iter().find(|(r, _)| r.contains(release)).map(|h| h.1.clone());
+            if let Some(name) = hit {
+                let chart = self.clone();
+                out.push(Box::new(move || chart.set_series_visible(&name, !chart.is_series_visible(&name))));
+                return;
+            }
+        }
+        if self.0.on_click.borrow().is_none() {
+            return;
+        }
+        let Some(f) = self.0.last.borrow().clone() else { return };
+        if let Some((si, pi)) = self.point_at(&f, release) {
+            let series = self.0.series.borrow();
+            let (x, y) = series[si].points[pi];
+            let hit = ScatterHit { series: si, name: series[si].name.clone(), index: pi, x, y };
+            let chart = self.clone();
+            out.push(Box::new(move || chart.fire_click(&hit)));
+        }
     }
 }
 
@@ -413,11 +599,18 @@ mod tests {
     }
 
     #[test]
+    fn trend_lines_fit_the_points() {
+        let (slope, intercept) = fit_line(&[(0.0, 1.0), (1.0, 3.0), (2.0, 5.0), (f32::NAN, 9.0)]).unwrap();
+        assert!((slope - 2.0).abs() < 1e-5 && (intercept - 1.0).abs() < 1e-5);
+        assert_eq!(fit_line(&[(1.0, 1.0), (1.0, 2.0)]), None);
+    }
+
+    #[test]
     fn bubble_area_follows_size() {
         let f = Frame {
             plot: rect(0.0, 0.0, 100.0, 100.0),
-            x: Scale { lo: 0.0, hi: 10.0, step: 2.0 },
-            y: Scale { lo: 0.0, hi: 10.0, step: 2.0 },
+            x: Scale::linear(0.0, 10.0, 2.0),
+            y: Scale::linear(0.0, 10.0, 2.0),
             max_size: 100.0,
             top_row: None,
         };

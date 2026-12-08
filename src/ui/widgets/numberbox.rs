@@ -4,8 +4,9 @@ use std::rc::Rc;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::modifiers;
 use crate::ui::theme;
-use crate::ui::widget::{Action, Constraints, Cursor, Input, Key, Widget, WidgetBase};
+use crate::ui::widget::{Action, Align, Constraints, Cursor, Input, Key, Widget, WidgetBase};
 use crate::ui::widgets::editor::Editor;
 
 /// Width of the up/down button column.
@@ -20,14 +21,19 @@ type ChangeFn = Box<dyn FnMut(&NumberBox, f64)>;
 /// ```ignore
 /// let qty = NumberBox::new().range(0.0, 10.0).value(1.0);
 /// qty.on_change(|_, v| println!("quantity: {v}"));
-/// let price = NumberBox::new().step(0.25).decimals(2);
+/// let price = NumberBox::new().step(0.25).decimals(2).prefix("$").thousands(true);
+/// let weight = NumberBox::new().suffix("kg").align(Align::End);
+/// let color = NumberBox::new().hex(true).prefix("0x").range(0.0, 255.0);
 /// ```
 ///
 /// The buttons, the Up/Down keys and the mouse wheel (while it has focus)
-/// add or take away one `step`. Typed text is applied on Enter or when the
-/// box loses focus; text that is not a number puts the last value back, as
-/// does Escape.
-/// Values are kept within the range and rounded to `decimals` places.
+/// add or take away one `step`; PageUp/PageDown and Shift with the arrows
+/// or wheel move `page_step` steps at once. Ctrl+Home and Ctrl+End go to
+/// the ends of a finite range. Typed text is applied on Enter or when the box loses
+/// focus; text that is not a number puts the last value back, as does
+/// Escape.
+/// Values are kept within the range (or wrap around it, with `wrap`) and
+/// rounded to `decimals` places.
 ///
 /// Cloning gives another handle to the same box, not a copy.
 #[derive(Clone)]
@@ -40,6 +46,17 @@ struct Inner {
     max: Cell<f64>,
     step: Cell<f64>,
     decimals: Cell<usize>,
+    /// Steps moved by PageUp/PageDown and Shift+arrows.
+    page_step: Cell<f64>,
+    /// Show and type the value in hexadecimal.
+    hex: Cell<bool>,
+    /// Group thousands with commas.
+    thousands: Cell<bool>,
+    /// Stepping past one end of the range goes to the other.
+    wrap: Cell<bool>,
+    /// Round values to a whole number of steps.
+    snap: Cell<bool>,
+    show_buttons: Cell<bool>,
     on_change: RefCell<Option<ChangeFn>>,
 }
 
@@ -62,6 +79,12 @@ impl NumberBox {
             max: Cell::new(f64::INFINITY),
             step: Cell::new(1.0),
             decimals: Cell::new(0),
+            page_step: Cell::new(10.0),
+            hex: Cell::new(false),
+            thousands: Cell::new(false),
+            wrap: Cell::new(false),
+            snap: Cell::new(false),
+            show_buttons: Cell::new(true),
             on_change: RefCell::new(None),
         }));
         nb.show_value();
@@ -92,6 +115,89 @@ impl NumberBox {
         self.0.value.set(self.fit(self.get()));
         self.show_value();
         self
+    }
+
+    /// How many steps PageUp/PageDown and Shift+Up/Down/wheel move
+    /// (default 10).
+    pub fn page_step(self, steps: f64) -> Self {
+        if steps.is_finite() && steps > 0.0 {
+            self.0.page_step.set(steps);
+        }
+        self
+    }
+
+    /// Show the value in hexadecimal (`FF`), and read typed text as hex.
+    /// Values become whole numbers. Combine with `.prefix("0x")` if wanted.
+    pub fn hex(self, on: bool) -> Self {
+        self.0.hex.set(on);
+        self.0.value.set(self.fit(self.get()));
+        self.show_value();
+        self
+    }
+
+    /// Group thousands with commas: `1,234,567.89` (default false). Commas
+    /// are then ignored in typed text instead of read as a decimal point.
+    pub fn thousands(self, on: bool) -> Self {
+        self.0.thousands.set(on);
+        self.show_value();
+        self
+    }
+
+    /// Stepping up from the maximum goes to the minimum and back (default
+    /// false). Needs a finite `range`.
+    pub fn wrap(self, on: bool) -> Self {
+        self.0.wrap.set(on);
+        self
+    }
+
+    /// Round every value to a whole number of steps from the minimum (or
+    /// from 0 without one), e.g. typed 7 becomes 5 with step 5.
+    pub fn snap_to_step(self, on: bool) -> Self {
+        self.0.snap.set(on);
+        self.0.value.set(self.fit(self.get()));
+        self.show_value();
+        self
+    }
+
+    /// Show the up/down buttons (default true). Keys and the wheel work
+    /// either way.
+    pub fn show_buttons(self, on: bool) -> Self {
+        self.0.show_buttons.set(on);
+        self.0.editor.set_inset_right(if on { BUTTONS_W } else { 0.0 });
+        self
+    }
+
+    /// Fixed grey text before the number, e.g. a currency sign.
+    pub fn prefix(self, text: impl Into<String>) -> Self {
+        self.0.editor.set_prefix(text.into());
+        self
+    }
+
+    /// Fixed grey text after the number, e.g. a unit: `"kg"`, `"%"`.
+    pub fn suffix(self, text: impl Into<String>) -> Self {
+        self.0.editor.set_suffix(text.into());
+        self
+    }
+
+    /// Where the number sits in the box: left (default), center or right.
+    pub fn align(self, align: Align) -> Self {
+        self.0.editor.set_align(align);
+        self
+    }
+
+    /// A disabled box is faded and ignores keys, mouse and wheel (default
+    /// enabled).
+    pub fn enabled(self, on: bool) -> Self {
+        self.set_enabled(on);
+        self
+    }
+
+    pub fn set_enabled(&self, on: bool) {
+        self.0.editor.set_enabled(on);
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        self.0.editor.is_enabled()
     }
 
     /// Start at `value`, without calling `on_change`.
@@ -150,9 +256,23 @@ impl NumberBox {
         }
     }
 
-    /// Round to `decimals` places, then clamp into the range.
+    /// Digits after the point actually used (none in hex).
+    fn places(&self) -> usize {
+        if self.0.hex.get() { 0 } else { self.0.decimals.get() }
+    }
+
+    /// Snap to the steps (if asked), round to `decimals` places, then
+    /// clamp into the range.
     fn fit(&self, value: f64) -> f64 {
-        let scale = 10f64.powi(self.0.decimals.get() as i32);
+        let value = if self.0.snap.get() {
+            let min = self.0.min.get();
+            let base = if min.is_finite() { min } else { 0.0 };
+            let step = self.0.step.get();
+            base + ((value - base) / step).round() * step
+        } else {
+            value
+        };
+        let scale = 10f64.powi(self.places() as i32);
         let rounded = (value * scale).round() / scale;
         let v = if rounded.is_finite() { rounded } else { value };
         // `+ 0.0` turns -0 into 0, so it is never shown as "-0".
@@ -160,7 +280,31 @@ impl NumberBox {
     }
 
     fn format(&self, value: f64) -> String {
-        format!("{:.*}", self.0.decimals.get(), value)
+        if self.0.hex.get() {
+            let n = value as i64;
+            return if n < 0 { format!("-{:X}", n.unsigned_abs()) } else { format!("{n:X}") };
+        }
+        let text = format!("{:.*}", self.0.decimals.get(), value);
+        if self.0.thousands.get() { group_thousands(&text) } else { text }
+    }
+
+    /// The number in `text`, as this box reads it.
+    fn parse(&self, text: &str) -> Option<f64> {
+        let text = text.trim();
+        let v = if self.0.hex.get() {
+            let (negative, digits) = match text.strip_prefix('-') {
+                Some(rest) => (true, rest),
+                None => (false, text),
+            };
+            let digits = digits.trim_start_matches("0x").trim_start_matches("0X");
+            let n = i64::from_str_radix(digits, 16).ok()? as f64;
+            if negative { -n } else { n }
+        } else if self.0.thousands.get() {
+            text.replace(',', "").parse().ok()?
+        } else {
+            text.replace(',', ".").parse().ok()?
+        };
+        v.is_finite().then_some(v)
     }
 
     /// Replace the text with the value, caret at the end.
@@ -171,23 +315,37 @@ impl NumberBox {
 
     /// Apply the typed text, or put the value back if it is not a number.
     fn commit(&self) {
-        let text = self.text().trim().replace(',', ".");
-        match text.parse::<f64>() {
-            Ok(v) if v.is_finite() => self.set_value(v),
-            _ => self.show_value(),
+        match self.parse(&self.text()) {
+            Some(v) => self.set_value(v),
+            None => self.show_value(),
         }
     }
 
-    /// Apply the typed text, then move `steps` steps.
+    /// Apply the typed text, then move `steps` steps. With `wrap`, moving
+    /// on from one end of the range goes to the other.
     fn step_by(&self, steps: f64) {
         self.commit();
-        self.set_value(self.get() + steps * self.0.step.get());
+        let (min, max, now) = (self.0.min.get(), self.0.max.get(), self.get());
+        let mut next = now + steps * self.0.step.get();
+        if self.0.wrap.get() && min.is_finite() && max.is_finite() {
+            if next > max {
+                next = if now >= max { min } else { max };
+            } else if next < min {
+                next = if now <= min { max } else { min };
+            }
+        }
+        self.set_value(next);
     }
 
-    /// The up and down buttons.
+    /// Steps for one arrow press: `page_step` with Shift held.
+    fn arrow_steps(&self) -> f64 {
+        if modifiers::current().shift { self.0.page_step.get() } else { 1.0 }
+    }
+
+    /// The up and down buttons (empty when hidden).
     fn buttons(&self) -> (Rect, Rect) {
         let r = self.rect();
-        let w = BUTTONS_W.min(r.w);
+        let w = if self.0.show_buttons.get() { BUTTONS_W.min(r.w) } else { 0.0 };
         let h = r.h / 2.0;
         let x = r.x + r.w - w;
         (
@@ -208,11 +366,113 @@ impl Widget for NumberBox {
 
     fn paint(&self, canvas: &mut Canvas, input: &Input) {
         self.0.editor.paint(canvas, self.has_focus());
+        if !self.0.show_buttons.get() {
+            return;
+        }
+        let opacity = if self.is_enabled() { 1.0 } else { 0.5 };
+        canvas.with_opacity(opacity, |canvas| self.paint_buttons(canvas, input));
+    }
 
+    fn click(&self, press: Point, release: Point, out: &mut Vec<Action>) {
+        let rect = self.rect();
+        if !self.is_enabled() || !(rect.contains(press) && rect.contains(release)) {
+            return;
+        }
+        let (up, down) = self.buttons();
+        let this = self.clone();
+        let hit = |r: Rect| r.contains(press) && r.contains(release);
+        if hit(up) {
+            out.push(Box::new(move || {
+                this.focus();
+                this.step_by(this.arrow_steps());
+            }));
+        } else if hit(down) {
+            out.push(Box::new(move || {
+                this.focus();
+                this.step_by(-this.arrow_steps());
+            }));
+        } else if !up.contains(release) && !down.contains(release) {
+            out.push(Box::new(move || {
+                this.focus();
+                this.0.editor.place_caret(release);
+            }));
+        }
+    }
+
+    fn cursor_at(&self, at: Point) -> Option<Cursor> {
+        let (up, down) = self.buttons();
+        if !self.rect().contains(at) {
+            None
+        } else if !self.is_enabled() || up.contains(at) || down.contains(at) {
+            Some(Cursor::Arrow)
+        } else {
+            Some(Cursor::Text)
+        }
+    }
+
+    fn scroll(&self, at: Point, delta: f32) -> bool {
+        if delta == 0.0 || !self.rect().contains(at) || !self.has_focus() || !self.is_enabled() {
+            return false;
+        }
+        self.step_by(delta.signum() as f64 * self.arrow_steps());
+        true
+    }
+
+    fn key(&self, key: &Key) -> bool {
+        if !self.is_enabled() {
+            return false;
+        }
+        let (min, max) = (self.0.min.get(), self.0.max.get());
+        let page = self.0.page_step.get();
+        match key {
+            Key::Up => self.step_by(self.arrow_steps()),
+            Key::Down => self.step_by(-self.arrow_steps()),
+            Key::PageUp => self.step_by(page),
+            Key::PageDown => self.step_by(-page),
+            Key::Home if min.is_finite() && modifiers::current().command() => self.set_value(min),
+            Key::End if max.is_finite() && modifiers::current().command() => self.set_value(max),
+            Key::Enter => self.commit(),
+            // Undo typing; with nothing to undo, leave Escape to the window.
+            Key::Escape if self.text() != self.format(self.get()) => self.show_value(),
+            Key::Text(s) => {
+                let hex = self.0.hex.get();
+                let s: String = s
+                    .chars()
+                    .filter(|c| {
+                        c.is_ascii_digit()
+                            || matches!(c, '-' | '+')
+                            || if hex {
+                                c.is_ascii_hexdigit() || matches!(c, 'x' | 'X')
+                            } else {
+                                matches!(c, '.' | ',' | 'e' | 'E')
+                            }
+                    })
+                    .collect();
+                if !s.is_empty() {
+                    self.0.editor.key(&Key::Text(s));
+                }
+            }
+            other => return self.0.editor.key(other),
+        }
+        true
+    }
+
+    fn blur(&self) {
+        self.commit();
+    }
+
+    fn focusable(&self) -> bool {
+        self.is_enabled()
+    }
+}
+
+impl NumberBox {
+    fn paint_buttons(&self, canvas: &mut Canvas, input: &Input) {
         let theme = theme::current();
         let (up, down) = self.buttons();
-        let at_min = self.get() <= self.0.min.get();
-        let at_max = self.get() >= self.0.max.get();
+        let wraps = self.0.wrap.get() && self.0.min.get().is_finite() && self.0.max.get().is_finite();
+        let at_min = !wraps && self.get() <= self.0.min.get();
+        let at_max = !wraps && self.get() >= self.0.max.get();
         // Divider between the text and the buttons.
         let line = Rect::new(Point::new(up.x, up.y + 4.0), Size::new(1.0, (self.rect().h - 8.0).max(0.0)));
         canvas.fill_rect(line, theme.border);
@@ -237,80 +497,27 @@ impl Widget for NumberBox {
             );
         }
     }
+}
 
-    fn click(&self, press: Point, release: Point, out: &mut Vec<Action>) {
-        let rect = self.rect();
-        if !(rect.contains(press) && rect.contains(release)) {
-            return;
+/// `-1234567.5` as `-1,234,567.5`.
+fn group_thousands(text: &str) -> String {
+    let (sign, digits) = match text.strip_prefix('-') {
+        Some(rest) => ("-", rest),
+        None => ("", text),
+    };
+    let (int, frac) = match digits.find('.') {
+        Some(i) => digits.split_at(i),
+        None => (digits, ""),
+    };
+    let mut out = String::from(sign);
+    for (i, c) in int.chars().enumerate() {
+        if i > 0 && (int.len() - i) % 3 == 0 {
+            out.push(',');
         }
-        let (up, down) = self.buttons();
-        let this = self.clone();
-        let hit = |r: Rect| r.contains(press) && r.contains(release);
-        if hit(up) {
-            out.push(Box::new(move || {
-                this.focus();
-                this.step_by(1.0);
-            }));
-        } else if hit(down) {
-            out.push(Box::new(move || {
-                this.focus();
-                this.step_by(-1.0);
-            }));
-        } else if !up.contains(release) && !down.contains(release) {
-            out.push(Box::new(move || {
-                this.focus();
-                this.0.editor.place_caret(release);
-            }));
-        }
+        out.push(c);
     }
-
-    fn cursor_at(&self, at: Point) -> Option<Cursor> {
-        let (up, down) = self.buttons();
-        if !self.rect().contains(at) {
-            None
-        } else if up.contains(at) || down.contains(at) {
-            Some(Cursor::Arrow)
-        } else {
-            Some(Cursor::Text)
-        }
-    }
-
-    fn scroll(&self, at: Point, delta: f32) -> bool {
-        if delta == 0.0 || !self.rect().contains(at) || !self.has_focus() {
-            return false;
-        }
-        self.step_by(delta.signum() as f64);
-        true
-    }
-
-    fn key(&self, key: &Key) -> bool {
-        match key {
-            Key::Up => self.step_by(1.0),
-            Key::Down => self.step_by(-1.0),
-            Key::Enter => self.commit(),
-            // Undo typing; with nothing to undo, leave Escape to the window.
-            Key::Escape if self.text() != self.format(self.get()) => self.show_value(),
-            Key::Text(s) => {
-                let s: String = s
-                    .chars()
-                    .filter(|c| c.is_ascii_digit() || matches!(c, '-' | '+' | '.' | ',' | 'e' | 'E'))
-                    .collect();
-                if !s.is_empty() {
-                    self.0.editor.key(&Key::Text(s));
-                }
-            }
-            other => return self.0.editor.key(other),
-        }
-        true
-    }
-
-    fn blur(&self) {
-        self.commit();
-    }
-
-    fn focusable(&self) -> bool {
-        true
-    }
+    out.push_str(frac);
+    out
 }
 
 #[cfg(test)]
@@ -361,6 +568,49 @@ mod tests {
         typed(&nb, &[Key::Home, Key::Text("9".into()), Key::Enter]);
         assert_eq!(nb.get(), 10.0); // 92.5 clamped
         assert_eq!(*seen.borrow(), vec![2.5, 10.0]);
+    }
+
+    #[test]
+    fn hex_thousands_and_affixes() {
+        let nb = NumberBox::new().hex(true).range(0.0, 255.0).value(200.0);
+        assert_eq!(nb.text(), "C8");
+        nb.key(&Key::Up);
+        assert_eq!(nb.text(), "C9");
+        typed(&nb, &[Key::SelectAll, Key::Text("0x1fz".into()), Key::Enter]);
+        assert_eq!(nb.get(), 31.0);
+
+        let nb = NumberBox::new().thousands(true).decimals(2).value(-1234567.5);
+        assert_eq!(nb.text(), "-1,234,567.50");
+        typed(&nb, &[Key::SelectAll, Key::Text("12,000".into()), Key::Enter]);
+        assert_eq!(nb.get(), 12000.0);
+        assert_eq!(super::group_thousands("999"), "999");
+        assert_eq!(super::group_thousands("1000.25"), "1,000.25");
+    }
+
+    #[test]
+    fn wrap_page_steps_and_snap() {
+        let nb = NumberBox::new().range(0.0, 10.0).wrap(true).value(9.0);
+        typed(&nb, &[Key::Up]);
+        assert_eq!(nb.get(), 10.0, "reaches the end first");
+        typed(&nb, &[Key::Up]);
+        assert_eq!(nb.get(), 0.0, "then wraps around");
+        typed(&nb, &[Key::Down]);
+        assert_eq!(nb.get(), 10.0);
+
+        let nb = NumberBox::new().range(0.0, 100.0).page_step(5.0).value(50.0);
+        typed(&nb, &[Key::PageUp]);
+        assert_eq!(nb.get(), 55.0);
+
+        let nb = NumberBox::new().step(5.0).snap_to_step(true).value(7.0);
+        assert_eq!(nb.get(), 5.0);
+    }
+
+    #[test]
+    fn disabled_ignores_keys() {
+        let nb = NumberBox::new().value(1.0).enabled(false);
+        assert!(!nb.key(&Key::Up));
+        assert_eq!(nb.get(), 1.0);
+        assert!(!nb.focusable());
     }
 
     #[test]

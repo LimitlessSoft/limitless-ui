@@ -48,6 +48,18 @@ pub mod prelude {
         Table, TableLayout, TableSource, TextArea, TextBox, Toast, ToastKind, ToastPosition,
         Tooltip, TreeId, TreeItem, TreeView, Date, DatePicker, Weekday,
     };
+    pub use crate::ui::widgets::{ButtonGroup, ButtonVariant, CheckGroup, CheckState, ControlSize, GroupMode, SplitButton};
+    pub use crate::ui::widgets::{ChartHit, Marker, StackMode};
+    pub use crate::ui::widgets::{FunnelChart, Gauge, Heatmap, ScatterHit};
+    pub use crate::ui::widgets::{CalendarView, DatePreset, Locale, ParseDateError, Time, TimePicker};
+    pub use crate::ui::widgets::{ProgressKind, ProgressLabel, ProgressRing, RangeSlider, Skeleton, ThumbLabel};
+    pub use crate::ui::widgets::{TabPosition, TabStyle};
+    pub use crate::ui::widgets::{AlertStyle, Avatar, AvatarGroup, AvatarShape, AvatarStatus, BadgeSize, Breadcrumbs, EmptyState, Kbd, SeparatorStyle, Stat};
+    pub use crate::ui::widgets::{AspectRatio, Card, Center, Expander, GridTrack, GroupBox, Justify, ScrollBars, SplitPane, Splitter};
+    pub use crate::ui::widgets::{DropPosition, ListItem};
+    pub use crate::ui::widgets::{Aggregate, CellFormat, Condition, FormatRule};
+    pub use crate::ui::widgets::MatchMode;
+    pub use crate::ui::widgets::{DialogKind, DialogSize, Drawer, DrawerSide, MenuBar, Placement, Popover};
     pub use crate::ui::power_window::{MenuKind, PowerWindow};
     pub use crate::ui::window::{run, show, Window, WindowIcon, WindowRef};
 }

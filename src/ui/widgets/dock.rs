@@ -1,4 +1,4 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::base::geometry::{Point, Rect, Size};
@@ -6,7 +6,10 @@ use crate::render::canvas::Canvas;
 use crate::render::text::Text;
 use crate::ui::container::{ChildData, Children, Container};
 use crate::ui::theme;
-use crate::ui::widget::{Action, Constraints, Cursor, DragFn, Input, Widget, WidgetBase};
+use crate::ui::widget::{
+    on_drag_release, paint_with_badge, Action, Constraints, Cursor, DragFn, Input, Widget,
+    WidgetBase,
+};
 
 /// Which edge of a `DockPanel` a child sticks to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,6 +40,12 @@ pub enum Dock {
 /// with `.resizable(false)`. A starting size can be given in pixels
 /// (`set_size`) or as a part of the panel (`set_fraction`).
 ///
+/// Docked children can also be collapsed to a thin strip along their edge
+/// (`set_collapsed`); clicking the strip, or dragging it out, brings them
+/// back. With `.collapsible(true)`, dragging a child below half its minimum
+/// size collapses it too, like an editor's sidebar. `on_collapse` hears
+/// about both. `set_max_size` caps how big dragging can make a child.
+///
 /// The dock sides belong to the panel, not to the widgets.
 ///
 /// Cloning gives another handle to the same dock panel, not a copy.
@@ -54,7 +63,14 @@ struct Inner {
     min_sizes: ChildData<f32>,
     /// Where each docked child's drag handle was in the last layout.
     handles: ChildData<Handle>,
+    /// Largest size set by `set_max_size`.
+    max_sizes: ChildData<f32>,
+    /// Docked children shown only as a strip.
+    collapsed: ChildData<bool>,
     resizable: Cell<bool>,
+    /// Dragging below half the minimum collapses.
+    collapsible: Cell<bool>,
+    on_collapse: RefCell<Option<Box<dyn FnMut(&dyn Widget, bool)>>>,
     /// `None`: the theme's spacing.
     spacing: Cell<Option<f32>>,
     /// `None`: the theme's padding.
@@ -98,7 +114,11 @@ impl DockPanel {
             sizes: ChildData::default(),
             min_sizes: ChildData::default(),
             handles: ChildData::default(),
+            max_sizes: ChildData::default(),
+            collapsed: ChildData::default(),
             resizable: Cell::new(true),
+            collapsible: Cell::new(false),
+            on_collapse: RefCell::new(None),
             spacing: Cell::new(None),
             padding: Cell::new(None),
         }))
@@ -113,7 +133,56 @@ impl DockPanel {
     /// Set a docked child's size (width for Left/Right, height for
     /// Top/Bottom), as if dragged there.
     pub fn set_size(&self, widget: &dyn Widget, size: f32) {
+        let size = size.min(self.0.max_sizes.get(widget).unwrap_or(f32::INFINITY));
         self.0.sizes.set(widget, DockSize::Pixels(size.max(self.min_size(widget))));
+    }
+
+    /// Keep a docked child at most `size` wide (Left/Right) or tall
+    /// (Top/Bottom) when dragged or sized.
+    pub fn set_max_size(&self, widget: &dyn Widget, size: f32) {
+        self.0.max_sizes.set(widget, size.max(0.0));
+    }
+
+    /// Whether dragging a docked child below half its minimum size
+    /// collapses it (default false). Collapsed children can always be
+    /// brought back by clicking or dragging their strip.
+    pub fn collapsible(self, on: bool) -> Self {
+        self.0.collapsible.set(on);
+        self
+    }
+
+    /// Collapse a docked child to a thin strip along its edge, or bring it
+    /// back at its old size. `Fill` children can't collapse.
+    pub fn set_collapsed(&self, widget: &dyn Widget, collapsed: bool) {
+        let collapsed = collapsed && self.dock_of(widget) != Dock::Fill;
+        if self.is_collapsed(widget) == collapsed {
+            return;
+        }
+        self.0.collapsed.set(widget, collapsed);
+        let f = self.0.on_collapse.borrow_mut().take();
+        if let Some(mut f) = f {
+            f(widget, collapsed);
+            let mut slot = self.0.on_collapse.borrow_mut();
+            if slot.is_none() {
+                *slot = Some(f);
+            }
+        }
+    }
+
+    /// Whether a child is collapsed.
+    pub fn is_collapsed(&self, widget: &dyn Widget) -> bool {
+        self.0.collapsed.get(widget).unwrap_or(false)
+    }
+
+    /// Collapse a docked child if it is open, open it if it is collapsed.
+    pub fn toggle_collapsed(&self, widget: &dyn Widget) {
+        self.set_collapsed(widget, !self.is_collapsed(widget));
+    }
+
+    /// Run `f` with the child and its new state whenever a docked child
+    /// collapses or opens (from code, a click or a drag).
+    pub fn on_collapse(&self, f: impl FnMut(&dyn Widget, bool) + 'static) {
+        *self.0.on_collapse.borrow_mut() = Some(Box::new(f));
     }
 
     /// Keep a docked child at least `size` wide (Left/Right) or tall
@@ -173,6 +242,8 @@ impl Widget for DockPanel {
         self.0.sizes.forget_removed(&self.0.children);
         self.0.min_sizes.forget_removed(&self.0.children);
         self.0.handles.forget_removed(&self.0.children);
+        self.0.max_sizes.forget_removed(&self.0.children);
+        self.0.collapsed.forget_removed(&self.0.children);
         let spacing = self.0.spacing.get().unwrap_or(theme::current().spacing);
         let p = self.0.padding.get().unwrap_or(theme::current().padding);
 
@@ -183,6 +254,36 @@ impl Widget for DockPanel {
         let grip = spacing.max(MIN_HANDLE);
         self.0.children.for_each(|child| {
             let side = self.dock_of(child);
+            if side != Dock::Fill && self.is_collapsed(child) {
+                // Just a strip along the edge, to click or drag it back.
+                let strip = grip.min(free.w).min(free.h);
+                let rect = match side {
+                    Dock::Top => Rect::new(free.origin(), Size::new(free.w, strip)),
+                    Dock::Bottom => Rect::new(
+                        Point::new(free.x, free.y + free.h - strip),
+                        Size::new(free.w, strip),
+                    ),
+                    Dock::Left => Rect::new(free.origin(), Size::new(strip, free.h)),
+                    _ => Rect::new(
+                        Point::new(free.x + free.w - strip, free.y),
+                        Size::new(strip, free.h),
+                    ),
+                };
+                match side {
+                    Dock::Top => {
+                        free.y += strip;
+                        free.h -= strip;
+                    }
+                    Dock::Bottom => free.h -= strip,
+                    Dock::Left => {
+                        free.x += strip;
+                        free.w -= strip;
+                    }
+                    _ => free.w -= strip,
+                }
+                self.0.handles.set(child, Handle { rect, side, size: 0.0 });
+                return;
+            }
             let mut room = Constraints::loose(Size::new(free.w, free.h));
             // Like WinForms: stretch along the docked edge, and Fill fills.
             match side {
@@ -267,17 +368,89 @@ impl Widget for DockPanel {
     }
 
     fn paint(&self, canvas: &mut Canvas, input: &Input) {
-        self.0.children.paint(canvas, input);
+        let t = theme::current();
+        self.0.children.for_each(|child| {
+            if !self.is_collapsed(child) {
+                paint_with_badge(child, canvas, input);
+            }
+        });
+        // Collapsed strips, and a line on the handle under the pointer.
+        let resizable = self.0.resizable.get();
+        self.0.children.for_each(|child| {
+            let Some(handle) = self.0.handles.get(child) else { return };
+            if self.dock_of(child) == Dock::Fill {
+                return;
+            }
+            let over = |p: Option<Point>| p.is_some_and(|p| handle.rect.contains(p));
+            let hot = over(input.mouse) || over(input.pressed_at);
+            if self.is_collapsed(child) {
+                let color = if hot { t.hover } else { t.border };
+                canvas.fill_rounded_rect(handle.rect, t.radius.min(handle.rect.w.min(handle.rect.h) / 2.0), color);
+                paint_grip(canvas, handle.rect, handle.side, t.text_dim);
+            } else if hot && resizable && child.resizable() {
+                let r = handle.rect;
+                let line = match handle.side {
+                    Dock::Left | Dock::Right => Rect::new(
+                        Point::new((r.x + r.w / 2.0 - 1.0).round(), r.y),
+                        Size::new(2.0, r.h),
+                    ),
+                    _ => Rect::new(
+                        Point::new(r.x, (r.y + r.h / 2.0 - 1.0).round()),
+                        Size::new(r.w, 2.0),
+                    ),
+                };
+                canvas.fill_rect(line, t.accent);
+            }
+        });
     }
 
     fn click(&self, press: Point, release: Point, out: &mut Vec<Action>) {
-        self.0.children.click(press, release, out);
+        // A click on a collapsed child's strip opens it.
+        let mut strip = None;
+        self.0.children.for_each(|child| {
+            if strip.is_none() && self.is_collapsed(child) {
+                if let Some(h) = self.0.handles.get(child) {
+                    if h.rect.contains(press) && h.rect.contains(release) {
+                        strip = Some(child.clone_box());
+                    }
+                }
+            }
+        });
+        if let Some(child) = strip {
+            let dock = self.clone();
+            out.push(Box::new(move || dock.set_collapsed(child.as_ref(), false)));
+            return;
+        }
+        self.0.children.for_each(|child| {
+            if !self.is_collapsed(child) {
+                child.click(press, release, out);
+            }
+        });
+    }
+
+    fn scroll(&self, at: Point, delta: f32) -> bool {
+        let mut open = Vec::new();
+        self.0.children.for_each(|child| {
+            if !self.is_collapsed(child) {
+                open.push(child.clone_box());
+            }
+        });
+        open.iter().any(|child| child.scroll(at, delta))
     }
 
     fn drag_start(&self, at: Point) -> Option<DragFn> {
         if let Some((child, handle)) = self.handle_at(at) {
             let dock = self.clone();
+            // A press that doesn't move still counts as a click (to open a
+            // collapsed strip).
+            let moved = Rc::new(Cell::new(false));
+            let seen = moved.clone();
+            on_drag_release(move |_| !seen.get());
             return Some(Box::new(move |p: Point| {
+                if (p.x - at.x).abs() + (p.y - at.y).abs() < 3.0 && !moved.get() {
+                    return;
+                }
+                moved.set(true);
                 // How far the pointer moved toward the free area grows the child.
                 let grow = match handle.side {
                     Dock::Left => p.x - at.x,
@@ -286,10 +459,25 @@ impl Widget for DockPanel {
                     Dock::Bottom => at.y - p.y,
                     Dock::Fill => 0.0,
                 };
-                dock.set_size(child.as_ref(), handle.size + grow);
+                let size = handle.size + grow;
+                let min = dock.min_size(child.as_ref());
+                if dock.0.collapsible.get() && size < min / 2.0 {
+                    dock.set_collapsed(child.as_ref(), true);
+                } else if handle.size == 0.0 && size < min / 2.0 {
+                    // Dragging a collapsed strip back in: stay collapsed.
+                } else {
+                    dock.set_collapsed(child.as_ref(), false);
+                    dock.set_size(child.as_ref(), size);
+                }
             }));
         }
-        self.0.children.drag_start(at)
+        let mut found = None;
+        self.0.children.for_each(|child| {
+            if found.is_none() && !self.is_collapsed(child) {
+                found = child.drag_start(at);
+            }
+        });
+        found
     }
 
     fn cursor_at(&self, at: Point) -> Option<Cursor> {
@@ -299,7 +487,13 @@ impl Widget for DockPanel {
                 _ => Cursor::ResizeRow,
             });
         }
-        self.0.children.cursor_at(at)
+        let mut found = None;
+        self.0.children.for_each(|child| {
+            if found.is_none() && !self.is_collapsed(child) {
+                found = child.cursor_at(at);
+            }
+        });
+        found
     }
 
     fn as_container(&self) -> Option<&dyn Container> {
@@ -310,12 +504,15 @@ impl Widget for DockPanel {
 impl DockPanel {
     /// The docked child whose resize handle is under `at`, if resizing is on.
     fn handle_at(&self, at: Point) -> Option<(Box<dyn Widget>, Handle)> {
-        if !self.0.resizable.get() {
-            return None;
-        }
         let mut found = None;
         self.0.children.for_each(|child| {
-            if found.is_none() && self.dock_of(child) != Dock::Fill && child.resizable() {
+            // Collapsed strips always work; open children only if resizing is on.
+            let usable = if self.is_collapsed(child) {
+                true
+            } else {
+                self.0.resizable.get() && child.resizable()
+            };
+            if found.is_none() && self.dock_of(child) != Dock::Fill && usable {
                 if let Some(handle) = self.0.handles.get(child) {
                     if handle.rect.contains(at) {
                         found = Some((child.clone_box(), handle));
@@ -324,6 +521,20 @@ impl DockPanel {
             }
         });
         found
+    }
+}
+
+/// Three small dots across the middle of a collapsed strip.
+fn paint_grip(canvas: &mut Canvas, r: Rect, side: Dock, color: crate::base::color::Color) {
+    let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+    let d = 2.0f32.min(r.w.min(r.h));
+    for i in [-1.0, 0.0, 1.0] {
+        let (x, y) = match side {
+            Dock::Left | Dock::Right => (cx, cy + i * 5.0),
+            _ => (cx + i * 5.0, cy),
+        };
+        let dot = Rect::new(Point::new(x - d / 2.0, y - d / 2.0), Size::new(d, d));
+        canvas.fill_rounded_rect(dot, d / 2.0, color);
     }
 }
 

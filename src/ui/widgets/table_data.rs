@@ -22,6 +22,7 @@ use crate::ui::widget::{Align, Key};
 use crate::ui::widgets::rows::{self, rect, Rows, PAD_X};
 use crate::ui::widgets::table::{compare, SortOrder, Table};
 use crate::ui::widgets::table_columns::Span;
+use crate::ui::widgets::table_format::Condition;
 
 /// How far each tree level is indented; also the room for a chevron.
 const INDENT: f32 = 16.0;
@@ -86,12 +87,12 @@ fn by_key<K: PartialOrd>(a: &str, b: &str, key: impl Fn(&str) -> Option<K>) -> O
     }
 }
 
-fn parse_number(s: &str) -> Option<f64> {
+pub(super) fn parse_number(s: &str) -> Option<f64> {
     let s = s.trim().replace([',', '_'], "");
     s.parse::<f64>().ok().filter(|v| !v.is_nan())
 }
 
-fn parse_date(s: &str) -> Option<(i32, u32, u32)> {
+pub(super) fn parse_date(s: &str) -> Option<(i32, u32, u32)> {
     let date = s.trim().split([' ', 'T']).next()?;
     let mut parts = date.split('-');
     let y = parts.next()?.parse().ok()?;
@@ -182,6 +183,8 @@ pub(super) struct State {
     filters: RefCell<Vec<String>>,
     /// The filter row field being typed in.
     filter_focus: Cell<Option<usize>>,
+    /// Value filters (header menu), by column.
+    conditions: RefCell<HashMap<usize, Condition>>,
     filter_rect: Cell<Rect>,
     group_col: Cell<Option<usize>>,
     /// Group values whose rows are hidden.
@@ -287,7 +290,7 @@ impl State {
         self.types.borrow().get(col).copied().unwrap_or_default()
     }
 
-    fn is_source(&self) -> bool {
+    pub(super) fn is_source(&self) -> bool {
         self.source.borrow().is_some()
     }
 
@@ -440,7 +443,7 @@ impl State {
 
     /// Whether a row's cells pass the filter function, the search and the
     /// filter row.
-    fn matcher(&self) -> impl Fn(&[String]) -> bool + '_ {
+    pub(super) fn matcher(&self) -> impl Fn(&[String]) -> bool + '_ {
         let search = self.search.borrow().to_lowercase();
         let fields: Vec<(usize, String)> = self
             .filters
@@ -450,9 +453,12 @@ impl State {
             .filter(|(_, f)| !f.is_empty())
             .map(|(c, f)| (c, f.to_lowercase()))
             .collect();
+        let conditions: Vec<(usize, Condition)> =
+            self.conditions.borrow().iter().map(|(&c, f)| (c, f.clone())).collect();
         let filter = self.filter.borrow();
         move |cells: &[String]| {
             filter.as_ref().is_none_or(|f| f(cells))
+                && conditions.iter().all(|(c, f)| f.matches(cells.get(*c).map_or("", String::as_str)))
                 && (search.is_empty() || cells.iter().any(|c| c.to_lowercase().contains(&search)))
                 && fields.iter().all(|(c, f)| {
                     cells.get(*c).is_some_and(|v| v.to_lowercase().contains(f))
@@ -464,6 +470,12 @@ impl State {
         self.filter.borrow().is_some()
             || !self.search.borrow().is_empty()
             || self.filters.borrow().iter().any(|f| !f.is_empty())
+            || !self.conditions.borrow().is_empty()
+    }
+
+    /// Whether column `col` has a value filter (the header shows a mark).
+    pub(super) fn has_value_filter(&self, col: usize) -> bool {
+        self.conditions.borrow().contains_key(&col)
     }
 
     /// The rows as a tree, children under their parents in sorted order:
@@ -572,6 +584,17 @@ impl State {
             }
         }
         label
+    }
+
+    /// Group `g`'s data rows that pass the filter.
+    pub(super) fn group_rows(&self, g: usize) -> Vec<usize> {
+        self.groups.borrow().get(g).map(|g| g.rows.clone()).unwrap_or_default()
+    }
+
+    /// Where group `g`'s header label ends, in a view starting at `view.x`.
+    pub(super) fn group_label_end(&self, canvas: &Canvas, g: usize, view: Rect) -> f32 {
+        let w = canvas.text().measure(&self.group_label(g), theme::current().font_size).w;
+        view.x + PAD_X / 2.0 + INDENT + 2.0 + w
     }
 
     fn lead(&self, row: usize, depth: usize) -> Lead {
@@ -841,6 +864,75 @@ impl Table {
     /// The filter row's text for column `col`.
     pub fn column_filter(&self, col: usize) -> String {
         self.parts().state.filters.borrow().get(col).cloned().unwrap_or_default()
+    }
+
+    /// Show only rows whose column `col` passes `condition` (see
+    /// `set_value_filter`).
+    pub fn value_filter(self, col: usize, condition: Condition) -> Self {
+        self.set_value_filter(col, Some(condition));
+        self
+    }
+
+    /// Show only rows whose column `col` passes `condition` (`None`
+    /// removes it). Works with every other filter. The column's header
+    /// shows a funnel while it has one; its header menu (right-click) can
+    /// pick the values to show.
+    pub fn set_value_filter(&self, col: usize, condition: Option<Condition>) {
+        {
+            let mut conds = self.parts().state.conditions.borrow_mut();
+            match condition {
+                Some(c) if col < self.column_count() => conds.insert(col, c),
+                _ => conds.remove(&col),
+            };
+        }
+        self.apply_sort();
+    }
+
+    /// The value filters, by column.
+    pub fn value_filters(&self) -> Vec<(usize, Condition)> {
+        let mut v: Vec<(usize, Condition)> =
+            self.parts().state.conditions.borrow().iter().map(|(&c, f)| (c, f.clone())).collect();
+        v.sort_by_key(|(c, _)| *c);
+        v
+    }
+
+    /// Remove every value filter.
+    pub fn clear_value_filters(&self) {
+        self.parts().state.conditions.borrow_mut().clear();
+        self.apply_sort();
+    }
+
+    /// The different values in column `col` (every row, filtered or not),
+    /// ordered as the column sorts. Empty for a table made `with_source`.
+    pub fn column_values(&self, col: usize) -> Vec<String> {
+        let data = self.0.data.borrow();
+        let mut seen = HashSet::new();
+        let mut values: Vec<String> = data
+            .iter()
+            .map(|r| r.get(col).cloned().unwrap_or_default())
+            .filter(|v| seen.insert(v.clone()))
+            .collect();
+        let ty = self.parts().state.column_type(col);
+        values.sort_by(|a, b| ty.compare(a, b));
+        values
+    }
+
+    /// Show or hide `value` in column `col`'s value filter, as ticking it
+    /// in the header menu does.
+    pub fn toggle_filter_value(&self, col: usize, value: &str) {
+        let all = self.column_values(col);
+        let mut keep = match self.parts().state.conditions.borrow().get(&col) {
+            Some(Condition::OneOf(v)) => v.clone(),
+            _ => all.clone(),
+        };
+        match keep.iter().position(|v| v == value) {
+            Some(i) => {
+                keep.remove(i);
+            }
+            None => keep.push(value.to_string()),
+        }
+        let every = all.iter().all(|v| keep.contains(v));
+        self.set_value_filter(col, (!every).then_some(Condition::OneOf(keep)));
     }
 
     /// How many data rows pass the filter, search and filter row (with a
@@ -1322,6 +1414,31 @@ mod tests {
         t.set_search("nobody");
         assert_eq!(t.visible_row_count(), 0);
         assert!(t.selected_rows().is_empty());
+    }
+
+    #[test]
+    fn value_filters_and_group_aggregates() {
+        let t = people().column_type(2, ColumnType::Number);
+        assert_eq!(t.column_values(1), vec!["blue", "green", "red"]);
+        t.set_value_filter(2, Some(Condition::Above(20.0)));
+        assert_eq!(t.display_order(), vec![0, 2]);
+        t.toggle_filter_value(1, "red");
+        assert_eq!(t.display_order(), Vec::<usize>::new());
+        assert_eq!(t.value_filters().len(), 2);
+        t.toggle_filter_value(1, "red"); // every value again: no filter
+        assert_eq!(t.value_filters().len(), 1);
+        t.clear_value_filters();
+        assert_eq!(t.display_order(), vec![0, 1, 2, 3]);
+
+        // Aggregates under the group headers; it paints.
+        let Ok(text) = Text::load_default() else { return };
+        let t = people().group_by(Some(1)).column_aggregate(2, Aggregate::Sum).column_width(0, 200.0);
+        assert_eq!(t.parts().state.group_rows(2), vec![0, 2]);
+        t.layout(&text, Point::ZERO, Constraints::loose(Size::new(600.0, 300.0)));
+        let mut buf = vec![0; 600 * 300];
+        let mut canvas = Canvas::new(&mut buf, 600, 300, 1.0, &text);
+        t.paint(&mut canvas, &Input::default());
+        assert_eq!(t.footer_text(2).as_deref(), Some("Sum 143"));
     }
 
     #[test]

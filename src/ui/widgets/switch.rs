@@ -9,6 +9,8 @@ use crate::ui::animation::{ease_out, request_frame};
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
 use crate::ui::widget::{Action, Constraints, Input, Key, Widget, WidgetBase};
+use super::button::{ControlSize, DISABLED_OPACITY};
+use super::checkbox::{description_font, DESCRIPTION_GAP};
 
 const TRACK_W: f32 = 36.0;
 const TRACK_H: f32 = 20.0;
@@ -45,6 +47,16 @@ type ChangeFn = Box<dyn FnMut(&Switch, bool)>;
 /// The knob itself can carry an icon too, showing the current state:
 /// `.knob_icons(Icon::Sun, Icon::Moon)`. Sides and knob icons can be mixed.
 ///
+/// It comes in three sizes, can be disabled, can carry a dim description
+/// under its label, and can put the label first (settings-style, with the
+/// track at the right edge of whatever width it is given):
+///
+/// ```ignore
+/// let wifi = Switch::new("Wi-Fi").size(ControlSize::Large).label_first(true)
+///     .description("Join known networks automatically");
+/// let locked = Switch::new("Managed by admin").on(true).enabled(false);
+/// ```
+///
 /// Cloning gives another handle to the same switch, not a copy.
 #[derive(Clone)]
 pub struct Switch(Rc<Inner>);
@@ -65,6 +77,14 @@ struct Inner {
     knob_icons: Cell<Option<(Icon, Icon)>>,
     /// Sizes of the two sides from the last layout.
     side_sizes: Cell<(Size, Size)>,
+    size: Cell<ControlSize>,
+    enabled: Cell<bool>,
+    /// Label (and description) before the track instead of after it.
+    label_first: Cell<bool>,
+    description: RefCell<String>,
+    /// Width of the label/description block and the description's height,
+    /// from the last layout.
+    words: Cell<(f32, f32)>,
 }
 
 /// What a `Switch` shows beside its track: an icon or some text.
@@ -105,6 +125,11 @@ impl Switch {
             sides: RefCell::new((None, None)),
             knob_icons: Cell::new(None),
             side_sizes: Cell::new((Size::default(), Size::default())),
+            size: Cell::new(ControlSize::Medium),
+            enabled: Cell::new(true),
+            label_first: Cell::new(false),
+            description: RefCell::new(String::new()),
+            words: Cell::new((0.0, 0.0)),
         }))
     }
 
@@ -128,12 +153,62 @@ impl Switch {
         self
     }
 
-    /// Track size: bigger with knob icons.
+    /// Small, medium (default) or large: the track and the label text.
+    pub fn size(self, size: ControlSize) -> Self {
+        self.0.size.set(size);
+        self
+    }
+
+    pub fn get_size(&self) -> ControlSize {
+        self.0.size.get()
+    }
+
+    /// Start enabled (default) or disabled. A disabled switch is faded,
+    /// ignores clicks and keys, and Tab skips it.
+    pub fn enabled(self, enabled: bool) -> Self {
+        self.0.enabled.set(enabled);
+        self
+    }
+
+    pub fn set_enabled(&self, enabled: bool) {
+        self.0.enabled.set(enabled);
+        if !enabled && self.has_focus() {
+            self.window().clear_focus();
+        }
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        self.0.enabled.get()
+    }
+
+    /// Put the label before the track. Given more width than it needs
+    /// (e.g. in a stack with `Sizing::Fill`), the track sits at the right.
+    pub fn label_first(self, first: bool) -> Self {
+        self.0.label_first.set(first);
+        self
+    }
+
+    /// Dim, smaller text under the label.
+    pub fn description(self, text: impl Into<String>) -> Self {
+        self.set_description(text);
+        self
+    }
+
+    pub fn set_description(&self, text: impl Into<String>) {
+        *self.0.description.borrow_mut() = text.into();
+    }
+
+    pub fn get_description(&self) -> String {
+        self.0.description.borrow().clone()
+    }
+
+    /// Track size: bigger with knob icons, scaled by the size.
     fn track_size(&self) -> Size {
+        let k = self.0.size.get().scale();
         if self.0.knob_icons.get().is_some() {
-            Size::new(ICON_TRACK_W, ICON_TRACK_H)
+            Size::new(ICON_TRACK_W * k, ICON_TRACK_H * k)
         } else {
-            Size::new(TRACK_W, TRACK_H)
+            Size::new(TRACK_W * k, TRACK_H * k)
         }
     }
 
@@ -203,12 +278,24 @@ impl Widget for Switch {
     }
 
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {
-        let font = theme::current().font_size;
+        let font = self.0.size.get().font();
         let label = text.measure(&self.0.text.borrow(), font);
         self.0.label_h.set(label.h);
+        let description = self.0.description.borrow();
+        let below = if description.is_empty() {
+            Size::default()
+        } else {
+            text.measure(&description, description_font())
+        };
+        self.0.words.set((label.w.max(below.w), below.h));
+        let words_h = if below.h > 0.0 { label.h + DESCRIPTION_GAP + below.h } else { label.h };
+        let label = Size::new(label.w.max(below.w), words_h);
         let measure = |side: &Option<SwitchSide>| match side {
             None => Size::default(),
-            Some(SwitchSide::Icon(_)) => Size::new(ICON_SIZE, ICON_SIZE),
+            Some(SwitchSide::Icon(_)) => {
+                let side = ICON_SIZE * self.0.size.get().scale();
+                Size::new(side, side)
+            }
             Some(SwitchSide::Text(t)) => text.measure(t, font),
         };
         let (off, on) = {
@@ -227,9 +314,53 @@ impl Widget for Switch {
     }
 
     fn paint(&self, canvas: &mut Canvas, input: &Input) {
-        let theme = theme::current();
+        let enabled = self.is_enabled();
+        let hover = enabled && input.mouse.is_some_and(|p| self.rect().contains(p));
+        if enabled {
+            self.paint_all(canvas, hover);
+        } else {
+            canvas.with_opacity(DISABLED_OPACITY, |canvas| self.paint_all(canvas, hover));
+        }
+    }
+
+    fn click(&self, press: Point, release: Point, out: &mut Vec<Action>) {
+        let rect = self.rect();
+        if !self.is_enabled() || !(rect.contains(press) && rect.contains(release)) {
+            return;
+        }
+        // A side picks its state; anywhere else flips.
         let parts = self.parts();
-        let hover = input.mouse.is_some_and(|p| self.rect().contains(p));
+        let hit = |r: Rect| r.w > 0.0 && r.contains(press) && r.contains(release);
+        let switch = self.clone();
+        if hit(parts.off) {
+            out.push(Box::new(move || switch.set_on(false)));
+        } else if hit(parts.on) {
+            out.push(Box::new(move || switch.set_on(true)));
+        } else {
+            out.push(Box::new(move || switch.toggle()));
+        }
+    }
+
+    /// Space or Enter flips it (once focused with Tab).
+    fn key(&self, key: &Key) -> bool {
+        let press = *key == Key::Text(" ".into()) || *key == Key::Enter;
+        if press && self.is_enabled() {
+            self.toggle();
+            return true;
+        }
+        false
+    }
+
+    fn focusable(&self) -> bool {
+        self.is_enabled()
+    }
+}
+
+impl Switch {
+    fn paint_all(&self, canvas: &mut Canvas, hover: bool) {
+        let theme = theme::current();
+        let font = self.0.size.get().font();
+        let parts = self.parts();
         let knob = self.knob();
 
         let off = if hover { theme.hover } else { theme.border };
@@ -274,45 +405,18 @@ impl Widget for Switch {
         for (side, area, is_on_side) in [(&sides.0, parts.off, false), (&sides.1, parts.on, true)] {
             match side {
                 Some(SwitchSide::Icon(icon)) => icons::draw(canvas, *icon, area, active(is_on_side)),
-                Some(SwitchSide::Text(t)) => {
-                    canvas.draw_text(t, area.origin(), theme.font_size, active(is_on_side))
-                }
+                Some(SwitchSide::Text(t)) => canvas.draw_text(t, area.origin(), font, active(is_on_side)),
                 None => {}
             }
         }
 
-        canvas.draw_text(&self.0.text.borrow(), parts.label.origin(), theme.font_size, theme.text);
-    }
-
-    fn click(&self, press: Point, release: Point, out: &mut Vec<Action>) {
-        let rect = self.rect();
-        if !(rect.contains(press) && rect.contains(release)) {
-            return;
+        let label = parts.label.origin();
+        canvas.draw_text(&self.0.text.borrow(), label, font, theme.text);
+        let description = self.0.description.borrow();
+        if !description.is_empty() {
+            let pos = Point::new(label.x, label.y + self.0.label_h.get() + DESCRIPTION_GAP);
+            canvas.draw_text(&description, pos, description_font(), theme.text_dim);
         }
-        // A side picks its state; anywhere else flips.
-        let parts = self.parts();
-        let hit = |r: Rect| r.w > 0.0 && r.contains(press) && r.contains(release);
-        let switch = self.clone();
-        if hit(parts.off) {
-            out.push(Box::new(move || switch.set_on(false)));
-        } else if hit(parts.on) {
-            out.push(Box::new(move || switch.set_on(true)));
-        } else {
-            out.push(Box::new(move || switch.toggle()));
-        }
-    }
-
-    /// Space flips it (once focused with Tab).
-    fn key(&self, key: &Key) -> bool {
-        let space = *key == Key::Text(" ".into());
-        if space {
-            self.toggle();
-        }
-        space
-    }
-
-    fn focusable(&self) -> bool {
-        true
     }
 }
 
@@ -328,24 +432,40 @@ impl Switch {
     fn parts(&self) -> Parts {
         let rect = self.rect();
         let (off, on) = self.0.side_sizes.get();
+        let (words_w, description_h) = self.0.words.get();
+        let label_h = self.0.label_h.get();
+        let words_h = if description_h > 0.0 { label_h + DESCRIPTION_GAP + description_h } else { label_h };
         let centered = |x: f32, size: Size| {
             Rect::new(Point::new(x, rect.y + (rect.h - size.h) / 2.0), size)
         };
-        let mut x = rect.x;
+        let track_size = self.track_size();
+        // The sides and track together.
+        let controls_w = |off: Size, on: Size| {
+            let gap = |w: f32| if w > 0.0 { w + SIDE_GAP } else { 0.0 };
+            gap(off.w) + track_size.w + gap(on.w)
+        };
+        let label_first = self.0.label_first.get();
+        let mut x = if label_first {
+            (rect.x + rect.w - controls_w(off, on)).max(rect.x + words_w + LABEL_GAP)
+        } else {
+            rect.x
+        };
         let off_rect = centered(x, off);
         if off.w > 0.0 {
             x += off.w + SIDE_GAP;
         }
-        let track_size = self.track_size();
         let track = centered(x, track_size);
         x += track_size.w;
         if on.w > 0.0 {
             x += SIDE_GAP;
         }
         let on_rect = centered(x, on);
-        x += on.w + LABEL_GAP;
-        let label_h = self.0.label_h.get();
-        let label = centered(x, Size::new((rect.x + rect.w - x).max(0.0), label_h));
+        let label = if label_first {
+            centered(rect.x, Size::new(words_w, words_h))
+        } else {
+            x += on.w + LABEL_GAP;
+            centered(x, Size::new((rect.x + rect.w - x).max(0.0), words_h))
+        };
         Parts {
             off: off_rect,
             track,
@@ -380,6 +500,33 @@ mod tests {
         assert!(!switch.is_on());
         click(switch.rect().w - 2.0); // on "On"
         assert!(switch.is_on());
+    }
+
+    #[test]
+    fn label_first_puts_the_track_at_the_right_edge() {
+        use crate::prelude::*;
+        let Ok(text) = Text::load_default() else { return };
+        let switch = Switch::new("Wi-Fi").label_first(true);
+        let natural = switch.layout(&text, Point::ZERO, Constraints::loose(Size::new(400.0, 100.0)));
+        switch.layout(&text, Point::ZERO, Constraints::tight(Size::new(300.0, natural.h)));
+        let parts = switch.parts();
+        assert!((parts.track.x + parts.track.w - 300.0).abs() < 0.01);
+        assert_eq!(parts.label.x, 0.0);
+    }
+
+    #[test]
+    fn sizes_and_disabled() {
+        use crate::prelude::*;
+        let small = Switch::new("").size(ControlSize::Small);
+        let large = Switch::new("").size(ControlSize::Large);
+        assert!(small.track_size().w < large.track_size().w);
+        let off = Switch::new("x").enabled(false);
+        assert!(!off.focusable());
+        assert!(!off.key(&Key::Enter));
+        assert!(!off.is_on());
+        let on = Switch::new("x");
+        assert!(on.key(&Key::Enter));
+        assert!(on.is_on());
     }
 
     #[test]

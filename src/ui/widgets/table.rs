@@ -15,6 +15,7 @@ use crate::ui::widgets::rows::{self, rect, Rows, SelectionMode, BORDER, PAD_X, P
 use crate::ui::widgets::table_cells::CellState;
 use crate::ui::widgets::table_columns::ColumnState;
 use crate::ui::widgets::table_data::{self, Line};
+use crate::ui::widgets::table_format::FormatState;
 use crate::ui::widgets::table_rows::RowFeatures;
 
 pub use crate::ui::widgets::table_columns::TableLayout;
@@ -54,8 +55,9 @@ pub enum SortOrder {
 /// Click a header to sort by that column (again to reverse); numbers sort
 /// as numbers. Shift+click adds further sort keys. Drag a header's right
 /// edge to resize the column (double-click it to fit the content), drag a
-/// header to move the column, right-click the header to show or hide
-/// columns. Rows are
+/// header to move the column, right-click a title for the column menu
+/// (sort, filter by value, group, fit, freeze, hide, choose columns).
+/// Rows are
 /// selected like in a `ListView` (Ctrl/Shift with
 /// `SelectionMode::Multiple`, arrows, Enter or double-click to activate).
 /// Shift+wheel or the bottom scrollbar scrolls sideways when the columns
@@ -83,7 +85,14 @@ pub enum SortOrder {
 /// next/previous editable cell, Up/Down keep it and move rows. Clicking
 /// elsewhere or leaving the table also keeps it. While editing is on,
 /// Enter and double-click edit instead of calling `on_activate`, except on
-/// columns that are not editable.
+/// columns that are not editable. Ctrl+Enter keeps the text in every
+/// selected cell. When not editing: Ctrl+V pastes tab-separated blocks
+/// (e.g. from a spreadsheet), Ctrl+X cuts, Delete clears, and Ctrl+Z /
+/// Ctrl+Y undo and redo (see `undo`, `paste_text`, `fill_down`).
+///
+/// Values can be shown formatted (`column_format`), styled by rules
+/// (`format_rule`) and summed up in the footer and group rows
+/// (`column_aggregate`); see `CellFormat`, `FormatRule` and `Aggregate`.
 ///
 /// Cloning gives another handle to the same table, not a copy.
 #[derive(Clone)]
@@ -130,10 +139,12 @@ pub(super) struct Inner {
     col: Cell<usize>,
     /// The cell being edited: (data row, column).
     pub(super) editing: Cell<Option<(usize, usize)>>,
-    editor: Editor,
-    on_edit: RefCell<Option<EditFn>>,
+    pub(super) editor: Editor,
+    pub(super) on_edit: RefCell<Option<EditFn>>,
     /// Filtering, grouping, trees, details, paging, sources: see `table_data`.
     pub(super) data_state: table_data::State,
+    /// Formats, conditional formats, aggregates and find: see `table_format`.
+    pub(super) fmt: FormatState,
 }
 
 impl Table {
@@ -173,6 +184,7 @@ impl Table {
             },
             on_edit: RefCell::new(None),
             data_state: table_data::State::default(),
+            fmt: FormatState::default(),
         }));
         table.install_header_menu();
         table
@@ -313,14 +325,9 @@ impl Table {
     pub fn commit_edit(&self) {
         let Some((row, col)) = self.0.editing.take() else { return };
         let text = self.0.editor.text();
-        if self.cell(row, col).as_deref() == Some(text.as_str()) {
-            return;
-        }
-        let mut accept = true;
-        rows::fire(&self.0.on_edit, |f| accept = f(self, row, col, &text));
-        if accept {
-            self.set_cell(row, col, text);
-        }
+        // Through `on_edit`, and kept for undo: see `table_cells`.
+        let done = self.apply_edits(vec![(row, col, text)], false);
+        self.record_edits(done);
     }
 
     /// Drop the text being edited, as Escape does.
@@ -544,6 +551,12 @@ impl Table {
     fn edit_key(&self, key: &Key) -> bool {
         match key {
             Key::Escape => self.cancel_edit(),
+            // Ctrl+Enter: the text goes into every selected cell.
+            Key::Enter if modifiers::current().command() => {
+                let text = self.0.editor.text();
+                self.cancel_edit();
+                self.fill_selection(&text);
+            }
             Key::Enter => self.commit_edit(),
             Key::Tab => {
                 let Some((row, col)) = self.0.editing.get() else { return false };
@@ -652,7 +665,7 @@ impl Widget for Table {
                 let title = text.measure(&col.title, font).w + ARROW_ROOM;
                 let cells = (0..sample)
                     .filter_map(|r| ds.cell(&data, r, i))
-                    .map(|s| text.measure(&s, font).w)
+                    .map(|s| text.measure(&self.format_text(i, &s), font).w)
                     .fold(title, f32::max);
                 col.auto = (cells + 2.0 * PAD_X).clamp(AUTO_MIN, AUTO_MAX);
             }
@@ -715,6 +728,8 @@ impl Widget for Table {
         let lead_x = self.lead_x();
         let first_col = self.spans().first().map(|s| s.col);
         self.begin_row_paint();
+        self.begin_format_paint();
+        let hover = input.mouse.and_then(|p| rows.row_at(p).map(|pos| (pos, p)));
         // While loading, a message shows instead of the rows.
         if !self.is_loading() {
             rows.paint(canvas, input, focused, |canvas, pos, r, color| {
@@ -725,7 +740,13 @@ impl Widget for Table {
                         let at = rect(lead_x, r.y, r.w, r.h);
                         (row, ds.paint_lead(canvas, row, depth, at, color))
                     }
-                    line => return ds.paint_line(canvas, line, r, view, color),
+                    line => {
+                        ds.paint_line(canvas, line, r, view, color);
+                        if let Line::Group(g) = line {
+                            self.paint_group_aggregates(canvas, g, r, &shown, color);
+                        }
+                        return;
+                    }
                 };
                 for s in &shown {
                     let Some(cell) = ds.cell(&data, row, s.col) else { continue };
@@ -738,6 +759,9 @@ impl Widget for Table {
                     });
                 }
                 self.paint_row_extras(canvas, pos, r, color);
+                if let Some((_, at)) = hover.filter(|h| h.0 == pos) {
+                    self.paint_row_actions(canvas, r, at);
+                }
             });
         }
         drop((data, order));
@@ -780,9 +804,16 @@ impl Widget for Table {
         let ds = &self.0.data_state;
         let filter = ds.filter_column_at(press, &spans).filter(|&c| ds.filter_column_at(release, &spans) == Some(c));
         let in_editor = self.0.editing.get().is_some() && self.0.editor.base.rect().contains(release);
+        let action = self.row_action_at(press).filter(|&a| self.row_action_at(release) == Some(a));
         let this = self.clone();
         out.push(Box::new(move || {
             this.focus();
+            // A row's hover button: see `table_rows`.
+            if let Some((pos, index)) = action {
+                this.commit_edit();
+                this.fire_row_action(pos, index);
+                return;
+            }
             if in_editor {
                 this.0.editor.place_caret(release);
                 return;
@@ -804,6 +835,9 @@ impl Widget for Table {
         // Column hook: resize, fit or move columns from the header.
         if let Some(drag) = self.header_drag(at) {
             return Some(drag);
+        }
+        if self.row_action_at(at).is_some() {
+            return None;
         }
         if let Some(drag) = self.reorder_drag_start(at) {
             return Some(drag);
@@ -827,6 +861,10 @@ impl Widget for Table {
         // The filter row, groups, trees, details and pages: see `table_data`.
         if self.0.editing.get().is_some() {
             return self.edit_key(key);
+        }
+        // Alt+Up/Down move the current row: see `table_rows`.
+        if let Some(used) = self.reorder_key(key) {
+            return used;
         }
         if let Some(handled) = self.data_key(key) {
             return handled;

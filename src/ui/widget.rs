@@ -211,7 +211,12 @@ impl WidgetBase {
     }
 
     pub(crate) fn tooltip(&self) -> Option<TooltipContent> {
-        self.tooltip.borrow().clone()
+        let tip = self.tooltip.borrow().clone();
+        // A tooltip placed beside its widget needs to know where it is.
+        if let Some(tip) = &tip {
+            tip.set_target(self.rect());
+        }
+        tip
     }
 
     pub(crate) fn set_tooltip(&self, content: Option<TooltipContent>) {

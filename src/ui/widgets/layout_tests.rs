@@ -395,3 +395,348 @@ fn dock_min_size_holds_against_dragging_and_fractions() {
     dock.set_size(&side, 300.0);
     assert_eq!(lay(), Some(300.0));
 }
+
+#[test]
+fn stack_justify_spreads_children() {
+    let make = |justify: Justify| {
+        let row = Stack::horizontal()
+            .width(Sizing::Fixed(200.0))
+            .spacing(0.0)
+            .justify(justify);
+        let (a, b) = (fixed(20.0, 10.0), fixed(20.0, 10.0));
+        row.add(&a);
+        row.add(&b);
+        (row, a, b)
+    };
+    let (row, a, b) = make(Justify::SpaceBetween);
+    if lay_out(&row, 500.0, 100.0).is_none() {
+        return;
+    }
+    assert_eq!((at(&a).0, at(&b).0), (0.0, 180.0));
+    let (row, a, b) = make(Justify::SpaceEvenly);
+    lay_out(&row, 500.0, 100.0);
+    // 160 free, in three equal parts.
+    let third = 160.0 / 3.0;
+    assert_eq!((at(&a).0, at(&b).0), (third, third * 2.0 + 20.0));
+    let (row, a, b) = make(Justify::SpaceAround);
+    lay_out(&row, 500.0, 100.0);
+    assert_eq!((at(&a).0, at(&b).0), (40.0, 140.0));
+}
+
+#[test]
+fn stack_grow_shares_the_leftover() {
+    let row = Stack::horizontal().width(Sizing::Fixed(300.0)).spacing(10.0);
+    let (a, b, c) = (fixed(50.0, 10.0), fixed(10.0, 10.0), fixed(10.0, 10.0));
+    row.add(&a);
+    row.add(&b);
+    row.add(&c);
+    row.set_grow(&b, 1.0);
+    row.set_grow(&c, 3.0);
+    if lay_out(&row, 500.0, 100.0).is_none() {
+        return;
+    }
+    // 300 - 50 - 2 gaps = 230 left: 57.5 and 172.5.
+    assert_eq!(size_of(&a).0, 50.0);
+    assert_eq!(size_of(&b).0, 57.5);
+    assert_eq!(size_of(&c).0, 172.5);
+    assert_eq!(at(&c).0, 50.0 + 10.0 + 57.5 + 10.0);
+}
+
+#[test]
+fn stack_reverse_lays_out_last_first() {
+    let column = Stack::vertical().spacing(5.0).reverse(true);
+    let (a, b) = (fixed(10.0, 20.0), fixed(10.0, 30.0));
+    column.add(&a);
+    column.add(&b);
+    if lay_out(&column, 100.0, 100.0).is_none() {
+        return;
+    }
+    assert_eq!(at(&b), (0.0, 0.0));
+    assert_eq!(at(&a), (0.0, 35.0));
+}
+
+#[test]
+fn grid_spans_and_fixed_cells() {
+    let grid = Grid::new(3).spacing(10.0).padding(0.0);
+    let (wide, x, y, z) = (fixed(200.0, 20.0), fixed(40.0, 20.0), fixed(40.0, 20.0), fixed(40.0, 20.0));
+    grid.add_span(&wide, 2, 1);
+    grid.add(&x);
+    grid.add(&y);
+    grid.add_cell(&z, 2, 2);
+    if lay_out(&grid, 500.0, 500.0).is_none() {
+        return;
+    }
+    // The wide child needs 200 over columns 0 and 1 (40 + 0 + gap): both grow by 75.
+    assert_eq!(at(&wide), (0.0, 0.0));
+    assert_eq!(at(&x), (210.0, 0.0));
+    assert_eq!(at(&y), (0.0, 30.0));
+    assert_eq!(at(&z), (210.0, 60.0));
+    assert_eq!(grid.shape(), (3, 3));
+}
+
+#[test]
+fn grid_tracks_and_auto_columns() {
+    let grid = Grid::new(2)
+        .spacing(0.0)
+        .padding(0.0)
+        .column(0, GridTrack::Fixed(80.0))
+        .column(1, GridTrack::Weight(1.0))
+        .fill_cells(true);
+    let (a, b) = (fixed(10.0, 10.0), fixed(10.0, 10.0));
+    grid.add(&a);
+    grid.add(&b);
+    let Some(size) = lay_out(&grid, 300.0, 100.0) else {
+        return;
+    };
+    assert_eq!(size_of(&a), (80.0, 10.0));
+    assert_eq!(size_of(&b), (220.0, 10.0));
+    assert_eq!(size.w, 300.0);
+
+    // 330 wide fits three 100px columns (+ 2 gaps of 10), not four.
+    let cards = Grid::auto_columns(100.0).spacing(10.0).padding(0.0);
+    let items: Vec<Fixed> = (0..5).map(|_| fixed(10.0, 10.0)).collect();
+    for item in &items {
+        cards.add(item);
+    }
+    lay_out(&cards, 330.0, 500.0);
+    assert_eq!(cards.shape(), (3, 2));
+    assert_eq!(size_of(&items[0]).0, 310.0 / 3.0);
+    assert_eq!(at(&items[3]).1, 20.0);
+}
+
+#[test]
+fn grid_cell_align_centers_in_the_cell() {
+    let grid = Grid::new(1)
+        .padding(0.0)
+        .column(0, GridTrack::Fixed(100.0))
+        .row(0, GridTrack::Fixed(50.0))
+        .cell_align(Align::Center, Align::End);
+    let a = fixed(20.0, 10.0);
+    grid.add(&a);
+    if lay_out(&grid, 500.0, 500.0).is_none() {
+        return;
+    }
+    assert_eq!(at(&a), (40.0, 40.0));
+}
+
+#[test]
+fn flow_justify_align_and_line_limits() {
+    let flow = Flow::new()
+        .spacing(10.0)
+        .line_spacing(20.0)
+        .padding(0.0)
+        .justify(Justify::End)
+        .align(Align::Start)
+        .max_per_line(2);
+    let (a, b, c) = (fixed(30.0, 10.0), fixed(30.0, 20.0), fixed(30.0, 10.0));
+    flow.add(&a);
+    flow.add(&b);
+    flow.add(&c);
+    let Some(size) = lay_out(&flow, 200.0, 500.0) else {
+        return;
+    };
+    // Two per line, pushed to the right end of the 200px flow.
+    assert_eq!(at(&a), (130.0, 0.0));
+    assert_eq!(at(&b), (170.0, 0.0));
+    assert_eq!(at(&c), (170.0, 40.0)); // 20 tall line + 20 line gap
+    assert_eq!(size, Size::new(200.0, 50.0));
+}
+
+#[test]
+fn vertical_flow_wraps_into_columns() {
+    let flow = Flow::vertical().spacing(10.0).padding(0.0).align(Align::Start);
+    let (a, b, c) = (fixed(30.0, 40.0), fixed(50.0, 40.0), fixed(30.0, 40.0));
+    flow.add(&a);
+    flow.add(&b);
+    flow.add(&c);
+    let Some(size) = lay_out(&flow, 500.0, 100.0) else {
+        return;
+    };
+    assert_eq!(at(&a), (0.0, 0.0));
+    assert_eq!(at(&b), (0.0, 50.0));
+    assert_eq!(at(&c), (60.0, 0.0)); // next column, after the widest (50) + 10
+    assert_eq!(size, Size::new(90.0, 90.0));
+}
+
+#[test]
+fn dock_collapse_leaves_a_strip_and_comes_back() {
+    let dock = DockPanel::new().spacing(8.0).padding(0.0).collapsible(true);
+    let (left, fill) = (fixed(100.0, 50.0), fixed(10.0, 10.0));
+    dock.add_docked(&left, Dock::Left);
+    dock.add(&fill);
+    let seen = std::rc::Rc::new(std::cell::Cell::new(None));
+    let s = seen.clone();
+    dock.on_collapse(move |_, collapsed| s.set(Some(collapsed)));
+    if lay_out(&dock, 400.0, 300.0).is_none() {
+        return;
+    }
+    assert_eq!(at(&fill).0, 108.0);
+
+    // Dragging below half the minimum (40) collapses it.
+    let mut drag = dock.drag_start(Point::new(104.0, 20.0)).expect("handle");
+    drag(Point::new(10.0, 20.0));
+    assert!(dock.is_collapsed(&left));
+    assert_eq!(seen.get(), Some(true));
+    lay_out(&dock, 400.0, 300.0);
+    assert_eq!(at(&fill).0, 8.0); // just the 8px strip
+    assert_eq!(dock.cursor_at(Point::new(4.0, 20.0)), Some(Cursor::ResizeColumn));
+
+    // A click on the strip opens it again at its old size.
+    let mut out = Vec::new();
+    let p = Point::new(4.0, 20.0);
+    dock.click(p, p, &mut out);
+    for action in out {
+        action();
+    }
+    assert!(!dock.is_collapsed(&left));
+    assert_eq!(seen.get(), Some(false));
+    lay_out(&dock, 400.0, 300.0);
+    assert_eq!(at(&fill).0, 108.0);
+}
+
+#[test]
+fn splitter_shares_room_and_drags() {
+    let (a, b) = (fixed(10.0, 10.0), fixed(10.0, 10.0));
+    let split = Splitter::horizontal(&a, &b).divider(10.0).ratio(0.25).collapsible(true);
+    if lay_out(&split, 410.0, 200.0).is_none() {
+        return;
+    }
+    assert_eq!(size_of(&a), (100.0, 200.0));
+    assert_eq!(at(&b), (110.0, 0.0));
+    assert_eq!(size_of(&b), (300.0, 200.0));
+    assert_eq!(split.cursor_at(Point::new(105.0, 50.0)), Some(Cursor::ResizeColumn));
+
+    // Drag the divider 100px right: the ratio follows.
+    let mut drag = split.drag_start(Point::new(105.0, 50.0)).expect("divider");
+    drag(Point::new(205.0, 50.0));
+    lay_out(&split, 410.0, 200.0);
+    assert_eq!(size_of(&a).0, 200.0);
+    lay_out(&split, 810.0, 200.0);
+    assert_eq!(size_of(&a).0, 400.0); // still half
+
+    // Past half the second pane's minimum: it collapses.
+    let mut drag = split.drag_start(Point::new(405.0, 50.0)).expect("divider");
+    drag(Point::new(805.0, 50.0));
+    assert_eq!(split.collapsed(), Some(SplitPane::Second));
+    lay_out(&split, 810.0, 200.0);
+    assert_eq!(size_of(&a).0, 800.0);
+    split.expand();
+    lay_out(&split, 810.0, 200.0);
+    assert_eq!(size_of(&a).0, 400.0);
+
+    // A fixed second pane keeps its size when resized.
+    let (c, d) = (fixed(10.0, 10.0), fixed(10.0, 10.0));
+    let side = Splitter::vertical(&c, &d).divider(10.0).second_size(50.0);
+    lay_out(&side, 100.0, 300.0);
+    assert_eq!(size_of(&d), (100.0, 50.0));
+    lay_out(&side, 100.0, 500.0);
+    assert_eq!(size_of(&d).1, 50.0);
+}
+
+#[test]
+fn expander_opens_and_closes() {
+    let content = fixed(100.0, 60.0);
+    let more = Expander::new("More", &content).animated(false).padding(10.0);
+    let toggled = std::rc::Rc::new(std::cell::Cell::new(0));
+    let t = toggled.clone();
+    more.on_toggle(move |_, _| t.set(t.get() + 1));
+    let Some(closed) = lay_out(&more, 400.0, 400.0) else {
+        return;
+    };
+    // Closed: just the header.
+    assert!(closed.h < 60.0);
+    assert!(closed.w >= 120.0);
+
+    // A click on the header opens it.
+    let p = Point::new(5.0, 5.0);
+    let mut out = Vec::new();
+    more.click(p, p, &mut out);
+    for action in out {
+        action();
+    }
+    assert!(more.is_expanded());
+    assert_eq!(toggled.get(), 1);
+    let open = lay_out(&more, 400.0, 400.0).unwrap();
+    assert_eq!(open.h, closed.h + 80.0);
+    assert_eq!(at(&content), (10.0, closed.h + 10.0));
+
+    // Space closes it again.
+    assert!(more.key(&Key::Text(" ".into())));
+    assert!(!more.is_expanded());
+    assert_eq!(toggled.get(), 2);
+}
+
+#[test]
+fn card_stacks_header_body_and_footer() {
+    let card = Card::new().padding(10.0).spacing(5.0).width(Sizing::Fixed(200.0)).shadow(false);
+    let (a, b, footer, action) = (fixed(50.0, 20.0), fixed(60.0, 30.0), fixed(80.0, 15.0), fixed(16.0, 16.0));
+    card.add(&a);
+    card.add(&b);
+    card.set_footer(&footer);
+    card.set_action(&action);
+    let Some(size) = lay_out(&card, 500.0, 500.0) else {
+        return;
+    };
+    // No title: the header is just the 16px action, at the right.
+    assert_eq!(at(&action), (200.0 - 10.0 - 16.0, 10.0));
+    assert_eq!(at(&a), (10.0, 10.0 + 16.0 + 5.0));
+    assert_eq!(at(&b).1, 31.0 + 20.0 + 5.0);
+    // Footer below a 1px line with a gap on each side.
+    assert_eq!(at(&footer).1, 56.0 + 30.0 + 5.0 + 1.0 + 5.0);
+    assert_eq!(size, Size::new(200.0, 97.0 + 15.0 + 10.0));
+
+    // A new footer replaces the old one.
+    card.set_footer(&fixed(10.0, 10.0));
+    assert_eq!(card.count(), 4);
+}
+
+#[test]
+fn group_box_frames_its_child() {
+    let child = fixed(100.0, 40.0);
+    let group = GroupBox::new("Options", &child).padding(10.0);
+    let Some(size) = lay_out(&group, 500.0, 500.0) else {
+        return;
+    };
+    let r = child.rect();
+    assert_eq!(r.x, 10.0);
+    assert!(r.y > 10.0); // below the title
+    assert_eq!(size.w, 120.0);
+    assert_eq!(size.h, r.y + 40.0 + 5.0); // half the padding below
+}
+
+#[test]
+fn center_and_aspect_ratio() {
+    let child = fixed(40.0, 20.0);
+    let center = Center::new(&child);
+    if lay_out(&center, 200.0, 100.0).is_none() {
+        return;
+    }
+    assert_eq!(at(&child), (80.0, 40.0));
+    assert_eq!(center.rect().w, 200.0);
+
+    let corner = fixed(10.0, 10.0);
+    let top_right = Center::new(&corner).align(Align::End, Align::Start);
+    lay_out(&top_right, 200.0, 100.0);
+    assert_eq!(at(&corner), (190.0, 0.0));
+
+    let video = fixed(10.0, 10.0);
+    let frame = AspectRatio::new(16.0 / 9.0, &video);
+    lay_out(&frame, 320.0, 1000.0);
+    assert_eq!(size_of(&video), (320.0, 180.0));
+    // Too short for the full width: the height limits it.
+    lay_out(&frame, 320.0, 90.0);
+    assert_eq!(size_of(&video), (160.0, 90.0));
+}
+
+#[test]
+fn panel_padding_and_unlimited_room() {
+    let panel = Panel::new().padding(8.0).border(true);
+    let a = fixed(50.0, 30.0);
+    panel.add_at(&a, 10.0, 0.0);
+    let Some(text) = Text::load_default().ok() else {
+        return;
+    };
+    let size = panel.layout(&text, Point::ZERO, Constraints::loose(Size::new(f32::INFINITY, f32::INFINITY)));
+    assert_eq!(at(&a), (18.0, 8.0));
+    assert_eq!(size, Size::new(18.0 + 50.0 + 8.0, 8.0 + 30.0 + 8.0));
+}

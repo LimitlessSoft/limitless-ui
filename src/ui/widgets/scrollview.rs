@@ -1,13 +1,19 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
+use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
 use crate::ui::container::{Children, Container};
+use crate::ui::animation::request_frame;
 use crate::ui::modifiers;
 use crate::ui::theme;
-use crate::ui::widget::{Action, Constraints, Cursor, DragFn, Input, Sizing, Widget, WidgetBase};
+use crate::ui::timer;
+use crate::ui::widget::{
+    on_drag_release, Action, Align, Constraints, Cursor, DragFn, Input, Sizing, Widget, WidgetBase,
+};
 
 /// Room a scrollbar takes along the edge of the view.
 const BAR: f32 = 10.0;
@@ -15,6 +21,29 @@ const BAR: f32 = 10.0;
 const THUMB_INSET: f32 = 2.0;
 /// Shortest a thumb gets, however long the content.
 const MIN_THUMB: f32 = 24.0;
+/// How fast smooth scrolling closes in on its target (per second).
+const SMOOTH_RATE: f32 = 14.0;
+/// How fast a fling slows down (per second).
+const FRICTION: f32 = 3.5;
+/// A fling stops below this speed (px per second).
+const MIN_SPEED: f32 = 20.0;
+/// How far the pointer moves before a press on the content pans it.
+const PAN_SLOP: f32 = 4.0;
+/// Width of the shadows hinting at more content past an edge.
+const EDGE_SHADOW: f32 = 10.0;
+
+/// When a `ScrollView` shows its scrollbars.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ScrollBars {
+    /// Only when the content doesn't fit (the default).
+    #[default]
+    Auto,
+    /// Always, along every axis that scrolls, even with nothing to scroll.
+    Always,
+    /// Never; the view still scrolls with the wheel, from code, or by
+    /// dragging the content (`drag_to_scroll`).
+    Hidden,
+}
 
 /// Shows one child through a window that scrolls: vertically (the default)
 /// and, if asked, horizontally. The wheel scrolls it, and themed scrollbars
@@ -47,6 +76,24 @@ const MIN_THUMB: f32 = 24.0;
 /// log.scroll_to_end(); // follow the newest line
 /// ```
 ///
+/// `scroll_to_widget` brings a widget inside the content to the top (or
+/// middle, or bottom) of the view; `on_scroll` hears about every move.
+///
+/// More behavior can be turned on: `smooth(true)` glides to where the wheel
+/// or `smooth_scroll_to` points instead of jumping, `drag_to_scroll(true)`
+/// lets the content be dragged like on a touch screen (it keeps going a
+/// little after a quick fling), `scrollbars` picks when bars are shown,
+/// and `edge_shadows(true)` shades an edge while there is more past it:
+///
+/// ```ignore
+/// let view = ScrollView::new(&list)
+///     .both()
+///     .smooth(true)
+///     .drag_to_scroll(true)
+///     .scrollbars(ScrollBars::Always);
+/// view.on_scroll(|_, offset| println!("at {}", offset.y));
+/// ```
+///
 /// The child can be swapped with `set_content`. Cloning gives another
 /// handle to the same view, not a copy.
 #[derive(Clone)]
@@ -70,6 +117,24 @@ struct Inner {
     content: Cell<Size>,
     /// Whether each bar is shown: (vertical, horizontal).
     bars: Cell<(bool, bool)>,
+
+    bar_mode: Cell<ScrollBars>,
+    smooth: Cell<bool>,
+    drag_to_scroll: Cell<bool>,
+    edge_shadows: Cell<bool>,
+    /// Pixels per wheel step, as a multiple of what the system sends.
+    wheel_speed: Cell<f32>,
+    /// Where a smooth scroll is heading.
+    target: Cell<Option<Point>>,
+    /// A fling's speed, in px per second (positive: offset grows).
+    velocity: Cell<Point>,
+    /// When the last animation step ran.
+    last_tick: Cell<Option<Instant>>,
+    on_scroll: RefCell<Option<Box<dyn FnMut(&ScrollView, Point)>>>,
+    /// The offset `on_scroll` last heard about.
+    reported: Cell<Point>,
+    /// An `on_scroll` call is waiting to run.
+    report_pending: Cell<bool>,
 }
 
 /// Which scrollbar.
@@ -93,6 +158,17 @@ impl ScrollView {
             view: Cell::new(Rect::default()),
             content: Cell::new(Size::default()),
             bars: Cell::new((false, false)),
+            bar_mode: Cell::new(ScrollBars::Auto),
+            smooth: Cell::new(false),
+            drag_to_scroll: Cell::new(false),
+            edge_shadows: Cell::new(false),
+            wheel_speed: Cell::new(1.0),
+            target: Cell::new(None),
+            velocity: Cell::new(Point::ZERO),
+            last_tick: Cell::new(None),
+            on_scroll: RefCell::new(None),
+            reported: Cell::new(Point::ZERO),
+            report_pending: Cell::new(false),
         }));
         view.0.children.add(content);
         view
@@ -108,6 +184,52 @@ impl ScrollView {
     pub fn horizontal(self, on: bool) -> Self {
         self.0.horizontal.set(on);
         self
+    }
+
+    /// Scroll both ways: same as `.vertical(true).horizontal(true)`.
+    pub fn both(self) -> Self {
+        self.vertical(true).horizontal(true)
+    }
+
+    /// When the scrollbars show (default `ScrollBars::Auto`).
+    pub fn scrollbars(self, mode: ScrollBars) -> Self {
+        self.0.bar_mode.set(mode);
+        self
+    }
+
+    /// Glide to where the wheel points instead of jumping (default false).
+    pub fn smooth(self, on: bool) -> Self {
+        self.0.smooth.set(on);
+        self
+    }
+
+    /// Let the content be dragged with the mouse, like on a touch screen;
+    /// a quick drag flings it on for a moment (default false). Presses on
+    /// children that drag themselves (sliders, ...) still go to them, and
+    /// a press that hardly moves is still a click.
+    pub fn drag_to_scroll(self, on: bool) -> Self {
+        self.0.drag_to_scroll.set(on);
+        self
+    }
+
+    /// Shade the edges past which there is more content (default false).
+    pub fn edge_shadows(self, on: bool) -> Self {
+        self.0.edge_shadows.set(on);
+        self
+    }
+
+    /// How far one wheel step scrolls, as a multiple of the usual distance
+    /// (default 1).
+    pub fn wheel_speed(self, speed: f32) -> Self {
+        self.0.wheel_speed.set(speed.max(0.0));
+        self
+    }
+
+    /// Run `f` with the new offset whenever the view scrolls (by the wheel,
+    /// a bar, a drag, an animation or code). It runs just after the frame
+    /// the move shows up in.
+    pub fn on_scroll(&self, f: impl FnMut(&ScrollView, Point) + 'static) {
+        *self.0.on_scroll.borrow_mut() = Some(Box::new(f));
     }
 
     /// How wide the view is (default `Sizing::Fill`).
@@ -147,7 +269,168 @@ impl ScrollView {
     /// corner (as close as the content allows; kept in range from the next
     /// layout on, as the content may still grow).
     pub fn scroll_to(&self, x: f32, y: f32) {
+        self.stop();
         self.0.offset.set(Point::new(x.max(0.0), y.max(0.0)));
+    }
+
+    /// Like `scroll_to`, but glide there over a few frames.
+    pub fn smooth_scroll_to(&self, x: f32, y: f32) {
+        self.0.velocity.set(Point::ZERO);
+        let max = self.max_offset();
+        self.0.target.set(Some(Point::new(x.clamp(0.0, max.x), y.clamp(0.0, max.y))));
+        request_frame();
+    }
+
+    /// Scroll back to the top-left corner.
+    pub fn scroll_to_top(&self) {
+        self.scroll_to(0.0, 0.0);
+    }
+
+    /// Scroll so `widget` (somewhere inside the content) sits at the top
+    /// (`Align::Start`), middle or bottom of the view, as far as the
+    /// content allows; likewise left to right in a horizontal view. Glides
+    /// there if the view is `smooth`.
+    pub fn scroll_to_widget(&self, widget: &dyn Widget, align: Align) {
+        let (r, view, o) = (widget.rect(), self.0.view.get(), self.offset());
+        // The widget's place in the content, not on screen.
+        let (cx, cy) = (r.x - view.x + o.x, r.y - view.y + o.y);
+        let x = if self.0.horizontal.get() { cx - align.offset(view.w, r.w) } else { o.x };
+        let y = if self.0.vertical.get() { cy - align.offset(view.h, r.h) } else { o.y };
+        if self.0.smooth.get() {
+            self.smooth_scroll_to(x, y);
+        } else {
+            self.scroll_to(x, y);
+            self.clamp();
+        }
+    }
+
+    /// How far along the content the view is, 0 (start) to 1 (end), across
+    /// (`x`) and down (`y`); 0 along an axis with nothing to scroll.
+    pub fn progress(&self) -> Point {
+        let (o, max) = (self.offset(), self.max_offset());
+        let part = |o: f32, m: f32| if m > 0.0 { (o / m).clamp(0.0, 1.0) } else { 0.0 };
+        Point::new(part(o.x, max.x), part(o.y, max.y))
+    }
+
+    /// Whether a smooth scroll or fling is still moving.
+    pub fn is_animating(&self) -> bool {
+        self.0.target.get().is_some() || self.0.velocity.get() != Point::ZERO
+    }
+
+    /// Stop any smooth scroll or fling where it is.
+    pub fn stop(&self) {
+        self.0.target.set(None);
+        self.0.velocity.set(Point::ZERO);
+    }
+
+    /// Move a smooth scroll or fling on by the time since the last frame.
+    fn step(&self) {
+        let now = Instant::now();
+        let dt = self
+            .0
+            .last_tick
+            .replace(Some(now))
+            .map_or(0.0, |t| now.duration_since(t).as_secs_f32().min(0.05));
+        if !self.is_animating() {
+            return;
+        }
+        request_frame();
+        let (mut o, max) = (self.offset(), self.max_offset());
+        if let Some(t) = self.0.target.get() {
+            let k = 1.0 - (-dt * SMOOTH_RATE).exp();
+            o = Point::new(o.x + (t.x - o.x) * k, o.y + (t.y - o.y) * k);
+            if (t.x - o.x).abs() < 0.5 && (t.y - o.y).abs() < 0.5 {
+                o = t;
+                self.0.target.set(None);
+            }
+        }
+        let v = self.0.velocity.get();
+        if v != Point::ZERO {
+            o = Point::new(o.x + v.x * dt, o.y + v.y * dt);
+            let decay = (-dt * FRICTION).exp();
+            let mut v = Point::new(v.x * decay, v.y * decay);
+            // Stop at the ends, and once slow enough.
+            if o.x <= 0.0 || o.x >= max.x || v.x.abs() < MIN_SPEED {
+                v.x = 0.0;
+            }
+            if o.y <= 0.0 || o.y >= max.y || v.y.abs() < MIN_SPEED {
+                v.y = 0.0;
+            }
+            self.0.velocity.set(v);
+        }
+        self.0.offset.set(Point::new(o.x.clamp(0.0, max.x), o.y.clamp(0.0, max.y)));
+    }
+
+    /// Call `on_scroll` (soon, outside layout) if the offset moved.
+    fn report(&self) {
+        if self.0.offset.get() == self.0.reported.get()
+            || self.0.report_pending.get()
+            || self.0.on_scroll.borrow().is_none()
+        {
+            return;
+        }
+        self.0.report_pending.set(true);
+        let view = self.clone();
+        timer::after(Duration::ZERO, move || {
+            view.0.report_pending.set(false);
+            let o = view.offset();
+            if o == view.0.reported.get() {
+                return;
+            }
+            view.0.reported.set(o);
+            let f = view.0.on_scroll.borrow_mut().take();
+            if let Some(mut f) = f {
+                f(&view, o);
+                let mut slot = view.0.on_scroll.borrow_mut();
+                if slot.is_none() {
+                    *slot = Some(f);
+                }
+            }
+        });
+    }
+
+    /// Pan the content with the pointer, from a press at `at`; a fling
+    /// keeps it going after release.
+    fn drag_content(&self, at: Point) -> DragFn {
+        self.stop();
+        let view = self.clone();
+        let start = self.offset();
+        // Last pointer position and time, and the smoothed speed.
+        let last = Rc::new(Cell::new((at, Instant::now())));
+        let speed = Rc::new(Cell::new(Point::ZERO));
+        let moved = Rc::new(Cell::new(false));
+        {
+            let (view, last, speed, moved) = (view.clone(), last.clone(), speed.clone(), moved.clone());
+            on_drag_release(move |_| {
+                if !moved.get() {
+                    return true; // never really dragged: a click
+                }
+                // Let go while moving: fling.
+                if last.get().1.elapsed() < Duration::from_millis(80) {
+                    view.0.velocity.set(speed.get());
+                    request_frame();
+                }
+                false
+            });
+        }
+        Box::new(move |p: Point| {
+            let (dx, dy) = (p.x - at.x, p.y - at.y);
+            if !moved.get() && dx.abs().max(dy.abs()) < PAN_SLOP {
+                return;
+            }
+            moved.set(true);
+            view.0.offset.set(Point::new((start.x - dx).max(0.0), (start.y - dy).max(0.0)));
+            view.clamp();
+            let (prev, then) = last.get();
+            let now = Instant::now();
+            let dt = now.duration_since(then).as_secs_f32();
+            if dt > 0.0 {
+                let v = Point::new(-(p.x - prev.x) / dt, -(p.y - prev.y) / dt);
+                let s = speed.get();
+                speed.set(Point::new(s.x * 0.5 + v.x * 0.5, s.y * 0.5 + v.y * 0.5));
+            }
+            last.set((p, now));
+        })
     }
 
     /// Scroll by `dx`, `dy` (positive: further right / down).
@@ -307,6 +590,34 @@ impl ScrollView {
     }
 }
 
+impl ScrollView {
+    /// Faint shadows along the edges that have more content past them.
+    fn paint_edge_shadows(&self, canvas: &mut Canvas) {
+        let (view, o, max) = (self.0.view.get(), self.offset(), self.max_offset());
+        const STEPS: usize = 6;
+        let band = EDGE_SHADOW / STEPS as f32;
+        for i in 0..STEPS {
+            let alpha = (40.0 * (1.0 - i as f32 / STEPS as f32)) as u8;
+            let color = Color::rgba(0x000000, alpha);
+            let d = i as f32 * band;
+            if o.y > 0.5 {
+                canvas.fill_rect(Rect::new(Point::new(view.x, view.y + d), Size::new(view.w, band)), color);
+            }
+            if o.y < max.y - 0.5 {
+                let y = view.y + view.h - d - band;
+                canvas.fill_rect(Rect::new(Point::new(view.x, y), Size::new(view.w, band)), color);
+            }
+            if o.x > 0.5 {
+                canvas.fill_rect(Rect::new(Point::new(view.x + d, view.y), Size::new(band, view.h)), color);
+            }
+            if o.x < max.x - 0.5 {
+                let x = view.x + view.w - d - band;
+                canvas.fill_rect(Rect::new(Point::new(x, view.y), Size::new(band, view.h)), color);
+            }
+        }
+    }
+}
+
 /// The view's size along one axis.
 fn own_size(sizing: Sizing, content: f32, available: f32) -> f32 {
     match sizing {
@@ -339,15 +650,24 @@ impl Widget for ScrollView {
                 (outer.h - if bars.1 { BAR } else { 0.0 }).max(0.0),
             )
         };
-        let mut bars = (false, false);
+        let mode = self.0.bar_mode.get();
+        let mut bars = match mode {
+            ScrollBars::Always => (vertical, horizontal),
+            _ => (false, false),
+        };
         let mut content = Size::default();
+        self.step();
         for _ in 0..3 {
             content = self.layout_child(text, origin, inner(bars, outer));
             let view = inner(bars, outer);
-            let needed = (
-                bars.0 || (vertical && content.h > view.h + 0.5),
-                bars.1 || (horizontal && content.w > view.w + 0.5),
-            );
+            let needed = if mode == ScrollBars::Hidden {
+                (false, false)
+            } else {
+                (
+                    bars.0 || (vertical && content.h > view.h + 0.5),
+                    bars.1 || (horizontal && content.w > view.w + 0.5),
+                )
+            };
             if needed == bars {
                 break;
             }
@@ -370,6 +690,7 @@ impl Widget for ScrollView {
         let content = self.layout_child(text, origin, Size::new(view.w, view.h));
         self.0.content.set(content);
         self.clamp();
+        self.report();
         size
     }
 
@@ -380,7 +701,12 @@ impl Widget for ScrollView {
         if !inside.mouse.is_some_and(|m| view.contains(m)) {
             inside.mouse = None;
         }
-        canvas.with_clip(view, |canvas| self.0.children.paint(canvas, &inside));
+        canvas.with_clip(view, |canvas| {
+            self.0.children.paint(canvas, &inside);
+            if self.0.edge_shadows.get() {
+                self.paint_edge_shadows(canvas);
+            }
+        });
 
         let t = theme::current();
         for bar in [Bar::Vertical, Bar::Horizontal] {
@@ -415,7 +741,11 @@ impl Widget for ScrollView {
             }
         }
         if self.0.view.get().contains(at) {
-            return self.0.children.drag_start(at);
+            let inner = self.0.children.drag_start(at);
+            if inner.is_none() && self.0.drag_to_scroll.get() {
+                return Some(self.drag_content(at));
+            }
+            return inner;
         }
         None
     }
@@ -436,13 +766,27 @@ impl Widget for ScrollView {
             return true;
         }
         let (before, max) = (self.offset(), self.max_offset());
+        let delta = delta * self.0.wheel_speed.get();
         // The wheel scrolls up and down, or sideways with Shift held or if
         // only that is possible.
-        if max.y > 0.0 && !(modifiers::current().shift && max.x > 0.0) {
-            self.scroll_by(0.0, -delta);
+        let (dx, dy) = if max.y > 0.0 && !(modifiers::current().shift && max.x > 0.0) {
+            (0.0, -delta)
         } else {
-            self.scroll_by(-delta, 0.0);
+            (-delta, 0.0)
+        };
+        if self.0.smooth.get() {
+            // Head on from where the last turn was heading.
+            let from = self.0.target.get().unwrap_or(before);
+            let to = Point::new((from.x + dx).clamp(0.0, max.x), (from.y + dy).clamp(0.0, max.y));
+            if to == from {
+                return self.0.target.get().is_some();
+            }
+            self.0.velocity.set(Point::ZERO);
+            self.0.target.set(Some(to));
+            request_frame();
+            return true;
         }
+        self.scroll_by(dx, dy);
         self.clamp();
         // At the end already: let a scrollable parent have the wheel.
         self.offset() != before
@@ -612,6 +956,95 @@ mod tests {
 
         // Pressing on the content does not drag.
         assert!(view.drag_start(Point::new(10.0, 10.0)).is_none());
+    }
+
+    #[test]
+    fn scrollbar_modes() {
+        let child = fixed(50.0, 50.0);
+        let view = ScrollView::new(&child)
+            .scrollbars(ScrollBars::Always)
+            .height(Sizing::Fixed(100.0));
+        if lay_out(&view, 200.0, 500.0).is_none() {
+            return;
+        }
+        // Shown even though everything fits.
+        assert_eq!(view.viewport().w, 200.0 - super::BAR);
+
+        let tall = fixed(50.0, 500.0);
+        let hidden = ScrollView::new(&tall)
+            .scrollbars(ScrollBars::Hidden)
+            .height(Sizing::Fixed(100.0));
+        lay_out(&hidden, 200.0, 500.0);
+        assert_eq!(hidden.viewport().w, 200.0);
+        // Still scrolls.
+        assert!(hidden.scroll(Point::new(10.0, 10.0), -30.0));
+        assert_eq!(hidden.offset().y, 30.0);
+    }
+
+    #[test]
+    fn smooth_wheel_heads_for_a_target() {
+        let child = fixed(50.0, 1000.0);
+        let view = ScrollView::new(&child).smooth(true).height(Sizing::Fixed(100.0));
+        if lay_out(&view, 200.0, 500.0).is_none() {
+            return;
+        }
+        assert!(view.scroll(Point::new(10.0, 10.0), -100.0));
+        assert!(view.scroll(Point::new(10.0, 10.0), -100.0));
+        // Not there yet, but heading for 200.
+        assert_eq!(view.offset().y, 0.0);
+        assert!(view.is_animating());
+        for _ in 0..200 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            lay_out(&view, 200.0, 500.0);
+            if !view.is_animating() {
+                break;
+            }
+        }
+        assert_eq!(view.offset().y, 200.0);
+        // A jump cancels the glide.
+        view.smooth_scroll_to(0.0, 500.0);
+        view.scroll_to(0.0, 10.0);
+        assert!(!view.is_animating());
+    }
+
+    #[test]
+    fn scroll_to_widget_puts_it_at_the_top_or_middle() {
+        let list = Stack::vertical().spacing(0.0);
+        let rows: Vec<Fixed> = (0..20).map(|_| fixed(50.0, 20.0)).collect();
+        for row in &rows {
+            list.add(row);
+        }
+        let view = ScrollView::new(&list).height(Sizing::Fixed(100.0));
+        if lay_out(&view, 200.0, 500.0).is_none() {
+            return;
+        }
+        view.scroll_to_widget(&rows[10], Align::Start);
+        assert_eq!(view.offset().y, 200.0);
+        lay_out(&view, 200.0, 500.0);
+        view.scroll_to_widget(&rows[10], Align::Center);
+        assert_eq!(view.offset().y, 160.0); // 200 - (100 - 20) / 2
+        lay_out(&view, 200.0, 500.0);
+        view.scroll_to_widget(&rows[19], Align::Start); // clamped to the end
+        assert_eq!(view.offset().y, 300.0);
+        assert_eq!(view.progress().y, 1.0);
+    }
+
+    #[test]
+    fn dragging_the_content_pans_it() {
+        let child = fixed(50.0, 1000.0);
+        let view = ScrollView::new(&child)
+            .drag_to_scroll(true)
+            .height(Sizing::Fixed(100.0));
+        if lay_out(&view, 200.0, 500.0).is_none() {
+            return;
+        }
+        let mut drag = view.drag_start(Point::new(20.0, 80.0)).expect("pans");
+        drag(Point::new(20.0, 78.0)); // within the slop: nothing yet
+        assert_eq!(view.offset().y, 0.0);
+        drag(Point::new(20.0, 30.0));
+        assert_eq!(view.offset().y, 50.0);
+        let release = crate::ui::widget::take_drag_release().expect("hears the release");
+        assert!(!release(None)); // a real drag is not a click
     }
 
     #[test]

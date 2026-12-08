@@ -6,7 +6,7 @@ use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
 use crate::ui::theme;
-use crate::ui::widget::{Constraints, Input, Sizing, Widget, WidgetBase};
+use crate::ui::widget::{Action, Constraints, Input, Sizing, Widget, WidgetBase};
 
 use super::chart_kit::{
     draw_tip, fade, palette, percent, plain_format, rect, small_font, tip_size, Format, SWATCH,
@@ -21,6 +21,8 @@ const MARKER_H: f32 = 7.0;
 /// Space between the bar and the legend, and between legend entries.
 const LEGEND_GAP: f32 = 10.0;
 const ENTRY_GAP: f32 = 16.0;
+
+type ClickFn = Box<dyn FnMut(&BarSegment, usize, &str)>;
 
 #[derive(Clone, Debug, PartialEq)]
 struct Segment {
@@ -42,6 +44,10 @@ struct Segment {
 ///     .marker(Some(0.62)); // a pointer above 62% of the bar
 /// ```
 ///
+/// `.inline_labels(true)` writes each part's share on it (best with a
+/// thick bar), `.legend_values(true)` puts values instead of percentages
+/// in the legend, and `on_click` hears which part was clicked.
+///
 /// Width: `Sizing::Fill` (default), `Sizing::Fixed(px)` or `Sizing::Fit`
 /// (360); the height fits the bar and the legend.
 ///
@@ -57,6 +63,9 @@ struct Inner {
     marker: Cell<Option<f32>>,
     format: RefCell<Format>,
     width: Cell<Sizing>,
+    inline_labels: Cell<bool>,
+    legend_values: Cell<bool>,
+    on_click: RefCell<Option<ClickFn>>,
 }
 
 impl Default for BarSegment {
@@ -83,6 +92,9 @@ impl BarSegment {
             marker: Cell::new(None),
             format: RefCell::new(plain_format()),
             width: Cell::new(Sizing::Fill),
+            inline_labels: Cell::new(false),
+            legend_values: Cell::new(false),
+            on_click: RefCell::new(None),
         }))
     }
 
@@ -128,6 +140,25 @@ impl BarSegment {
         self
     }
 
+    /// Write each part's share on it, where it fits (default false).
+    pub fn inline_labels(self, show: bool) -> Self {
+        self.0.inline_labels.set(show);
+        self
+    }
+
+    /// Show formatted values in the legend instead of percentages
+    /// (default false).
+    pub fn legend_values(self, show: bool) -> Self {
+        self.0.legend_values.set(show);
+        self
+    }
+
+    /// What to do when a part is clicked. The function gets this bar, the
+    /// part's index (in the order added) and its name.
+    pub fn on_click(&self, f: impl FnMut(&BarSegment, usize, &str) + 'static) {
+        *self.0.on_click.borrow_mut() = Some(Box::new(f));
+    }
+
     pub fn add_segment(&self, name: impl Into<String>, value: f32, color: Option<Color>) {
         self.0.segments.borrow_mut().push(Segment {
             name: name.into(),
@@ -160,9 +191,37 @@ impl BarSegment {
         self.0.segments.borrow().iter().map(|s| s.value.max(0.0)).filter(|v| v.is_finite()).sum()
     }
 
-    /// Legend entry of segment `i`: its name and percentage.
+    /// Legend entry of segment `i`: its name and percentage (or value).
     fn entry(&self, segment: &Segment, total: f32) -> String {
-        format!("{}  {}", segment.name, percent(segment.value.max(0.0), total))
+        format!("{}  {}", segment.name, self.amount(segment, total))
+    }
+
+    /// The percentage (or value) shown after a segment's name.
+    fn amount(&self, segment: &Segment, total: f32) -> String {
+        if self.0.legend_values.get() {
+            (self.0.format.borrow())(segment.value)
+        } else {
+            percent(segment.value.max(0.0), total)
+        }
+    }
+
+    /// The part under `m`, if any.
+    fn part_at(&self, f: &Frame, m: Point) -> Option<usize> {
+        let band = rect(f.bar.x, f.bar.y - 3.0, f.bar.w, f.bar.h + 6.0);
+        if !band.contains(m) {
+            return None;
+        }
+        f.parts.iter().find(|(_, x, w)| m.x >= *x - GAP / 2.0 && m.x < x + w + GAP / 2.0).map(|p| p.0)
+    }
+
+    fn fire_click(&self, index: usize) {
+        let Some(mut f) = self.0.on_click.borrow_mut().take() else { return };
+        let name = self.0.segments.borrow().get(index).map(|s| s.name.clone()).unwrap_or_default();
+        f(self, index, &name);
+        let mut slot = self.0.on_click.borrow_mut();
+        if slot.is_none() {
+            *slot = Some(f);
+        }
     }
 
     /// The legend entries in rows that fit `width`: `(segment, x offset)`.
@@ -236,13 +295,7 @@ impl Widget for BarSegment {
         let theme = theme::current();
         let f = self.frame();
         let segments = self.0.segments.borrow();
-        let hovered = input.mouse.and_then(|m| {
-            let band = rect(f.bar.x, f.bar.y - 3.0, f.bar.w, f.bar.h + 6.0);
-            if !band.contains(m) {
-                return None;
-            }
-            f.parts.iter().find(|(_, x, w)| m.x >= *x - GAP / 2.0 && m.x < x + w + GAP / 2.0).map(|p| p.0)
-        });
+        let hovered = input.mouse.and_then(|m| self.part_at(&f, m));
 
         if f.parts.is_empty() {
             canvas.fill_rounded_rect(f.bar, f.bar.h / 2.0, theme.border);
@@ -252,6 +305,19 @@ impl Widget for BarSegment {
             let color = self.color_of(i, &segments[i]);
             let color = if hovered.is_some_and(|h| h != i) { fade(color, 0.35) } else { color };
             canvas.fill_rounded_rect(rect(x, f.bar.y, w, f.bar.h), radius.min(w / 2.0), color);
+        }
+        if self.0.inline_labels.get() {
+            let text = canvas.text();
+            let font = small_font();
+            let lh = text.line_height(font);
+            for &(i, x, w) in &f.parts {
+                let label = percent(segments[i].value.max(0.0), f.total);
+                let tw = text.measure(&label, font).w;
+                if tw + 6.0 <= w && lh <= f.bar.h + 2.0 {
+                    let at = Point::new(x + (w - tw) / 2.0, f.bar.y + (f.bar.h - lh) / 2.0);
+                    canvas.draw_text(&label, at, font, Color::rgb(0xFFFFFF));
+                }
+            }
         }
 
         if let Some(at) = self.0.marker.get() {
@@ -280,7 +346,7 @@ impl Widget for BarSegment {
                     let name_x = x + SWATCH + 6.0;
                     canvas.draw_text(&s.name, Point::new(name_x, y), font, theme.text);
                     let pct_x = name_x + text.measure(&format!("{}  ", s.name), font).w;
-                    let pct = percent(s.value.max(0.0), f.total);
+                    let pct = self.amount(s, f.total);
                     canvas.draw_text(&pct, Point::new(pct_x, y), font, theme.text_dim);
                 }
             }
@@ -296,6 +362,18 @@ impl Widget for BarSegment {
             let size = tip_size(canvas.text(), &rows);
             let x = (mouse.x - size.w / 2.0).clamp(f.bar.x, (f.bar.x + f.bar.w - size.w).max(f.bar.x));
             draw_tip(canvas, Rect::new(Point::new(x, f.bar.y + f.bar.h + 6.0), size), &rows);
+        }
+    }
+
+    fn click(&self, press: Point, release: Point, out: &mut Vec<Action>) {
+        if self.0.on_click.borrow().is_none() {
+            return;
+        }
+        let f = self.frame();
+        let (a, b) = (self.part_at(&f, press), self.part_at(&f, release));
+        if let (Some(i), true) = (b, a == b) {
+            let bar = self.clone();
+            out.push(Box::new(move || bar.fire_click(i)));
         }
     }
 }

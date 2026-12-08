@@ -93,6 +93,10 @@ Each window goes in its own file as a function returning `Window`.
 To make your own container: embed a `Children`, implement `Container::children()`,
 and return `Some(self)` from `Widget::as_container()`.
 
+## CI
+
+CI runs on our own **ci-runners** host machines (self-hosted runners), not GitHub-hosted runners.
+
 ## Roadmap
 
 - [x] Keyboard input, focus, `TextBox` / `TextArea`

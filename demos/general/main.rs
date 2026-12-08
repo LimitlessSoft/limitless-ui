@@ -1,7 +1,18 @@
 use limitless_ui::prelude::*;
 
+mod buttons_pages;
 mod chart_pages;
+mod overlay_pages;
+mod display_pages;
+use display_pages::portrait;
+mod layout_pages;
+mod dates_pages;
+mod list_pages;
+mod tabs_pages;
+mod range_pages;
 mod power_pages;
+mod table_pages;
+mod text_pages;
 use chart_pages::CHART_PAGES;
 use power_pages::*;
 
@@ -146,43 +157,60 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The example buttons act as one group: turning one on turns the others off.
     let picked: Group = Default::default();
     let labels = Stack::vertical().content_width(Sizing::Fill);
-    labels.add(&example_button("Simple Label", &[("", simple_label)], &preview, &code, &picked).with_icon(Icon::Text));
-    labels.add(&example_button("Image", IMAGES, &preview, &code, &picked).with_icon(Icon::Image));
-    labels.add(&example_button("Badges", &[("", badges)], &preview, &code, &picked).with_icon(Icon::Bell));
-    labels.add(&example_button("Alerts", &[("", alerts)], &preview, &code, &picked).with_icon(Icon::Warning));
-    labels.add(&example_button("Code Blocks", &[("", code_blocks)], &preview, &code, &picked).with_icon(Icon::Code));
+    labels.add(&example_button("Labels", display_pages::LABELS, &preview, &code, &picked).with_icon(Icon::Text));
+    labels.add(&example_button("Image", display_pages::IMAGES, &preview, &code, &picked).with_icon(Icon::Image));
+    labels.add(&example_button("Avatars", display_pages::AVATARS, &preview, &code, &picked).with_icon(Icon::Image));
+    labels.add(&example_button("Badges", display_pages::BADGES, &preview, &code, &picked).with_icon(Icon::Bell));
+    labels.add(&example_button("Alerts", display_pages::ALERTS, &preview, &code, &picked).with_icon(Icon::Warning));
+    labels.add(&example_button("Code Blocks", display_pages::CODE_BLOCKS, &preview, &code, &picked).with_icon(Icon::Code));
+    labels.add(&example_button("Keyboard Keys", display_pages::KBDS, &preview, &code, &picked).with_icon(Icon::Input));
+    labels.add(&example_button("Stats", display_pages::STATS, &preview, &code, &picked).with_icon(Icon::Chart));
+    labels.add(&example_button("Empty State", display_pages::EMPTY_STATES, &preview, &code, &picked).with_icon(Icon::Layers));
+    labels.add(&example_button("Breadcrumbs", display_pages::BREADCRUMBS, &preview, &code, &picked).with_icon(Icon::ChevronRight));
     menu.add_section("Labels", &labels);
     menu.set_icon(&labels, Some(Icon::Text));
     menu.set_open(&labels, true);
     let containers = Stack::vertical().content_width(Sizing::Fill);
-    containers.add(&example_button("Tabs", &[("", tab_panel)], &preview, &code, &picked).with_icon(Icon::Tabs));
-    containers.add(&example_button("Accordions", ACCORDIONS, &preview, &code, &picked).with_icon(Icon::Rows));
-    containers.add(&example_button("Scroll View", &[("", scroll_view)], &preview, &code, &picked).with_icon(Icon::Scroll));
-    containers.add(&example_button("Separators", &[("", separators)], &preview, &code, &picked).with_icon(Icon::Separator));
+    containers.add(&example_button("Tabs", tabs_pages::TABS, &preview, &code, &picked).with_icon(Icon::Tabs));
+    containers.add(&example_button("Accordions", tabs_pages::ACCORDIONS, &preview, &code, &picked).with_icon(Icon::Rows));
+    for &(name, icon, variants) in layout_pages::LAYOUT_PAGES {
+        containers.add(&example_button(name, variants, &preview, &code, &picked).with_icon(icon));
+    }
+    containers.add(&example_button("Separators", display_pages::SEPARATORS, &preview, &code, &picked).with_icon(Icon::Separator));
     menu.add_section("Containers", &containers);
     menu.set_icon(&containers, Some(Icon::Layout));
     let inputs = Stack::vertical().content_width(Sizing::Fill);
-    inputs.add(&example_button("Buttons", BUTTONS, &preview, &code, &picked).with_icon(Icon::Button));
-    inputs.add(&example_button("Switches", &[("", switches)], &preview, &code, &picked).with_icon(Icon::Toggle));
-    inputs.add(&example_button("Choices", &[("", choices)], &preview, &code, &picked).with_icon(Icon::Radio));
-    inputs.add(&example_button("Numbers", &[("", numbers)], &preview, &code, &picked).with_icon(Icon::Hash));
-    inputs.add(&example_button("Autocomplete", &[("", autocomplete)], &preview, &code, &picked).with_icon(Icon::Text));
-    inputs.add(&example_button("Loaders", &[("", loaders)], &preview, &code, &picked).with_icon(Icon::Loader));
-    inputs.add(&example_button("Ratings", &[("", ratings)], &preview, &code, &picked).with_icon(Icon::Star));
-    inputs.add(&example_button("Calendar", CALENDARS, &preview, &code, &picked).with_icon(Icon::Calendar));
-    inputs.add(&example_button("Date Picker", DATE_PICKERS, &preview, &code, &picked).with_icon(Icon::Calendar));
+    inputs.add(&example_button("Buttons", buttons_pages::BUTTONS, &preview, &code, &picked).with_icon(Icon::Button));
+    inputs.add(&example_button("Button Groups", buttons_pages::BUTTON_GROUPS, &preview, &code, &picked).with_icon(Icon::Layout));
+    inputs.add(&example_button("Switches", buttons_pages::SWITCHES, &preview, &code, &picked).with_icon(Icon::Toggle));
+    inputs.add(&example_button("Choices", buttons_pages::CHOICES, &preview, &code, &picked).with_icon(Icon::Radio));
+    inputs.add(&example_button("Text Boxes", text_pages::TEXT_BOXES, &preview, &code, &picked).with_icon(Icon::Input));
+    inputs.add(&example_button("Numbers", text_pages::NUMBERS, &preview, &code, &picked).with_icon(Icon::Hash));
+    inputs.add(&example_button("Combo Boxes", text_pages::COMBO_BOXES, &preview, &code, &picked).with_icon(Icon::ChevronDown));
+    inputs.add(&example_button("Autocomplete", text_pages::AUTOCOMPLETES, &preview, &code, &picked).with_icon(Icon::Search));
+    inputs.add(&example_button("Sliders", range_pages::SLIDERS, &preview, &code, &picked).with_icon(Icon::Separator));
+    inputs.add(&example_button("Progress", range_pages::PROGRESS, &preview, &code, &picked).with_icon(Icon::BarSegment));
+    inputs.add(&example_button("Loaders", range_pages::LOADERS, &preview, &code, &picked).with_icon(Icon::Loader));
+    inputs.add(&example_button("Ratings", range_pages::RATINGS, &preview, &code, &picked).with_icon(Icon::Star));
+    inputs.add(&example_button("Calendar", dates_pages::CALENDARS, &preview, &code, &picked).with_icon(Icon::Calendar));
+    inputs.add(&example_button("Date Picker", dates_pages::DATE_PICKERS, &preview, &code, &picked).with_icon(Icon::Calendar));
+    inputs.add(&example_button("Time Picker", dates_pages::TIME_PICKERS, &preview, &code, &picked).with_icon(Icon::Input));
     inputs.add(&example_button("Color Picker", COLOR_PICKERS, &preview, &code, &picked).with_icon(Icon::Input));
-    inputs.add(&example_button("Text Area", TEXT_AREAS, &preview, &code, &picked).with_icon(Icon::Text));
-    inputs.add(&example_button("Code Colors", CODE_COLORS, &preview, &code, &picked).with_icon(Icon::Code));
-    inputs.add(&example_button("Lists", &[("", lists)], &preview, &code, &picked).with_icon(Icon::List));
+    inputs.add(&example_button("Text Area", text_pages::TEXT_AREAS, &preview, &code, &picked).with_icon(Icon::Text));
+    inputs.add(&example_button("Code Colors", text_pages::CODE_COLORS, &preview, &code, &picked).with_icon(Icon::Code));
+    inputs.add(&example_button("Lists", list_pages::LIST_PAGES, &preview, &code, &picked).with_icon(Icon::List));
+    inputs.add(&example_button("Trees", list_pages::TREE_PAGES, &preview, &code, &picked).with_icon(Icon::Folder));
     inputs.add(&example_button("Tables", TABLES, &preview, &code, &picked).with_icon(Icon::Table));
+    inputs.add(&example_button("Data Grid", table_pages::DATA_GRID, &preview, &code, &picked).with_icon(Icon::Table));
     menu.add_section("Inputs", &inputs);
     menu.set_icon(&inputs, Some(Icon::Input));
     let overlays = Stack::vertical().content_width(Sizing::Fill);
-    overlays.add(&example_button("Tooltips", &[("", tooltips)], &preview, &code, &picked).with_icon(Icon::Tooltip));
-    overlays.add(&example_button("Menus", &[("", menus)], &preview, &code, &picked).with_icon(Icon::Menu));
-    overlays.add(&example_button("Dialogs", &[("", dialogs)], &preview, &code, &picked).with_icon(Icon::Dialog));
-    overlays.add(&example_button("Toasts", &[("", toasts)], &preview, &code, &picked).with_icon(Icon::Bell));
+    overlays.add(&example_button("Tooltips", overlay_pages::TOOLTIPS, &preview, &code, &picked).with_icon(Icon::Tooltip));
+    overlays.add(&example_button("Menus", overlay_pages::MENUS, &preview, &code, &picked).with_icon(Icon::Menu));
+    overlays.add(&example_button("Dialogs", overlay_pages::DIALOGS, &preview, &code, &picked).with_icon(Icon::Dialog));
+    overlays.add(&example_button("Toasts", overlay_pages::TOASTS, &preview, &code, &picked).with_icon(Icon::Bell));
+    overlays.add(&example_button("Popovers", overlay_pages::POPOVERS, &preview, &code, &picked).with_icon(Icon::Layers));
+    overlays.add(&example_button("Drawers", overlay_pages::DRAWERS, &preview, &code, &picked).with_icon(Icon::Layout));
     menu.add_section("Overlays", &overlays);
     menu.set_icon(&overlays, Some(Icon::Layers));
     let charts = Stack::vertical().content_width(Sizing::Fill);
@@ -438,99 +466,6 @@ fn example_button(
 
 // ---- examples: each adds its widgets to `panel` and returns its own code ----
 
-fn simple_label(panel: &Panel) -> &'static str {
-    let label = Label::new("Hello, world!");
-    panel.add(&label);
-
-    r#"let label = Label::new("Hello, world!");
-panel.add(&label);"#
-}
-
-const IMAGES: &[Variant] = &[
-    ("Image", image),
-    ("Avatars", avatars),
-];
-
-fn image(panel: &Panel) -> &'static str {
-    let gradient = Image::from_fn(64, 64, |x, y| Color::rgb(((x * 4) << 16 | (y * 4) << 8 | 0xC0) as u32))
-        .width(Sizing::Fixed(160.0))
-        .radius(12.0);
-    panel.add(&gradient);
-
-    r#"let gradient = Image::from_fn(64, 64, |x, y| Color::rgb(((x * 4) << 16 | (y * 4) << 8 | 0xC0) as u32))
-    .width(Sizing::Fixed(160.0))
-    .radius(12.0);
-panel.add(&gradient);"#
-}
-
-/// A 96x96 head-and-shoulders silhouette on `background` (stands in for a photo).
-fn portrait(background: u32, figure: u32) -> Image {
-    Image::from_fn(96, 96, move |x, y| {
-        let (x, y) = (x as f32 + 0.5, y as f32 + 0.5);
-        let head = (x - 48.0).powi(2) + (y - 38.0).powi(2) < 18.0f32.powi(2);
-        let shoulders = (x - 48.0).powi(2) / 34.0f32.powi(2) + (y - 100.0).powi(2) / 38.0f32.powi(2) < 1.0;
-        Color::rgb(if head || shoulders { figure } else { background })
-    })
-    .fit(ImageFit::Cover)
-}
-
-fn avatars(panel: &Panel) -> &'static str {
-    let list = Stack::vertical();
-
-    // Same picture, different sizes: Cover keeps it filling the circle.
-    let sizes = Stack::horizontal();
-    for size in [24.0, 32.0, 48.0, 64.0] {
-        sizes.add(&portrait(0x2E6BD6, 0xA9C8FF).width(Sizing::Fixed(size)).circle());
-    }
-    list.add(&sizes);
-
-    // A ring around each, e.g. the panel color to separate overlapping ones.
-    let people = Stack::horizontal();
-    for (bg, fg) in [(0x8957E5, 0xD9C6FF), (0x2DA44E, 0xB4F0C2), (0xD1612B, 0xFFD2B8)] {
-        people.add(&portrait(bg, fg).width(Sizing::Fixed(48.0)).circle().border(3.0, Color::rgb(0xFFFFFF)));
-    }
-    list.add(&people);
-
-    // Rounded squares, and a "status" badge next to a name.
-    let user = Stack::horizontal();
-    user.add(&portrait(0x3A3F4B, 0xC9CED8).width(Sizing::Fixed(40.0)).radius(8.0));
-    user.add(&Label::new("Ada Lovelace"));
-    user.add(&Badge::dot().kind(BadgeKind::Success));
-    list.add(&user);
-    panel.add_at(&list, 16.0, 16.0);
-
-    r#"// Any picture works; Image::load("ada.png")? for a real one.
-fn portrait(background: u32, figure: u32) -> Image {
-    Image::from_fn(96, 96, move |x, y| {
-        let (x, y) = (x as f32 + 0.5, y as f32 + 0.5);
-        let head = (x - 48.0).powi(2) + (y - 38.0).powi(2) < 18.0f32.powi(2);
-        let shoulders = (x - 48.0).powi(2) / 34.0f32.powi(2) + (y - 100.0).powi(2) / 38.0f32.powi(2) < 1.0;
-        Color::rgb(if head || shoulders { figure } else { background })
-    })
-    .fit(ImageFit::Cover)
-}
-
-let list = Stack::vertical();
-let sizes = Stack::horizontal();
-for size in [24.0, 32.0, 48.0, 64.0] {
-    sizes.add(&portrait(0x2E6BD6, 0xA9C8FF).width(Sizing::Fixed(size)).circle());
-}
-list.add(&sizes);
-
-let people = Stack::horizontal();
-for (bg, fg) in [(0x8957E5, 0xD9C6FF), (0x2DA44E, 0xB4F0C2), (0xD1612B, 0xFFD2B8)] {
-    people.add(&portrait(bg, fg).width(Sizing::Fixed(48.0)).circle().border(3.0, Color::rgb(0xFFFFFF)));
-}
-list.add(&people);
-
-let user = Stack::horizontal();
-user.add(&portrait(0x3A3F4B, 0xC9CED8).width(Sizing::Fixed(40.0)).radius(8.0));
-user.add(&Label::new("Ada Lovelace"));
-user.add(&Badge::dot().kind(BadgeKind::Success));
-list.add(&user);
-panel.add_at(&list, 16.0, 16.0);"#
-}
-
 fn tab_panel(panel: &Panel) -> &'static str {
     let tabs = TabPanel::new()
         .width(Sizing::Fixed(320.0))
@@ -546,143 +481,6 @@ tabs.add_tab("Advanced", &Button::new("Reset everything"));
 tabs.add_tab("About", &Label::new("limitless-ui"));
 panel.add(&tabs);"#
 }
-
-const TEXT_AREAS: &[Variant] = &[
-    ("Code editor", text_area_editor),
-    ("Notes", text_area_notes),
-    ("Read-only log", text_area_log),
-];
-
-fn text_area_editor(panel: &Panel) -> &'static str {
-    let editor = TextArea::new()
-        .syntax(Syntax::rust())
-        .line_numbers(true)
-        .highlight_current_line(true)
-        .auto_close(true)
-        .width(560.0)
-        .rows(14);
-    editor.set_text(
-        "fn main() {\n    let names = [\"Ada\", \"Grace\", \"Linus\"];\n    for name in names {\n        greet(name);\n    }\n}\n\nfn greet(name: &str) {\n    println!(\"Hello, {name}!\");\n}\n",
-    );
-    let status = Label::new("Ln 1, Col 1");
-    let s = status.clone();
-    editor.on_select(move |e| {
-        let (line, col) = e.caret_position();
-        let selected = e.selected_text().chars().count();
-        let extra = if selected > 0 { format!(" ({selected} selected)") } else { String::new() };
-        s.set_text(format!("Ln {line}, Col {col}{extra}"));
-    });
-
-    // Toolbar: undo/redo and find.
-    let bar = Stack::horizontal().content_align(Align::Center);
-    let undo = Button::new("").with_icon(Icon::ChevronLeft);
-    let redo = Button::new("").with_icon(Icon::ChevronRight);
-    Tooltip::attach(&undo, "Undo (Ctrl+Z)");
-    Tooltip::attach(&redo, "Redo (Ctrl+Y)");
-    let e = editor.clone();
-    undo.on_click(move |_| { e.undo(); });
-    let e = editor.clone();
-    redo.on_click(move |_| { e.redo(); });
-    let find = TextBox::new().placeholder("Find").width(160.0);
-    let next = Button::new("Next");
-    let (e, f) = (editor.clone(), find.clone());
-    next.on_click(move |_| {
-        if !e.find_next(&f.text(), false) {
-            Toast::new(format!("No \"{}\" found", f.text())).kind(ToastKind::Warning).show(&e.window());
-        }
-    });
-    for w in [&undo as &dyn Widget, &redo, &find, &next, &status] {
-        bar.add(w);
-    }
-    let list = Stack::vertical();
-    list.add(&bar);
-    list.add(&editor);
-    list.add(&Label::new("Try: Ctrl+arrows, Shift+select, Alt+Up/Down, Tab on lines, double/triple click."));
-    panel.add_at(&list, 16.0, 16.0);
-
-    r#"let editor = TextArea::new()
-    .syntax(Syntax::rust())
-    .line_numbers(true)
-    .highlight_current_line(true)
-    .auto_close(true) // (), [], {}, "" close themselves
-    .width(560.0)
-    .rows(14);
-editor.set_text("fn main() {\n    ...\n}\n");
-
-// Caret position for a status bar.
-let status = Label::new("Ln 1, Col 1");
-editor.on_select(move |e| {
-    let (line, col) = e.caret_position();
-    status.set_text(format!("Ln {line}, Col {col}"));
-});
-
-// Undo/redo and find from buttons (also Ctrl+Z / Ctrl+Y).
-undo.on_click(move |_| { editor.undo(); });
-next.on_click(move |_| { editor.find_next(&find.text(), false); });"#
-}
-
-fn text_area_notes(panel: &Panel) -> &'static str {
-    const MAX: usize = 200;
-    let notes = TextArea::new().placeholder("Write a note...").max_length(MAX).width(360.0).rows(6);
-    let count = Label::new(format!("0 / {MAX}"));
-    let c = count.clone();
-    notes.on_change(move |n| c.set_text(format!("{} / {MAX}", n.text().chars().count())));
-    let clear = Button::new("Clear");
-    let n = notes.clone();
-    clear.on_click(move |_| n.clear()); // undoable with Ctrl+Z
-    let row = Stack::horizontal().content_align(Align::Center);
-    row.add(&count);
-    row.add(&clear);
-    let list = Stack::vertical();
-    list.add(&notes);
-    list.add(&row);
-    panel.add_at(&list, 16.0, 16.0);
-
-    r#"const MAX: usize = 200;
-let notes = TextArea::new()
-    .placeholder("Write a note...")
-    .max_length(MAX) // typing and pasting stop here
-    .width(360.0)
-    .rows(6);
-let count = Label::new(format!("0 / {MAX}"));
-notes.on_change(move |n| count.set_text(format!("{} / {MAX}", n.text().chars().count())));
-let clear = Button::new("Clear");
-clear.on_click(move |_| notes.clear()); // undoable with Ctrl+Z"#
-}
-
-fn text_area_log(panel: &Panel) -> &'static str {
-    let log = TextArea::new().read_only(true).line_numbers(true).width(520.0).rows(8);
-    log.set_text("[09:00:01] server started on :8080\n[09:00:02] connected to database\n[09:00:05] GET /health 200");
-    log.scroll_to_end(); // then `append` keeps the newest line in view
-    let add = Button::new("Add line");
-    let l = log.clone();
-    let n = std::cell::Cell::new(0);
-    add.on_click(move |_| {
-        n.set(n.get() + 1);
-        l.append(&format!("\n[09:01:{:02}] GET /api/items?page={} 200", n.get(), n.get()));
-    });
-    let list = Stack::vertical();
-    list.add(&log);
-    list.add(&add);
-    list.add(&Label::new("Select and Ctrl+C to copy; it can't be edited."));
-    panel.add_at(&list, 16.0, 16.0);
-
-    r#"// Selectable and copyable, but not editable by the user.
-let log = TextArea::new().read_only(true).line_numbers(true).width(520.0).rows(8);
-log.set_text("[09:00:01] server started on :8080\n...");
-add.on_click(move |_| {
-    // Keeps the newest line in view while the caret is at the end.
-    log.append("\n[09:01:01] GET /api/items 200");
-});"#
-}
-
-const ACCORDIONS: &[Variant] = &[
-    ("Basic", accordion_basic),
-    ("One at a time", accordion_single),
-    ("Collapsible", accordion_collapsible),
-    ("Nested", accordion_nested),
-    ("Drag & drop", accordion_drag),
-];
 
 fn accordion_drag(panel: &Panel) -> &'static str {
     let row = Stack::horizontal().spacing(16.0);
@@ -838,302 +636,6 @@ accordion.add_section("demos", &demos);
 
 accordion.set_open(&src, true);
 panel.add_at(&accordion, 16.0, 16.0);"#
-}
-
-const BUTTONS: &[Variant] = &[
-    ("Click", button_click),
-    ("Toggle", button_toggle),
-    ("Icons", button_icons),
-];
-
-fn button_click(panel: &Panel) -> &'static str {
-    let count = std::cell::Cell::new(0);
-    let button = Button::new("Click me");
-    button.on_click(move |b| {
-        count.set(count.get() + 1);
-        b.set_text(format!("Clicked {} times", count.get()));
-    });
-    panel.add_at(&button, 16.0, 16.0);
-
-    r#"let count = std::cell::Cell::new(0);
-let button = Button::new("Click me");
-button.on_click(move |b| {
-    count.set(count.get() + 1);
-    b.set_text(format!("Clicked {} times", count.get()));
-});
-panel.add_at(&button, 16.0, 16.0);"#
-}
-
-fn button_toggle(panel: &Panel) -> &'static str {
-    // Each click flips it on or off; it looks raised only while on.
-    let row = Stack::horizontal();
-    let status = Label::new("Bold: off");
-    let bold = Button::new("Bold").toggle(true);
-    let shown = status.clone();
-    bold.on_click(move |b| {
-        shown.set_text(if b.is_on() { "Bold: on" } else { "Bold: off" });
-    });
-    row.add(&bold);
-    row.add(&Button::new("Italic").toggle(true));
-    let underline = Button::new("Underline").toggle(true);
-    underline.set_on(true);
-    row.add(&underline);
-    row.add(&status);
-    panel.add_at(&row, 16.0, 16.0);
-
-    r#"// Each click flips it on or off; it looks raised only while on.
-let row = Stack::horizontal();
-let status = Label::new("Bold: off");
-let bold = Button::new("Bold").toggle(true);
-let shown = status.clone();
-bold.on_click(move |b| {
-    shown.set_text(if b.is_on() { "Bold: on" } else { "Bold: off" });
-});
-row.add(&bold);
-row.add(&Button::new("Italic").toggle(true));
-let underline = Button::new("Underline").toggle(true);
-underline.set_on(true);
-row.add(&underline);
-row.add(&status);
-panel.add_at(&row, 16.0, 16.0);"#
-}
-
-fn button_icons(panel: &Panel) -> &'static str {
-    let row = Stack::horizontal();
-    row.add(&Button::new("Left").with_icon(Icon::Sun));
-    row.add(&Button::new("Right").with_icon(Icon::Moon).icon_position(IconPosition::Right));
-    row.add(&Button::new("Top").with_icon(Icon::Info).icon_position(IconPosition::Top));
-    row.add(&Button::new("Bottom").with_icon(Icon::Info).icon_position(IconPosition::Bottom));
-    row.add(&Button::new("").with_icon(Icon::Menu)); // icon only
-    panel.add_at(&row, 16.0, 16.0);
-
-    r#"let row = Stack::horizontal();
-row.add(&Button::new("Left").with_icon(Icon::Sun));
-row.add(&Button::new("Right").with_icon(Icon::Moon).icon_position(IconPosition::Right));
-row.add(&Button::new("Top").with_icon(Icon::Info).icon_position(IconPosition::Top));
-row.add(&Button::new("Bottom").with_icon(Icon::Info).icon_position(IconPosition::Bottom));
-row.add(&Button::new("").with_icon(Icon::Menu)); // icon only
-panel.add_at(&row, 16.0, 16.0);"#
-}
-
-fn switches(panel: &Panel) -> &'static str {
-    let list = Stack::vertical();
-    list.add(&Switch::new("Notifications"));
-    list.add(&Switch::new("").sides(Icon::Sun, Icon::Moon));
-    list.add(&Switch::new("").sides("Off", "On").on(true));
-    list.add(&Switch::new("View").sides("List", "Grid"));
-    list.add(&Switch::new("Night mode").knob_icons(Icon::Sun, Icon::Moon));
-    panel.add_at(&list, 16.0, 16.0);
-
-    r#"let list = Stack::vertical();
-list.add(&Switch::new("Notifications"));
-list.add(&Switch::new("").sides(Icon::Sun, Icon::Moon));
-list.add(&Switch::new("").sides("Off", "On").on(true));
-list.add(&Switch::new("View").sides("List", "Grid"));
-list.add(&Switch::new("Night mode").knob_icons(Icon::Sun, Icon::Moon));
-panel.add_at(&list, 16.0, 16.0);"#
-}
-
-fn scroll_view(panel: &Panel) -> &'static str {
-    let list = Stack::vertical();
-    for i in 1..=50 {
-        list.add(&Label::new(format!("Line {i}")));
-    }
-    let view = ScrollView::new(&list).width(Sizing::Fixed(220.0)).height(Sizing::Fixed(240.0));
-    panel.add_at(&view, 16.0, 16.0);
-
-    r#"let list = Stack::vertical();
-for i in 1..=50 {
-    list.add(&Label::new(format!("Line {i}")));
-}
-let view = ScrollView::new(&list).width(Sizing::Fixed(220.0)).height(Sizing::Fixed(240.0));
-panel.add_at(&view, 16.0, 16.0);"#
-}
-
-fn badges(panel: &Panel) -> &'static str {
-    let list = Stack::vertical();
-    let solid = Stack::horizontal();
-    let subtle = Stack::horizontal();
-    for kind in [BadgeKind::Neutral, BadgeKind::Accent, BadgeKind::Success, BadgeKind::Warning, BadgeKind::Error] {
-        solid.add(&Badge::new(format!("{kind:?}")).kind(kind));
-        subtle.add(&Badge::new(format!("{kind:?}")).kind(kind).subtle(true));
-    }
-    list.add(&solid);
-    list.add(&subtle);
-
-    let counts = Stack::horizontal().content_align(Align::Center);
-    let unread = Badge::count(3).kind(BadgeKind::Error);
-    let more = Button::new("Add 40");
-    let other = unread.clone();
-    more.on_click(move |_| other.set_count(other.get_count().unwrap_or(0) + 40));
-    counts.add(&Label::new("Inbox"));
-    counts.add(&unread);
-    counts.add(&more);
-    list.add(&counts);
-
-    let status = Stack::horizontal().content_align(Align::Center);
-    status.add(&Badge::dot().kind(BadgeKind::Success));
-    status.add(&Label::new("Online"));
-    status.add(&Badge::new("Custom").color(Color::rgb(0x8957E5)));
-    list.add(&status);
-
-    // Badges attached to other widgets sit on their top-right corner.
-    let attached = Stack::horizontal().content_align(Align::Center);
-    let bell = Button::new("").with_icon(Icon::Bell);
-    let alerts = Badge::count(7).kind(BadgeKind::Error);
-    alerts.attach(&bell);
-    let clear = alerts.clone();
-    bell.on_click(move |_| clear.set_count(0));
-    let save = Button::new("Save");
-    Badge::dot().kind(BadgeKind::Warning).attach(&save);
-    let beta = Label::new("Reports");
-    Badge::new("Beta").kind(BadgeKind::Accent).attach(&beta);
-    attached.add(&bell);
-    attached.add(&save);
-    attached.add(&beta);
-    list.add(&attached);
-    panel.add_at(&list, 16.0, 16.0);
-
-    r#"let list = Stack::vertical();
-let solid = Stack::horizontal();
-let subtle = Stack::horizontal();
-for kind in [BadgeKind::Neutral, BadgeKind::Accent, BadgeKind::Success, BadgeKind::Warning, BadgeKind::Error] {
-    solid.add(&Badge::new(format!("{kind:?}")).kind(kind));
-    subtle.add(&Badge::new(format!("{kind:?}")).kind(kind).subtle(true));
-}
-list.add(&solid);
-list.add(&subtle);
-
-let counts = Stack::horizontal();
-let unread = Badge::count(3).kind(BadgeKind::Error);
-let more = Button::new("Add 40");
-let other = unread.clone();
-more.on_click(move |_| other.set_count(other.get_count().unwrap_or(0) + 40));
-counts.add(&Label::new("Inbox"));
-counts.add(&unread);
-counts.add(&more);
-list.add(&counts);
-
-let status = Stack::horizontal();
-status.add(&Badge::dot().kind(BadgeKind::Success));
-status.add(&Label::new("Online"));
-status.add(&Badge::new("Custom").color(Color::rgb(0x8957E5)));
-list.add(&status);
-
-// Badges attached to other widgets sit on their top-right corner.
-let attached = Stack::horizontal();
-let bell = Button::new("").with_icon(Icon::Bell);
-let alerts = Badge::count(7).kind(BadgeKind::Error);
-alerts.attach(&bell);
-let clear = alerts.clone();
-bell.on_click(move |_| clear.set_count(0));
-let save = Button::new("Save");
-Badge::dot().kind(BadgeKind::Warning).attach(&save);
-let beta = Label::new("Reports");
-Badge::new("Beta").kind(BadgeKind::Accent).attach(&beta);
-attached.add(&bell);
-attached.add(&save);
-attached.add(&beta);
-list.add(&attached);
-panel.add_at(&list, 16.0, 16.0);"#
-}
-
-fn alerts(panel: &Panel) -> &'static str {
-    let list = Stack::vertical().width(Sizing::Fixed(420.0)).content_width(Sizing::Fill);
-    list.add(&Alert::new("A new version is available."));
-    list.add(&Alert::new("Your changes were saved.").kind(AlertKind::Success));
-    list.add(
-        &Alert::new("Your trial ends in 3 days. Upgrade to keep your projects and settings.")
-            .title("Heads up")
-            .kind(AlertKind::Warning),
-    );
-    let error = Alert::new("Could not reach the server. Check your connection and try again.")
-        .title("Connection lost")
-        .kind(AlertKind::Error)
-        .closable(true);
-    let again = Button::new("Show again");
-    again.set_visible(false);
-    let (a, e) = (again.clone(), error.clone());
-    error.on_close(move |_| a.set_visible(true));
-    again.on_click(move |b| {
-        e.set_visible(true);
-        b.set_visible(false);
-    });
-    list.add(&error);
-    list.add(&again);
-    panel.add_at(&list, 16.0, 16.0);
-
-    r#"let list = Stack::vertical().width(Sizing::Fixed(420.0)).content_width(Sizing::Fill);
-list.add(&Alert::new("A new version is available."));
-list.add(&Alert::new("Your changes were saved.").kind(AlertKind::Success));
-list.add(
-    &Alert::new("Your trial ends in 3 days. Upgrade to keep your projects and settings.")
-        .title("Heads up")
-        .kind(AlertKind::Warning),
-);
-let error = Alert::new("Could not reach the server. Check your connection and try again.")
-    .title("Connection lost")
-    .kind(AlertKind::Error)
-    .closable(true);
-let again = Button::new("Show again");
-again.set_visible(false);
-let (a, e) = (again.clone(), error.clone());
-error.on_close(move |_| a.set_visible(true));
-again.on_click(move |b| {
-    e.set_visible(true);
-    b.set_visible(false);
-});
-list.add(&error);
-list.add(&again);
-panel.add_at(&list, 16.0, 16.0);"#
-}
-
-fn separators(panel: &Panel) -> &'static str {
-    let row = Stack::horizontal();
-    let list = Stack::vertical();
-    list.add(&Label::new("Above"));
-    list.add(&Separator::horizontal().length(200.0));
-    list.add(&Label::new("Below"));
-    row.add(&list);
-    row.add(&Separator::vertical().length(80.0));
-    row.add(&Label::new("Beside"));
-    panel.add_at(&row, 16.0, 16.0);
-
-    r#"let row = Stack::horizontal();
-let list = Stack::vertical();
-list.add(&Label::new("Above"));
-list.add(&Separator::horizontal().length(200.0));
-list.add(&Label::new("Below"));
-row.add(&list);
-row.add(&Separator::vertical().length(80.0));
-row.add(&Label::new("Beside"));
-panel.add_at(&row, 16.0, 16.0);"#
-}
-
-fn choices(panel: &Panel) -> &'static str {
-    let list = Stack::vertical();
-    list.add(&CheckBox::new("Remember me").checked(true));
-    list.add(&CheckBox::new("Send reports"));
-    let partial = CheckBox::new("Some files");
-    partial.set_indeterminate(true);
-    list.add(&partial);
-    list.add(&RadioGroup::horizontal(["Small", "Medium", "Large"]).selected(1));
-    let size = RadioGroup::vertical(["Light", "Dark", "System"]).selected(2);
-    size.on_change(|group, _| println!("theme: {:?}", group.selected_text()));
-    list.add(&size);
-    panel.add_at(&list, 16.0, 16.0);
-
-    r#"let list = Stack::vertical();
-list.add(&CheckBox::new("Remember me").checked(true));
-list.add(&CheckBox::new("Send reports"));
-let partial = CheckBox::new("Some files");
-partial.set_indeterminate(true);
-list.add(&partial);
-list.add(&RadioGroup::horizontal(["Small", "Medium", "Large"]).selected(1));
-let size = RadioGroup::vertical(["Light", "Dark", "System"]).selected(2);
-size.on_change(|group, _| println!("theme: {:?}", group.selected_text()));
-list.add(&size);
-panel.add_at(&list, 16.0, 16.0);"#
 }
 
 fn tooltips(panel: &Panel) -> &'static str {
@@ -1394,150 +896,6 @@ list.add(&scale);
 panel.add_at(&list, 16.0, 16.0);"#
 }
 
-fn autocomplete(panel: &Panel) -> &'static str {
-    let list = Stack::vertical();
-    let fruit = AutoComplete::new([
-        "Apple", "Apricot", "Avocado", "Banana", "Blackberry", "Blueberry", "Cherry", "Coconut",
-        "Grape", "Grapefruit", "Kiwi", "Lemon", "Lime", "Mango", "Orange", "Papaya", "Peach",
-        "Pear", "Pineapple", "Plum", "Raspberry", "Strawberry", "Watermelon",
-    ])
-    .placeholder("Type a fruit");
-    let status = Label::new("Nothing picked yet");
-    let s = status.clone();
-    fruit.on_pick(move |_, picked| s.set_text(format!("Picked {picked}")));
-    list.add(&fruit);
-    list.add(&status);
-    panel.add_at(&list, 16.0, 16.0);
-
-    r#"let list = Stack::vertical();
-let fruit = AutoComplete::new([
-    "Apple", "Apricot", "Avocado", "Banana", "Blackberry", "Blueberry", "Cherry", "Coconut",
-    "Grape", "Grapefruit", "Kiwi", "Lemon", "Lime", "Mango", "Orange", "Papaya", "Peach",
-    "Pear", "Pineapple", "Plum", "Raspberry", "Strawberry", "Watermelon",
-])
-.placeholder("Type a fruit");
-let status = Label::new("Nothing picked yet");
-let s = status.clone();
-fruit.on_pick(move |_, picked| s.set_text(format!("Picked {picked}")));
-list.add(&fruit);
-list.add(&status);
-panel.add_at(&list, 16.0, 16.0);"#
-}
-
-fn numbers(panel: &Panel) -> &'static str {
-    let list = Stack::vertical();
-    let slider = Slider::new(0.0, 100.0).step(5.0).value(40.0);
-    let number = NumberBox::new().range(0.0, 100.0).step(5.0).value(40.0);
-    let progress = ProgressBar::new().value(0.4);
-    let (n, p) = (number.clone(), progress.clone());
-    slider.on_change(move |_, v| {
-        n.set_value(v);
-        p.set_value(v as f32 / 100.0);
-    });
-    let s = slider.clone();
-    number.on_change(move |_, v| s.set_value(v));
-    for w in [&slider as &dyn Widget, &number, &progress, &ProgressBar::new().indeterminate(true)] {
-        list.add(w);
-    }
-    panel.add_at(&list, 16.0, 16.0);
-
-    r#"let list = Stack::vertical();
-let slider = Slider::new(0.0, 100.0).step(5.0).value(40.0);
-let number = NumberBox::new().range(0.0, 100.0).step(5.0).value(40.0);
-let progress = ProgressBar::new().value(0.4);
-let (n, p) = (number.clone(), progress.clone());
-slider.on_change(move |_, v| {
-    n.set_value(v);
-    p.set_value(v as f32 / 100.0);
-});
-let s = slider.clone();
-number.on_change(move |_, v| s.set_value(v));
-for w in [&slider as &dyn Widget, &number, &progress, &ProgressBar::new().indeterminate(true)] {
-    list.add(w);
-}
-panel.add_at(&list, 16.0, 16.0);"#
-}
-
-fn loaders(panel: &Panel) -> &'static str {
-    let list = Stack::vertical().spacing(16.0);
-    let row = Stack::horizontal().spacing(24.0);
-    for kind in [LoaderKind::Spinner, LoaderKind::Dots, LoaderKind::Bars, LoaderKind::Pulse] {
-        row.add(&Loader::new().kind(kind));
-    }
-    list.add(&row);
-    list.add(&Loader::new().size(16.0).label("Loading..."));
-    list.add(&Loader::new().kind(LoaderKind::Dots).size(12.0).speed(1.5).color(Color::rgb(0x3FB950)));
-    let busy = Loader::new().kind(LoaderKind::Bars).label("Syncing");
-    let toggle = Button::new("Stop");
-    let b = busy.clone();
-    toggle.on_click(move |this| {
-        if b.is_running() {
-            b.stop();
-            this.set_text("Start");
-        } else {
-            b.start();
-            this.set_text("Stop");
-        }
-    });
-    list.add(&busy);
-    list.add(&toggle);
-    panel.add_at(&list, 16.0, 16.0);
-
-    r#"let list = Stack::vertical().spacing(16.0);
-let row = Stack::horizontal().spacing(24.0);
-for kind in [LoaderKind::Spinner, LoaderKind::Dots, LoaderKind::Bars, LoaderKind::Pulse] {
-    row.add(&Loader::new().kind(kind));
-}
-list.add(&row);
-list.add(&Loader::new().size(16.0).label("Loading..."));
-list.add(&Loader::new().kind(LoaderKind::Dots).size(12.0).speed(1.5).color(Color::rgb(0x3FB950)));
-let busy = Loader::new().kind(LoaderKind::Bars).label("Syncing");
-let toggle = Button::new("Stop");
-let b = busy.clone();
-toggle.on_click(move |this| {
-    if b.is_running() {
-        b.stop();
-        this.set_text("Start");
-    } else {
-        b.start();
-        this.set_text("Stop");
-    }
-});
-list.add(&busy);
-list.add(&toggle);
-panel.add_at(&list, 16.0, 16.0);"#
-}
-
-fn ratings(panel: &Panel) -> &'static str {
-    let list = Stack::vertical();
-    let rating = Rating::new().half(true).value(3.5);
-    let label = Label::new("3.5 of 5");
-    let l = label.clone();
-    rating.on_change(move |r, v| l.set_text(format!("{v} of {}", r.star_count())));
-    list.add(&rating);
-    list.add(&label);
-    list.add(&Rating::new().count(10).star_size(16.0).value(7.0));
-    list.add(&Rating::new().read_only(true).value(3.7).color(Color::rgb(0xF5B428)));
-    panel.add_at(&list, 16.0, 16.0);
-
-    r#"let list = Stack::vertical();
-let rating = Rating::new().half(true).value(3.5);
-let label = Label::new("3.5 of 5");
-let l = label.clone();
-rating.on_change(move |r, v| l.set_text(format!("{v} of {}", r.star_count())));
-list.add(&rating);
-list.add(&label);
-list.add(&Rating::new().count(10).star_size(16.0).value(7.0));
-list.add(&Rating::new().read_only(true).value(3.7).color(Color::rgb(0xF5B428)));
-panel.add_at(&list, 16.0, 16.0);"#
-}
-
-const CALENDARS: &[Variant] = &[
-    ("Basic", calendar_basic),
-    ("Range", calendar_range),
-    ("Limits", calendar_bounds),
-];
-
 fn calendar_basic(panel: &Panel) -> &'static str {
     let list = Stack::vertical();
     let picked = Label::new("Pick a day");
@@ -1597,8 +955,6 @@ let calendar = Calendar::new()
     .bounds(Date::today(), Date::today().add_days(60));
 panel.add_at(&calendar, 16.0, 16.0);"#
 }
-
-const DATE_PICKERS: &[Variant] = &[("Date", date_picker), ("Range", date_range_picker)];
 
 fn date_picker(panel: &Panel) -> &'static str {
     let list = Stack::vertical();
@@ -1698,24 +1054,6 @@ let picker = ColorPicker::new()
     .color(Color::rgba(0x8B5CF6, 0xC0))
     .swatches([0x0F172A, 0x334155, 0x64748B, 0xCBD5E1, 0xF8FAFC].map(Color::rgb));
 panel.add_at(&picker, 16.0, 16.0);"#
-}
-
-fn lists(panel: &Panel) -> &'static str {
-    let row = Stack::horizontal();
-    let items = (1..=1000).map(|i| format!("Item {i}"));
-    row.add(&ListView::new(items).selection_mode(SelectionMode::Multiple).width(Sizing::Fixed(160.0)).height(Sizing::Fixed(240.0)));
-    let tree = TreeView::new().width(Sizing::Fixed(180.0)).height(Sizing::Fixed(240.0));
-    tree.add(TreeItem::new("src").expanded(true).child(TreeItem::new("ui").children(["widget.rs", "theme.rs"])).child("lib.rs"));
-    row.add(&tree);
-    panel.add_at(&row, 16.0, 16.0);
-
-    r#"let row = Stack::horizontal();
-let items = (1..=1000).map(|i| format!("Item {i}"));
-row.add(&ListView::new(items).selection_mode(SelectionMode::Multiple).width(Sizing::Fixed(160.0)).height(Sizing::Fixed(240.0)));
-let tree = TreeView::new().width(Sizing::Fixed(180.0)).height(Sizing::Fixed(240.0));
-tree.add(TreeItem::new("src").expanded(true).child(TreeItem::new("ui").children(["widget.rs", "theme.rs"])).child("lib.rs"));
-row.add(&tree);
-panel.add_at(&row, 16.0, 16.0);"#
 }
 
 const TABLES: &[Variant] = &[
@@ -2431,104 +1769,6 @@ open.on_click(|_| {
     show(window);
 });
 panel.add_at(&open, 16.0, 16.0);"#
-}
-
-fn code_blocks(panel: &Panel) -> &'static str {
-    let sample = "use std::collections::HashMap;\n\nfn count_words(text: &str) -> HashMap<&str, usize> {\n    let mut counts = HashMap::new();\n    for word in text.split_whitespace() {\n        *counts.entry(word).or_insert(0) += 1;\n    }\n    counts\n}\n\nfn main() {\n    let counts = count_words(\"the cat and the hat\");\n    println!(\"{counts:?}\");\n}";
-    let block = CodeBlock::new(sample)
-        .syntax(Syntax::rust())
-        .title("words.rs")
-        .highlight_lines(&[6])
-        .max_rows(9)
-        .width(460.0);
-    block.on_copy(|_, code| println!("copied {} bytes", code.len()));
-    panel.add_at(&block, 16.0, 16.0);
-
-    let plain = CodeBlock::new("$ cargo run --release\n   Compiling words v0.1.0\n    Finished release in 1.2s")
-        .line_numbers(false);
-    plain.on_copy(|_, code| println!("copied {} bytes", code.len()));
-    panel.add_at(&plain, 16.0, 330.0);
-
-    r##"let block = CodeBlock::new(sample)
-    .syntax(Syntax::rust())
-    .title("words.rs")
-    .highlight_lines(&[6])
-    .max_rows(9)          // scrolls past 9 lines
-    .width(460.0);
-block.on_copy(|_, code| println!("copied {} bytes", code.len()));
-panel.add_at(&block, 16.0, 16.0);
-
-// No title: the copy button shows over the code on hover.
-let plain = CodeBlock::new("$ cargo run --release\n...").line_numbers(false);
-plain.on_copy(|_, code| println!("copied {} bytes", code.len()));
-panel.add_at(&plain, 16.0, 330.0);"##
-}
-
-const CODE_COLORS: &[Variant] = &[
-    ("Rust", colors_rust),
-    ("C#", colors_csharp),
-    ("JavaScript", colors_javascript),
-    ("Python", colors_python),
-    ("Custom", colors_custom),
-];
-
-/// Adds a code editor showing `sample` in `syntax`'s colors.
-fn show_code(panel: &Panel, syntax: Syntax, sample: &str) {
-    let editor = TextArea::new().width(420.0).rows(7).syntax(syntax);
-    editor.set_text(sample);
-    panel.add_at(&editor, 16.0, 16.0);
-}
-
-fn colors_rust(panel: &Panel) -> &'static str {
-    show_code(panel, Syntax::rust(), "// Rust\nfn main() {\n    let n: i32 = 42;\n    println!(\"{n}\");\n}");
-
-    r##"let editor = TextArea::new().width(420.0).rows(7).syntax(Syntax::rust());
-editor.set_text("// Rust\nfn main() {\n    let n: i32 = 42;\n    println!(\"{n}\");\n}");
-panel.add_at(&editor, 16.0, 16.0);"##
-}
-
-fn colors_csharp(panel: &Panel) -> &'static str {
-    show_code(panel, Syntax::csharp(), "// C#\npublic class Hello {\n    static void Main() {\n        Console.WriteLine(\"Hi\");\n    }\n}");
-
-    r##"let editor = TextArea::new().width(420.0).rows(7).syntax(Syntax::csharp());
-editor.set_text("// C#\npublic class Hello {\n    static void Main() {\n        Console.WriteLine(\"Hi\");\n    }\n}");
-panel.add_at(&editor, 16.0, 16.0);"##
-}
-
-fn colors_javascript(panel: &Panel) -> &'static str {
-    show_code(panel, Syntax::javascript(), "/* JS */\nconst greet = (name) => {\n    return `Hello, ${name}`;\n};\nconsole.log(greet('world'), 3.14);");
-
-    r##"let editor = TextArea::new().width(420.0).rows(7).syntax(Syntax::javascript());
-editor.set_text("/* JS */\nconst greet = (name) => {\n    return `Hello, ${name}`;\n};\nconsole.log(greet('world'), 3.14);");
-panel.add_at(&editor, 16.0, 16.0);"##
-}
-
-fn colors_python(panel: &Panel) -> &'static str {
-    show_code(panel, Syntax::python(), "# Python\ndef greet(name: str) -> None:\n    print(f\"Hello, {name}\")\n\ngreet('world')");
-
-    r##"let editor = TextArea::new().width(420.0).rows(7).syntax(Syntax::python());
-editor.set_text("# Python\ndef greet(name: str) -> None:\n    print(f\"Hello, {name}\")\n\ngreet('world')");
-panel.add_at(&editor, 16.0, 16.0);"##
-}
-
-fn colors_custom(panel: &Panel) -> &'static str {
-    let lua = Syntax::new("Lua")
-        .keywords(&["local", "function", "end", "return"])
-        .line_comment("--")
-        .string('"');
-    show_code(panel, lua, "-- Lua\nlocal function greet(name)\n    return \"Hello, \" .. name\nend");
-
-    r##"// Describe any other language:
-let lua = Syntax::new("Lua")
-    .keywords(&["local", "function", "end", "return"])
-    .line_comment("--")
-    .string('"');
-let editor = TextArea::new().width(420.0).rows(7).syntax(lua);
-editor.set_text("-- Lua\nlocal function greet(name)\n    return \"Hello, \" .. name\nend");
-panel.add_at(&editor, 16.0, 16.0);
-
-// Switch language at any time:
-editor.set_syntax(Some(Syntax::rust()));"##
 }
 
 /// A 64x64 blue disc with a lighter ring, drawn by hand (no image files).

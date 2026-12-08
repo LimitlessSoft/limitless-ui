@@ -13,6 +13,9 @@
 //! ```
 //!
 //! Colors come from `Theme::syntax`, so they follow the light/dark theme.
+//!
+//! Presets: Rust, C, C#, JavaScript, Python, Go, SQL, JSON, TOML and shell.
+//! `Syntax::for_extension("py")` and `Syntax::by_name("go")` find one.
 
 use std::ops::Range;
 
@@ -96,6 +99,8 @@ pub struct Syntax {
     capitalized_types: bool,
     /// A character after an identifier that makes it a call, like Rust's `!`.
     macro_suffix: Option<char>,
+    /// Keywords and types match in any case (SQL's `select` and `SELECT`).
+    ignore_case: bool,
 }
 
 impl Syntax {
@@ -154,6 +159,12 @@ impl Syntax {
     /// Treat `Capitalized` identifiers as types.
     pub fn capitalized_types(mut self, on: bool) -> Self {
         self.capitalized_types = on;
+        self
+    }
+
+    /// Match keywords and types in any case, as in SQL (default false).
+    pub fn ignore_case(mut self, on: bool) -> Self {
+        self.ignore_case = on;
         self
     }
 
@@ -260,6 +271,123 @@ impl Syntax {
             .capitalized_types(true)
     }
 
+    pub fn go() -> Self {
+        Syntax::new("Go")
+            .keywords(&[
+                "break", "case", "chan", "const", "continue", "default", "defer", "else",
+                "fallthrough", "for", "func", "go", "goto", "if", "import", "interface", "map",
+                "package", "range", "return", "select", "struct", "switch", "type", "var", "nil",
+                "true", "false", "iota",
+            ])
+            .types(&[
+                "bool", "byte", "complex64", "complex128", "error", "float32", "float64", "int",
+                "int8", "int16", "int32", "int64", "rune", "string", "uint", "uint8", "uint16",
+                "uint32", "uint64", "uintptr", "any",
+            ])
+            .line_comment("//")
+            .block_comment("/*", "*/")
+            .string('"')
+            .multiline_string('`')
+            .char_literal('\'')
+    }
+
+    /// SQL, with keywords in any case.
+    pub fn sql() -> Self {
+        Syntax::new("SQL")
+            .keywords(&[
+                "select", "from", "where", "and", "or", "not", "insert", "into", "values",
+                "update", "set", "delete", "create", "table", "drop", "alter", "add", "index",
+                "on", "join", "left", "right", "inner", "outer", "group", "by", "order", "asc",
+                "desc", "having", "limit", "offset", "as", "distinct", "union", "all", "null",
+                "is", "in", "like", "between", "case", "when", "then", "else", "end", "primary",
+                "key", "foreign", "references", "default", "true", "false", "exists",
+            ])
+            .types(&[
+                "int", "integer", "bigint", "smallint", "real", "float", "double", "decimal",
+                "numeric", "text", "varchar", "char", "boolean", "date", "time", "timestamp",
+                "blob",
+            ])
+            .line_comment("--")
+            .block_comment("/*", "*/")
+            .string('\'')
+            .string('"')
+            .ignore_case(true)
+    }
+
+    pub fn json() -> Self {
+        Syntax::new("JSON").keywords(&["true", "false", "null"]).string('"')
+    }
+
+    pub fn toml() -> Self {
+        Syntax::new("TOML")
+            .keywords(&["true", "false"])
+            .line_comment("#")
+            .multiline_string('"')
+            .string('\'')
+    }
+
+    /// Shell scripts (sh, bash).
+    pub fn shell() -> Self {
+        Syntax::new("Shell")
+            .keywords(&[
+                "if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "case",
+                "esac", "in", "function", "return", "local", "export", "echo", "exit", "set",
+                "unset", "source", "true", "false",
+            ])
+            .line_comment("#")
+            .multiline_string('"')
+            .multiline_string('\'')
+    }
+
+    /// Every preset, in the order they are listed in the module docs.
+    pub fn presets() -> Vec<Syntax> {
+        vec![
+            Syntax::rust(),
+            Syntax::c(),
+            Syntax::csharp(),
+            Syntax::javascript(),
+            Syntax::python(),
+            Syntax::go(),
+            Syntax::sql(),
+            Syntax::json(),
+            Syntax::toml(),
+            Syntax::shell(),
+        ]
+    }
+
+    /// The preset named `name`, ignoring case (`"rust"`, `"C#"`, `"sql"`).
+    pub fn by_name(name: &str) -> Option<Syntax> {
+        Syntax::presets().into_iter().find(|s| s.name.eq_ignore_ascii_case(name))
+    }
+
+    /// The preset for files ending in `.ext` (given with or without the
+    /// dot), e.g. `"rs"`, `".py"`, `"h"`.
+    pub fn for_extension(ext: &str) -> Option<Syntax> {
+        let ext = ext.trim_start_matches('.').to_ascii_lowercase();
+        Some(match ext.as_str() {
+            "rs" => Syntax::rust(),
+            "c" | "h" | "cpp" | "hpp" | "cc" => Syntax::c(),
+            "cs" => Syntax::csharp(),
+            "js" | "mjs" | "cjs" | "jsx" | "ts" | "tsx" => Syntax::javascript(),
+            "py" | "pyw" => Syntax::python(),
+            "go" => Syntax::go(),
+            "sql" => Syntax::sql(),
+            "json" => Syntax::json(),
+            "toml" => Syntax::toml(),
+            "sh" | "bash" | "zsh" => Syntax::shell(),
+            _ => return None,
+        })
+    }
+
+    /// Whether `word` is one of `list`, minding `ignore_case`.
+    fn listed(&self, list: &[String], word: &str) -> bool {
+        if self.ignore_case {
+            list.iter().any(|k| k.eq_ignore_ascii_case(word))
+        } else {
+            list.iter().any(|k| k == word)
+        }
+    }
+
     // ---- tokenizing ----
 
     /// The colored parts of `text`, in order and not overlapping.
@@ -313,9 +441,9 @@ impl Syntax {
                 let end = i + rest.find(|c: char| !is_word(c)).unwrap_or(rest.len());
                 let word = &text[i..end];
                 let next = text[end..].chars().next();
-                let kind = if self.keywords.iter().any(|k| k == word) {
+                let kind = if self.listed(&self.keywords, word) {
                     Some(TokenKind::Keyword)
-                } else if self.types.iter().any(|t| t == word) {
+                } else if self.listed(&self.types, word) {
                     Some(TokenKind::Type)
                 } else if next == Some('(') || (next.is_some() && next == self.macro_suffix) {
                     Some(TokenKind::Function)
@@ -463,6 +591,30 @@ mod tests {
         assert_eq!(
             kinds(&lua, "local s = \"x\" -- note"),
             vec![k("local", Keyword), k("\"x\"", String), k("-- note", Comment)]
+        );
+    }
+
+    #[test]
+    fn sql_keywords_in_any_case() {
+        use TokenKind::*;
+        assert_eq!(
+            kinds(&Syntax::sql(), "SELECT name FROM users -- all"),
+            vec![k("SELECT", Keyword), k("FROM", Keyword), k("-- all", Comment)]
+        );
+        assert_eq!(kinds(&Syntax::sql(), "select 'x'"), vec![k("select", Keyword), k("'x'", String)]);
+    }
+
+    #[test]
+    fn presets_by_name_and_extension() {
+        assert_eq!(Syntax::by_name("go").map(|s| s.name().to_string()).as_deref(), Some("Go"));
+        assert_eq!(Syntax::by_name("c#").map(|s| s.name().to_string()).as_deref(), Some("C#"));
+        assert_eq!(Syntax::for_extension(".PY").map(|s| s.name().to_string()).as_deref(), Some("Python"));
+        assert!(Syntax::for_extension("xyz").is_none());
+        assert_eq!(Syntax::presets().len(), 10);
+        use TokenKind::*;
+        assert_eq!(
+            kinds(&Syntax::json(), r#"{"a": true, "b": 1.5}"#),
+            vec![k("\"a\"", String), k("true", Keyword), k("\"b\"", String), k("1.5", Number)]
         );
     }
 

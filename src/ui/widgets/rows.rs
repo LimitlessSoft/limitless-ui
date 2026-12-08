@@ -15,6 +15,7 @@ use crate::render::text::Text;
 use crate::ui::modifiers::{self, Modifiers};
 use crate::ui::theme;
 use crate::ui::widget::{Constraints, DragFn, Input, Key, Sizing};
+use crate::ui::widgets::CheckState;
 
 /// Space left and right of a row's text.
 pub(super) const PAD_X: f32 = 8.0;
@@ -175,15 +176,16 @@ impl Selection {
         self.replace(new)
     }
 
-    /// Select rows `0..len`, keeping the cursor (multiple mode only).
-    pub fn select_all(&self, len: usize) -> bool {
+    /// Select the rows in `0..len` that `ok` says yes to, keeping the
+    /// cursor (multiple mode only).
+    pub fn select_all_where(&self, len: usize, ok: impl Fn(usize) -> bool) -> bool {
         if !self.multi() {
             return false;
         }
         if self.anchor.get().is_none() {
             self.anchor.set(Some(0));
         }
-        self.replace((0..len).collect())
+        self.replace((0..len).filter(|&i| ok(i)).collect())
     }
 
     pub fn clear(&self) -> bool {
@@ -491,22 +493,48 @@ impl Rows {
     /// multiple mode); Ctrl+A selects every row in multiple mode. Returns
     /// `Some(selection changed)` if the key was one of those.
     pub fn key(&self, key: &Key) -> Option<bool> {
+        self.key_where(key, |_| true)
+    }
+
+    /// Like `key`, but only rows `ok` says yes to can be moved to or
+    /// selected (e.g. not section headers): a move that lands on another
+    /// row goes on past it.
+    pub fn key_where(&self, key: &Key, ok: impl Fn(usize) -> bool) -> Option<bool> {
         let len = self.len();
         if len == 0 {
             return None;
         }
         let cursor = self.sel().cursor().map(|c| c.min(len - 1));
-        let to = match key {
-            Key::Up => cursor.map_or(0, |c| c.saturating_sub(1)),
-            Key::Down => cursor.map_or(0, |c| (c + 1).min(len - 1)),
-            Key::PageUp => cursor.map_or(0, |c| c.saturating_sub(self.page())),
-            Key::PageDown => cursor.map_or(0, |c| (c + self.page()).min(len - 1)),
-            Key::Home => 0,
-            Key::End => len - 1,
-            Key::SelectAll if self.sel().multi() => return Some(self.sel().select_all(len)),
+        let (to, forward) = match key {
+            Key::Up => (cursor.map_or(0, |c| c.saturating_sub(1)), cursor.is_none()),
+            Key::Down => (cursor.map_or(0, |c| (c + 1).min(len - 1)), true),
+            Key::PageUp => (cursor.map_or(0, |c| c.saturating_sub(self.page())), cursor.is_none()),
+            Key::PageDown => (cursor.map_or(0, |c| (c + self.page()).min(len - 1)), true),
+            Key::Home => (0, true),
+            Key::End => (len - 1, false),
+            Key::SelectAll if self.sel().multi() => {
+                return Some(self.sel().select_all_where(len, &ok));
+            }
             _ => return None,
         };
-        self.go_to(to)
+        let ahead = |from: usize| -> Option<usize> {
+            if forward {
+                (from..len).find(|&i| ok(i))
+            } else {
+                (0..=from).rev().find(|&i| ok(i))
+            }
+        };
+        let behind = |from: usize| -> Option<usize> {
+            if forward {
+                (0..from).rev().find(|&i| ok(i))
+            } else {
+                (from + 1..len).find(|&i| ok(i))
+            }
+        };
+        match ahead(to).or_else(|| behind(to)) {
+            Some(to) => self.go_to(to),
+            None => Some(false),
+        }
     }
 
     /// Rows PageUp/PageDown move: one view's worth, less one, at least one.
@@ -522,6 +550,60 @@ impl Rows {
     pub fn go_to(&self, i: usize) -> Option<bool> {
         self.reveal(i);
         Some(self.sel().move_to(i, modifiers::current().shift))
+    }
+
+    /// The gap between rows nearest `p`, from 0 (above the first row) to
+    /// `len` (below the last): where a dragged row would be dropped.
+    pub fn gap_at(&self, p: Point) -> usize {
+        let h = self.row_h();
+        if h <= 0.0 {
+            return 0;
+        }
+        let y = (p.y - self.view().y + self.scroll_y()) / h;
+        (y.round().max(0.0) as usize).min(self.len())
+    }
+
+    /// While dragging, scroll a little when `p` is near the top or bottom
+    /// edge of the view. Returns whether anything moved.
+    pub fn edge_scroll(&self, p: Point) -> bool {
+        let view = self.view();
+        let h = self.row_h();
+        let dy = if p.y < view.y + h / 2.0 {
+            -h / 2.0
+        } else if p.y > view.y + view.h - h / 2.0 {
+            h / 2.0
+        } else {
+            return false;
+        };
+        let old = self.scroll_y();
+        self.0.scroll_y.set((old + dy).clamp(0.0, self.max_y()));
+        self.scroll_y() != old
+    }
+
+    /// A line across the view at gap `gap` (see `gap_at`), where a dragged
+    /// row would land.
+    pub fn paint_drop_line(&self, canvas: &mut Canvas, gap: usize, indent: f32) {
+        let t = theme::current();
+        let view = self.view();
+        let y = self.row_rect(gap).y;
+        canvas.with_clip(view, |canvas| {
+            canvas.fill_rect(rect(view.x + indent, y - 1.0, view.w - indent, 2.0), t.accent);
+            let dot = rect(view.x + indent, y - 3.0, 6.0, 6.0);
+            canvas.fill_rounded_rect(dot, 3.0, t.accent);
+        });
+    }
+
+    /// `message` in the middle of the view, dimmed: shown when there are
+    /// no rows.
+    pub fn paint_empty(&self, canvas: &mut Canvas, message: &str) {
+        if message.is_empty() {
+            return;
+        }
+        let t = theme::current();
+        let view = self.view();
+        let size = canvas.text().measure(message, t.font_size);
+        let at = Point::new(view.x + (view.w - size.w).max(0.0) / 2.0, view.y + (view.h - size.h) / 2.0);
+        canvas.with_clip(view, |canvas| canvas.draw_text(message, at, t.font_size, t.text_dim));
     }
 
     /// The border and background behind the rows.
@@ -611,6 +693,268 @@ pub(super) fn mix(a: Color, b: Color, k: f32) -> Color {
         g: m(a.g, b.g),
         b: m(a.b, b.b),
         a: m(a.a, b.a),
+    }
+}
+
+/// The check box state for a plain checked/unchecked flag.
+pub(super) fn check_state(checked: bool) -> CheckState {
+    if checked {
+        CheckState::Checked
+    } else {
+        CheckState::Unchecked
+    }
+}
+
+/// Side of the check box drawn in rows.
+pub(super) const CHECK: f32 = 14.0;
+/// Space between the parts of a row: check box, icon, text.
+pub(super) const GAP: f32 = 6.0;
+
+/// A small check box in `area`, styled like `Checkbox`.
+pub(super) fn paint_check(canvas: &mut Canvas, area: Rect, state: CheckState) {
+    let t = theme::current();
+    let radius = (t.radius / 2.0).min(CHECK / 4.0);
+    canvas.fill_rounded_rect(area, radius, t.text_dim);
+    if state == CheckState::Unchecked {
+        canvas.fill_rounded_rect(area.inset(1.0), radius - 1.0, t.background);
+        return;
+    }
+    canvas.fill_rounded_rect(area, radius, t.switch_on);
+    let mark = area.inset(CHECK * 0.2);
+    if state == CheckState::Indeterminate {
+        let h = (CHECK * 0.14).max(1.5);
+        let dash = rect(mark.x, mark.y + (mark.h - h) / 2.0, mark.w, h);
+        canvas.fill_rounded_rect(dash, h / 2.0, t.switch_knob_on);
+    } else {
+        crate::ui::icons::draw(canvas, crate::ui::icons::Icon::Check, mark, t.switch_knob_on);
+    }
+}
+
+/// Where `needle` first appears in `hay`, ignoring case, as a byte range
+/// of `hay`. `None` for an empty needle.
+pub(super) fn find_ci(hay: &str, needle: &str) -> Option<Range<usize>> {
+    let needle: Vec<char> = needle.chars().flat_map(char::to_lowercase).collect();
+    if needle.is_empty() {
+        return None;
+    }
+    let chars: Vec<(usize, char)> = hay.char_indices().collect();
+    for start in 0..chars.len() {
+        let mut k = 0;
+        for &(at, c) in &chars[start..] {
+            for lc in c.to_lowercase() {
+                if k < needle.len() && lc == needle[k] {
+                    k += 1;
+                } else if k < needle.len() {
+                    k = usize::MAX;
+                    break;
+                }
+            }
+            if k == usize::MAX {
+                break;
+            }
+            if k == needle.len() {
+                return Some(chars[start].0..at + c.len_utf8());
+            }
+        }
+    }
+    None
+}
+
+/// Draw `s` at `at`, with the part in `mark` (a byte range, see `find_ci`)
+/// on a tinted background: a filter match.
+pub(super) fn draw_marked(canvas: &mut Canvas, s: &str, at: Point, size: f32, color: Color, mark: Option<Range<usize>>) {
+    if let Some(m) = mark.filter(|m| m.end <= s.len()) {
+        let t = theme::current();
+        let text = canvas.text();
+        let x0 = text.measure(&s[..m.start], size).w;
+        let w = text.measure(&s[m.clone()], size).w;
+        let h = text.line_height(size);
+        let tint = Color { a: 110, ..t.accent };
+        canvas.fill_rounded_rect(rect(at.x + x0 - 1.0, at.y, w + 2.0, h), 3.0, tint);
+    }
+    canvas.draw_text(s, at, size, color);
+}
+
+/// Typing quickly jumps to the next row starting with the typed text.
+const TYPE_AHEAD: Duration = Duration::from_millis(900);
+
+/// Collects typed characters for jump-to-row search.
+#[derive(Default)]
+pub(super) struct TypeAhead {
+    typed: RefCell<String>,
+    last: Cell<Option<Instant>>,
+}
+
+impl TypeAhead {
+    /// End the search: the next key starts a new one.
+    pub fn reset(&self) {
+        self.typed.borrow_mut().clear();
+    }
+
+    /// Whether a search is under way, so a space belongs to it.
+    pub fn is_typing(&self) -> bool {
+        self.last.get().is_some_and(|t| t.elapsed() < TYPE_AHEAD) && !self.typed.borrow().is_empty()
+    }
+
+    /// `s` was typed: the row to jump to, given the cursor, the number of
+    /// rows and each row's label (`None` for rows that cannot be picked).
+    pub fn find(
+        &self,
+        s: &str,
+        cursor: Option<usize>,
+        len: usize,
+        label: impl Fn(usize) -> Option<String>,
+    ) -> Option<usize> {
+        if !self.is_typing() {
+            self.typed.borrow_mut().clear();
+        }
+        self.typed.borrow_mut().push_str(s);
+        self.last.set(Some(Instant::now()));
+        find_prefix(&self.typed.borrow(), cursor, len, label)
+    }
+}
+
+/// The first row from the cursor on whose label starts with `prefix`
+/// (ignoring case), wrapping around. The same letter typed again moves on
+/// to the next row starting with it.
+pub(super) fn find_prefix(
+    prefix: &str,
+    cursor: Option<usize>,
+    len: usize,
+    label: impl Fn(usize) -> Option<String>,
+) -> Option<usize> {
+    let lower = prefix.to_lowercase();
+    let first = lower.chars().next()?;
+    let (needle, start) = if lower.chars().all(|c| c == first) {
+        (first.to_string(), cursor.map_or(0, |c| c + 1))
+    } else {
+        (lower, cursor.unwrap_or(0))
+    };
+    (0..len)
+        .map(|k| (start + k) % len)
+        .find(|&i| label(i).is_some_and(|s| s.to_lowercase().starts_with(&needle)))
+}
+
+/// What a key did to an `InlineEdit`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum EditKey {
+    /// Enter: keep the new text.
+    Commit,
+    /// Escape: keep the old text.
+    Cancel,
+    /// The text or caret changed.
+    Edited,
+    /// Not an editing key.
+    Ignored,
+}
+
+/// One line of text edited in place of a row's text (renaming).
+#[derive(Default)]
+pub(super) struct InlineEdit {
+    text: RefCell<String>,
+    /// Byte position of the caret.
+    caret: Cell<usize>,
+    /// The whole text is selected: typing replaces it.
+    all: Cell<bool>,
+}
+
+impl InlineEdit {
+    /// Start editing `text`, all of it selected.
+    pub fn start(&self, text: &str) {
+        *self.text.borrow_mut() = text.to_string();
+        self.caret.set(text.len());
+        self.all.set(true);
+    }
+
+    pub fn text(&self) -> String {
+        self.text.borrow().clone()
+    }
+
+    fn clear_if_all(&self) -> bool {
+        if self.all.replace(false) {
+            self.text.borrow_mut().clear();
+            self.caret.set(0);
+            return true;
+        }
+        false
+    }
+
+    pub fn key(&self, key: &Key) -> EditKey {
+        let len = self.text.borrow().len();
+        let caret = self.caret.get();
+        let prev = || self.text.borrow()[..caret].chars().next_back().map_or(0, char::len_utf8);
+        let next = || self.text.borrow()[caret..].chars().next().map_or(0, char::len_utf8);
+        match key {
+            Key::Enter => return EditKey::Commit,
+            Key::Escape => return EditKey::Cancel,
+            Key::Text(s) => {
+                self.clear_if_all();
+                let s: String = s.chars().filter(|c| !c.is_control()).collect();
+                self.text.borrow_mut().insert_str(self.caret.get(), &s);
+                self.caret.set(self.caret.get() + s.len());
+            }
+            Key::Backspace => {
+                if !self.clear_if_all() && caret > 0 {
+                    let n = prev();
+                    self.text.borrow_mut().replace_range(caret - n..caret, "");
+                    self.caret.set(caret - n);
+                }
+            }
+            Key::Delete => {
+                if !self.clear_if_all() && caret < len {
+                    let n = next();
+                    self.text.borrow_mut().replace_range(caret..caret + n, "");
+                }
+            }
+            Key::Left => {
+                let all = self.all.replace(false);
+                self.caret.set(if all { 0 } else { caret - prev() });
+            }
+            Key::Right => {
+                let all = self.all.replace(false);
+                self.caret.set(if all { len } else { caret + next() });
+            }
+            Key::Home => {
+                self.all.set(false);
+                self.caret.set(0);
+            }
+            Key::End => {
+                self.all.set(false);
+                self.caret.set(len);
+            }
+            Key::SelectAll => self.all.set(true),
+            // Keep other keys (Tab, arrows, shortcuts) from acting on the rows.
+            Key::Up | Key::Down | Key::PageUp | Key::PageDown => {}
+            _ => return EditKey::Ignored,
+        }
+        EditKey::Edited
+    }
+
+    /// A text box over `area` showing the text and caret.
+    pub fn paint(&self, canvas: &mut Canvas, area: Rect) {
+        let t = theme::current();
+        let size = t.font_size;
+        canvas.fill_rounded_rect(area, 4.0, t.accent);
+        canvas.fill_rounded_rect(area.inset(1.0), 3.0, t.background);
+        let inner = area.inset(3.0);
+        let text = self.text.borrow();
+        let measure = canvas.text();
+        let caret_x = measure.measure(&text[..self.caret.get()], size).w;
+        let full_w = measure.measure(&text, size).w;
+        let line_h = measure.line_height(size);
+        // Keep the caret in view when the text is wider than the box.
+        let shift = (caret_x - inner.w + 2.0).max(0.0);
+        let y = area.y + (area.h - line_h) / 2.0;
+        canvas.with_clip(inner, |canvas| {
+            if self.all.get() && !text.is_empty() {
+                let sel = rect(inner.x - shift, y, full_w, line_h);
+                canvas.fill_rect(sel, Color { a: 120, ..t.accent });
+            }
+            canvas.draw_text(&text, Point::new(inner.x - shift, y), size, t.text);
+            if !self.all.get() {
+                canvas.fill_rect(rect(inner.x - shift + caret_x, y, 1.5, line_h), t.text);
+            }
+        });
     }
 }
 
@@ -720,6 +1064,71 @@ mod tests {
         assert_eq!(rows.key(&Key::SelectAll), Some(true));
         assert_eq!(rows.sel().indices().len(), 100);
         assert_eq!(rows.key(&Key::SelectAll), Some(false));
+    }
+
+    #[test]
+    fn keys_skip_rows_that_cannot_be_picked() {
+        let rows = Rows::default();
+        rows.layout(rect(0.0, 0.0, 100.0, 100.0), 10.0, 6, 0.0);
+        let ok = |i: usize| i != 0 && i != 3;
+        assert_eq!(rows.key_where(&Key::Down, ok), Some(true));
+        assert_eq!(rows.sel().indices(), vec![1], "row 0 is skipped");
+        rows.key_where(&Key::Down, ok);
+        rows.key_where(&Key::Down, ok);
+        assert_eq!(rows.sel().indices(), vec![4], "row 3 is skipped");
+        rows.key_where(&Key::Home, ok);
+        assert_eq!(rows.sel().indices(), vec![1]);
+        assert_eq!(rows.key_where(&Key::Up, ok), Some(false), "nothing above row 1");
+        rows.sel().set_mode(SelectionMode::Multiple);
+        rows.key_where(&Key::SelectAll, ok);
+        assert_eq!(rows.sel().indices(), vec![1, 2, 4, 5]);
+        assert_eq!(rows.gap_at(Point::new(5.0, 14.0)), 1);
+        assert_eq!(rows.gap_at(Point::new(5.0, 500.0)), 6);
+    }
+
+    #[test]
+    fn case_insensitive_find() {
+        assert_eq!(find_ci("Hello World", "world"), Some(6..11));
+        assert_eq!(find_ci("Straße", "SSE"), None);
+        assert_eq!(find_ci("ÉCOLE", "école"), Some(0..6));
+        assert_eq!(find_ci("abc", ""), None);
+        assert_eq!(find_ci("aab", "ab"), Some(1..3));
+    }
+
+    #[test]
+    fn type_ahead_finds_and_cycles() {
+        let names = ["Apple", "Banana", "Blueberry", "Cherry", "Avocado"];
+        let label = |i: usize| names.get(i).map(|s| s.to_string());
+        assert_eq!(find_prefix("b", None, 5, label), Some(1));
+        assert_eq!(find_prefix("b", Some(1), 5, label), Some(2), "same letter: next one");
+        assert_eq!(find_prefix("bb", Some(2), 5, label), Some(1), "wraps around");
+        assert_eq!(find_prefix("bl", Some(1), 5, label), Some(2));
+        assert_eq!(find_prefix("av", Some(0), 5, label), Some(4));
+        assert_eq!(find_prefix("z", Some(0), 5, label), None);
+        let ta = TypeAhead::default();
+        assert_eq!(ta.find("c", None, 5, label), Some(3));
+        assert!(ta.is_typing());
+        assert_eq!(ta.find("h", Some(3), 5, label), Some(3), "\"ch\" still matches Cherry");
+    }
+
+    #[test]
+    fn inline_edit_keys() {
+        let e = InlineEdit::default();
+        e.start("old.rs");
+        assert_eq!(e.key(&Key::Text("n".into())), EditKey::Edited);
+        assert_eq!(e.text(), "n", "typing replaces the selected text");
+        e.key(&Key::Text("ew.rs".into()));
+        e.key(&Key::Home);
+        e.key(&Key::Delete);
+        e.key(&Key::Text("N".into()));
+        assert_eq!(e.text(), "New.rs");
+        e.key(&Key::End);
+        e.key(&Key::Left);
+        e.key(&Key::Backspace);
+        assert_eq!(e.text(), "New.s");
+        assert_eq!(e.key(&Key::Enter), EditKey::Commit);
+        assert_eq!(e.key(&Key::Escape), EditKey::Cancel);
+        assert_eq!(e.key(&Key::Tab), EditKey::Ignored);
     }
 
     #[test]

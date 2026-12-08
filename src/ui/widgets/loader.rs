@@ -10,6 +10,7 @@ use crate::render::text::Text;
 use crate::ui::animation::request_frame;
 use crate::ui::theme;
 use crate::ui::widget::{Constraints, Input, Widget, WidgetBase};
+use crate::ui::widgets::ControlSize;
 
 /// Default height of the indicator.
 const SIZE: f32 = 24.0;
@@ -28,6 +29,7 @@ const TRACK_ALPHA: u8 = 0x30;
 const LOW: f32 = 0.3;
 const DOTS: usize = 3;
 const BARS: usize = 4;
+const SPOKES: usize = 8;
 
 /// How a loader shows that something is going on.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -41,14 +43,24 @@ pub enum LoaderKind {
     Bars,
     /// Rings that grow out of the center and fade.
     Pulse,
+    /// Eight spokes around a hub, the brightest one going round.
+    Spokes,
+    /// Three dots hopping one after another.
+    Bounce,
+    /// Two dots circling each other on a faint ring.
+    Orbit,
 }
 
 impl LoaderKind {
     /// Width of the indicator for a given height.
     fn width(self, size: f32) -> f32 {
         match self {
-            LoaderKind::Spinner | LoaderKind::Pulse | LoaderKind::Bars => size,
-            LoaderKind::Dots => size * 1.5,
+            LoaderKind::Spinner
+            | LoaderKind::Pulse
+            | LoaderKind::Bars
+            | LoaderKind::Spokes
+            | LoaderKind::Orbit => size,
+            LoaderKind::Dots | LoaderKind::Bounce => size * 1.5,
         }
     }
 }
@@ -63,6 +75,8 @@ impl LoaderKind {
 ///
 /// It only animates (and only asks for frames) while running; a stopped
 /// loader draws nothing but keeps its size, so nothing around it jumps.
+/// With `.delay(..)` it stays blank for a moment after starting, so quick
+/// work finishes without a flash of spinner.
 ///
 /// Cloning gives another handle to the same loader, not a copy.
 #[derive(Clone)]
@@ -75,6 +89,14 @@ struct Inner {
     color: Cell<Option<Color>>,
     speed: Cell<f32>,
     label: RefCell<String>,
+    /// Put the label under the indicator instead of beside it.
+    label_below: Cell<bool>,
+    /// Stroke width of the spinner's arc; 0 = from the size.
+    thickness: Cell<f32>,
+    /// Draw the spinner's faint full ring behind the arc.
+    track: Cell<bool>,
+    /// How long to stay blank after starting.
+    delay: Cell<Duration>,
     /// `Some(start)` while running.
     running: Cell<Option<Instant>>,
 }
@@ -95,6 +117,10 @@ impl Loader {
             color: Cell::new(None),
             speed: Cell::new(1.0),
             label: RefCell::new(String::new()),
+            label_below: Cell::new(false),
+            thickness: Cell::new(0.0),
+            track: Cell::new(true),
+            delay: Cell::new(Duration::ZERO),
             running: Cell::new(Some(Instant::now())),
         }))
     }
@@ -108,6 +134,42 @@ impl Loader {
     /// half again as wide.
     pub fn size(self, size: f32) -> Self {
         self.0.size.set(size.max(4.0));
+        self
+    }
+
+    /// Size by preset: 16, 24 (default) or 36 pixels high.
+    pub fn control_size(self, size: ControlSize) -> Self {
+        let s = match size {
+            ControlSize::Small => 16.0,
+            ControlSize::Medium => SIZE,
+            ControlSize::Large => 36.0,
+        };
+        self.size(s)
+    }
+
+    /// Stroke width of the spinner's arc in logical pixels. Default: an
+    /// eighth of the size.
+    pub fn thickness(self, thickness: f32) -> Self {
+        self.0.thickness.set(thickness.max(1.0));
+        self
+    }
+
+    /// Draw the spinner's faint full ring behind the arc (default true).
+    pub fn track(self, on: bool) -> Self {
+        self.0.track.set(on);
+        self
+    }
+
+    /// Put the label under the indicator, centered, instead of to the right.
+    pub fn label_below(self, on: bool) -> Self {
+        self.0.label_below.set(on);
+        self
+    }
+
+    /// Stay blank for `delay` after (re)starting, e.g. 300 ms, so work that
+    /// finishes quickly never shows a loader at all.
+    pub fn delay(self, delay: Duration) -> Self {
+        self.0.delay.set(delay);
         self
     }
 
@@ -173,6 +235,21 @@ impl Loader {
         self.0.running.get().is_some()
     }
 
+    /// Whether it is running and past its delay, so it actually shows.
+    pub fn is_showing(&self) -> bool {
+        self.0.running.get().is_some_and(|start| start.elapsed() >= self.0.delay.get())
+    }
+
+    /// Where the indicator goes within `r`.
+    fn indicator_area(&self, r: Rect) -> Rect {
+        let ind = self.indicator_size();
+        if self.0.label_below.get() {
+            Rect::new(Point::new(r.x + (r.w - ind.w) / 2.0, r.y), ind)
+        } else {
+            Rect::new(Point::new(r.x, r.y + (r.h - ind.h) / 2.0), ind)
+        }
+    }
+
     fn indicator_size(&self) -> Size {
         let s = self.0.size.get();
         Size::new(self.0.kind.get().width(s), s)
@@ -223,7 +300,12 @@ impl Widget for Loader {
             ind
         } else {
             let m = text.measure(&label, Self::font_size());
-            Size::new(ind.w + theme::current().spacing + m.w, ind.h.max(m.h))
+            let gap = theme::current().spacing;
+            if self.0.label_below.get() {
+                Size::new(ind.w.max(m.w), ind.h + gap / 2.0 + m.h)
+            } else {
+                Size::new(ind.w + gap + m.w, ind.h.max(m.h))
+            }
         };
         let size = constraints.constrain(natural);
         self.0.base.set_rect(Rect::new(origin, size));
@@ -233,12 +315,15 @@ impl Widget for Loader {
     fn paint(&self, canvas: &mut Canvas, _input: &Input) {
         let Some(start) = self.0.running.get() else { return };
         request_frame();
+        let Some(elapsed) = start.elapsed().checked_sub(self.0.delay.get()) else {
+            return;
+        };
         let theme = theme::current();
         let color = self.0.color.get().unwrap_or(theme.accent);
-        let t = start.elapsed().as_secs_f32() * self.0.speed.get();
+        let t = elapsed.as_secs_f32() * self.0.speed.get();
         let r = self.rect();
         let ind = self.indicator_size();
-        let area = Rect::new(Point::new(r.x, r.y + (r.h - ind.h) / 2.0), ind);
+        let area = self.indicator_area(r);
         let s = ind.h;
         let (cx, cy) = (area.x + area.w / 2.0, area.y + area.h / 2.0);
         let dist = |p: Point| ((p.x - cx).powi(2) + (p.y - cy).powi(2)).sqrt();
@@ -246,11 +331,14 @@ impl Widget for Loader {
         canvas.with_clip(r, |canvas| {
             match self.0.kind.get() {
                 LoaderKind::Spinner => {
-                    let sw = (s * 0.12).max(2.0);
+                    let w = self.0.thickness.get();
+                    let sw = if w > 0.0 { w.min(s / 2.0) } else { (s * 0.12).max(2.0) };
                     let radius = s / 2.0 - sw / 2.0;
-                    canvas.fill_shape(area, fade(color, TRACK_ALPHA as f32 / 255.0), |p| {
-                        (dist(p) - radius).abs() <= sw / 2.0
-                    });
+                    if self.0.track.get() {
+                        canvas.fill_shape(area, fade(color, TRACK_ALPHA as f32 / 255.0), |p| {
+                            (dist(p) - radius).abs() <= sw / 2.0
+                        });
+                    }
                     let (a0, sweep) = arc(t);
                     let end = |a: f32| Point::new(cx + radius * a.cos(), cy + radius * a.sin());
                     let (head, tail) = (end(a0), end(a0 + sweep));
@@ -299,13 +387,60 @@ impl Widget for Loader {
                     let core = s * 0.12;
                     canvas.fill_shape(area, color, |q| dist(q) <= core);
                 }
+                LoaderKind::Spokes => {
+                    // The head spoke is solid; those behind it fade out.
+                    let head = (phase(t, TURN) * SPOKES as f32) as usize;
+                    let w = (s * 0.09).max(1.5);
+                    for i in 0..SPOKES {
+                        let behind = (head + SPOKES - i) % SPOKES;
+                        let k = 1.0 - behind as f32 / SPOKES as f32;
+                        let a = i as f32 / SPOKES as f32 * TAU - TAU / 4.0;
+                        let (inner, outer) = (s * 0.22, s / 2.0 - w / 2.0);
+                        let p0 = Point::new(cx + inner * a.cos(), cy + inner * a.sin());
+                        let p1 = Point::new(cx + outer * a.cos(), cy + outer * a.sin());
+                        canvas.stroke_line(p0, p1, w, fade(color, LOW + (1.0 - LOW) * k));
+                    }
+                }
+                LoaderKind::Bounce => {
+                    let d = s * 0.28;
+                    let gap = (area.w - DOTS as f32 * d) / (DOTS as f32 - 1.0);
+                    for i in 0..DOTS {
+                        // 0 at the bottom of the hop, 1 at the top.
+                        let lift = (wave(t, i, DOTS) - LOW) / (1.0 - LOW);
+                        let y = cy + (s - d) / 2.0 - lift * (s - d);
+                        let c = Point::new(area.x + d / 2.0 + i as f32 * (d + gap), y);
+                        canvas.fill_shape(area, color, |p| {
+                            (p.x - c.x).powi(2) + (p.y - c.y).powi(2) <= (d / 2.0).powi(2)
+                        });
+                    }
+                }
+                LoaderKind::Orbit => {
+                    let d = s * 0.26;
+                    let radius = s / 2.0 - d / 2.0;
+                    let sw = (s * 0.05).max(1.0);
+                    canvas.fill_shape(area, fade(color, TRACK_ALPHA as f32 / 255.0), |p| {
+                        (dist(p) - radius).abs() <= sw / 2.0
+                    });
+                    let a = phase(t, TURN) * TAU;
+                    for (offset, size) in [(0.0, 1.0), (TAU / 2.0, 0.65)] {
+                        let c = Point::new(cx + radius * (a + offset).cos(), cy + radius * (a + offset).sin());
+                        let rad = d / 2.0 * size;
+                        canvas.fill_shape(area, color, |p| {
+                            (p.x - c.x).powi(2) + (p.y - c.y).powi(2) <= rad * rad
+                        });
+                    }
+                }
             }
 
             let label = self.0.label.borrow();
             if !label.is_empty() {
                 let size = Self::font_size();
                 let m = canvas.text().measure(&label, size);
-                let pos = Point::new(area.x + ind.w + theme.spacing, r.y + (r.h - m.h) / 2.0);
+                let pos = if self.0.label_below.get() {
+                    Point::new(r.x + (r.w - m.w) / 2.0, area.y + ind.h + theme.spacing / 2.0)
+                } else {
+                    Point::new(area.x + ind.w + theme.spacing, r.y + (r.h - m.h) / 2.0)
+                };
                 canvas.draw_text(&label, pos, size, theme.text_dim);
             }
         });
@@ -317,6 +452,8 @@ mod tests {
     use std::f32::consts::TAU;
 
     use super::{arc, wave, Loader, LoaderKind, ARC_MAX, ARC_MIN, BREATH, LOW};
+    use crate::prelude::{Point, Rect, Size};
+    use crate::ui::widgets::ControlSize;
 
     #[test]
     fn starts_and_stops() {
@@ -328,6 +465,24 @@ mod tests {
         l.start();
         assert!(l.is_running());
         assert!(!Loader::new().running(false).is_running());
+    }
+
+    #[test]
+    fn delay_holds_it_back() {
+        let l = Loader::new().delay(std::time::Duration::from_secs(60));
+        assert!(l.is_running());
+        assert!(!l.is_showing());
+        assert!(Loader::new().is_showing());
+    }
+
+    #[test]
+    fn label_below_centers_the_indicator() {
+        let l = Loader::new().kind(LoaderKind::Bounce).label("x").label_below(true);
+        assert_eq!(l.indicator_size().w, 36.0);
+        let area = l.indicator_area(Rect::new(Point::ZERO, Size::new(100.0, 60.0)));
+        assert_eq!(area.x, 32.0);
+        assert_eq!(area.y, 0.0);
+        assert_eq!(Loader::new().control_size(ControlSize::Large).0.size.get(), 36.0);
     }
 
     #[test]

@@ -1,6 +1,8 @@
 //! `Table` column features: hiding, reordering, freezing, fitting, width
 //! limits and stretching, alignment, grouped headers, multi-column sorting
-//! with custom comparisons, and saving/restoring the column layout.
+//! with custom comparisons, the header menu (sort, filter by value, group,
+//! fit, freeze, hide, choose columns), and saving/restoring the column
+//! layout.
 
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
@@ -28,6 +30,11 @@ const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 const DRAG_THRESHOLD: f32 = 4.0;
 /// Size of the sort priority digits, relative to the font.
 const RANK_SCALE: f32 = 0.75;
+/// Size of the funnel on a filtered column's header, and its room.
+const FUNNEL: f32 = 9.0;
+const FUNNEL_ROOM: f32 = FUNNEL + 5.0;
+/// Most values the header menu's filter list offers.
+const FILTER_VALUES: usize = 40;
 
 type SortFn = Rc<dyn Fn(&str, &str) -> Ordering>;
 
@@ -279,8 +286,10 @@ impl Table {
         self
     }
 
-    /// Whether right-clicking the header opens a menu to show and hide
-    /// columns (default true). `Menu::attach` on the table replaces it.
+    /// Whether right-clicking the header opens the column menu (default
+    /// true): on a title it can sort, filter by value, group by, fit,
+    /// freeze and hide that column; anywhere it can show and hide columns.
+    /// `Menu::attach` on the table replaces it.
     pub fn column_menu(self, enabled: bool) -> Self {
         self.0.colx.menu.set(enabled);
         self
@@ -665,7 +674,7 @@ impl Table {
             let cells = data
                 .iter()
                 .filter_map(|r| r.get(col))
-                .map(|s| text.measure(s, font).w)
+                .map(|s| text.measure(&self.format_text(col, s), font).w)
                 .fold(title, f32::max);
             column.width = Some((cells + 2.0 * PAD_X).max(MIN_COLUMN));
         }
@@ -756,16 +765,102 @@ impl Table {
         let weak = Rc::downgrade(&self.0);
         self.0.base.set_context(Some(Rc::new(move |window: &Window, at: Point| {
             let Some(inner) = weak.upgrade() else { return };
-            let table = Table(inner);
-            if table.0.colx.menu.get() && table.header_area().contains(at) {
-                table.header_menu().open_at(window, at);
-            }
+            Table(inner).open_header_menu(window, at);
         })));
     }
 
+    /// Open the header menu if `at` is in the header (and the menu is on).
+    /// Returns whether it did.
+    pub(super) fn open_header_menu(&self, window: &Window, at: Point) -> bool {
+        if !self.0.colx.menu.get() || !self.header_area().contains(at) {
+            return false;
+        }
+        self.header_menu(self.header_column_at(at)).open_at(window, at);
+        true
+    }
+
+    /// The header menu: actions for column `col` (if the pointer is on a
+    /// title), then the column chooser.
+    pub(super) fn header_menu(&self, col: Option<usize>) -> Menu {
+        let Some(col) = col else {
+            return self.columns_menu();
+        };
+        let menu = Menu::new();
+        let weak = Rc::downgrade(&self.0);
+        // An item running `f` on the table.
+        let item = |text: &str, f: Box<dyn Fn(&Table)>| {
+            let weak = weak.clone();
+            MenuItem::new(text).on_click(move || {
+                if let Some(inner) = weak.upgrade() {
+                    f(&Table(inner));
+                }
+            })
+        };
+        let source = self.0.data_state.is_source();
+        if self.0.sortable.get() && !source {
+            let sorted = self.sort_keys().iter().find(|k| k.0 == col).map(|k| k.1);
+            let mut up = item("Sort ascending", Box::new(move |t| t.sort_by(col, SortOrder::Ascending)));
+            let mut down = item("Sort descending", Box::new(move |t| t.sort_by(col, SortOrder::Descending)));
+            match sorted {
+                Some(SortOrder::Ascending) => up = up.icon(Icon::Check),
+                Some(SortOrder::Descending) => down = down.icon(Icon::Check),
+                None => {}
+            }
+            menu.add_item(up);
+            menu.add_item(down);
+            menu.add_item(item("Clear sort", Box::new(|t| t.clear_sort())).enabled(!self.sort_keys().is_empty()));
+            menu.add_separator();
+        }
+        if !source {
+            menu.add_item(MenuItem::new("Filter").submenu(self.filter_menu(col)));
+            let filtered = self.0.data_state.has_value_filter(col);
+            menu.add_item(item("Clear filter", Box::new(move |t| t.set_value_filter(col, None))).enabled(filtered));
+            let grouped = self.grouped_by() == Some(col);
+            menu.add_item(if grouped {
+                item("Stop grouping", Box::new(|t| t.set_group_by(None)))
+            } else {
+                item("Group by this column", Box::new(move |t| t.set_group_by(Some(col))))
+            });
+            menu.add_separator();
+        }
+        menu.add_item(item("Fit column", Box::new(move |t| t.fit_column(col))));
+        menu.add_item(item("Fit all columns", Box::new(|t| (0..t.column_count()).for_each(|c| t.fit_column(c)))));
+        let place = self.shown_order().iter().position(|&c| c == col).unwrap_or(0);
+        menu.add_item(item("Freeze up to here", Box::new(move |t| t.set_frozen_columns(place + 1))));
+        menu.add_item(item("Unfreeze", Box::new(|t| t.set_frozen_columns(0))).enabled(self.frozen_column_count() > 0));
+        let shown = self.shown_order().len();
+        menu.add_item(item("Hide column", Box::new(move |t| t.set_column_visible(col, false))).enabled(shown > 1));
+        menu.add_separator();
+        menu.add_item(MenuItem::new("Columns").submenu(self.columns_menu()));
+        menu
+    }
+
+    /// Column `col`'s values, each checked if its rows show; picking one
+    /// shows or hides its rows.
+    fn filter_menu(&self, col: usize) -> Menu {
+        let menu = Menu::new();
+        let values = self.column_values(col);
+        let filter = self.value_filters().into_iter().find(|f| f.0 == col).map(|f| f.1);
+        for value in values.into_iter().take(FILTER_VALUES) {
+            let shown = filter.as_ref().is_none_or(|f| f.matches(&value));
+            let label = if value.trim().is_empty() { "(blank)".to_string() } else { self.format_text(col, &value) };
+            let weak = Rc::downgrade(&self.0);
+            let mut item = MenuItem::new(label).on_click(move || {
+                if let Some(inner) = weak.upgrade() {
+                    Table(inner).toggle_filter_value(col, &value);
+                }
+            });
+            if shown {
+                item = item.icon(Icon::Check);
+            }
+            menu.add_item(item);
+        }
+        menu
+    }
+
     /// A menu with every column, checked if shown; picking one toggles it.
-    /// The last shown column cannot be hidden.
-    fn header_menu(&self) -> Menu {
+    /// The last shown column cannot be hidden. "Show all columns" at the end.
+    pub(super) fn columns_menu(&self) -> Menu {
         let menu = Menu::new();
         let shown = self.shown_order().len();
         let columns = self.0.columns.borrow();
@@ -784,6 +879,16 @@ impl Table {
             }
             menu.add_item(item);
         }
+        drop(columns);
+        let weak = Rc::downgrade(&self.0);
+        let hidden = self.column_count() > shown;
+        menu.add_separator();
+        menu.add_item(MenuItem::new("Show all columns").enabled(hidden).on_click(move || {
+            if let Some(inner) = weak.upgrade() {
+                let t = Table(inner);
+                (0..t.column_count()).for_each(|c| t.set_column_visible(c, true));
+            }
+        }));
         menu
     }
 
@@ -821,7 +926,12 @@ impl Table {
                     let divider = if resizing == Some(s.col) { t.accent } else { t.surface };
                     canvas.fill_rect(rect(cell.x + cell.w - 1.0, cell.y + 4.0, 1.0, cell.h - 8.0), divider);
                     let rank = keys.iter().position(|k| k.0 == s.col);
-                    let room = if rank.is_some() { ARROW_ROOM + rank_room } else { 0.0 };
+                    let mut room = if rank.is_some() { ARROW_ROOM + rank_room } else { 0.0 };
+                    if self.0.data_state.has_value_filter(s.col) {
+                        let x = cell.x + cell.w - PAD_X - room - FUNNEL;
+                        funnel(canvas, Point::new(x, cell.y + (cell.h - FUNNEL) / 2.0), t.accent);
+                        room += FUNNEL_ROOM;
+                    }
                     let title = rect(cell.x + PAD_X, cell.y, cell.w - 2.0 * PAD_X - room, cell.h);
                     let name = &columns[s.col].title;
                     canvas.with_clip(title, |canvas| {
@@ -889,6 +999,18 @@ impl Table {
     }
 }
 
+/// A small funnel (a filtered column's mark) with its top left at `at`.
+fn funnel(canvas: &mut Canvas, at: Point, color: crate::base::color::Color) {
+    let (w, h) = (FUNNEL, FUNNEL);
+    canvas.fill_triangle(
+        Point::new(at.x, at.y),
+        Point::new(at.x + w, at.y),
+        Point::new(at.x + w / 2.0, at.y + h * 0.6),
+        color,
+    );
+    canvas.fill_rect(rect(at.x + w / 2.0 - 1.0, at.y + h * 0.45, 2.0, h * 0.55), color);
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Span, TableLayout};
@@ -927,8 +1049,9 @@ mod tests {
         assert_eq!(t.content_width(), 140.0);
         // The first shown column is now "Size".
         assert_eq!(t.header_column_at(Point::new(50.0, 5.0)), Some(1));
-        // The menu lists every column, hidden ones too.
-        assert_eq!(t.header_menu().count(), 3);
+        // The chooser lists every column, hidden ones too, then "Show all".
+        assert_eq!(t.columns_menu().count(), 5);
+        assert!(t.header_menu(Some(1)).count() > 10);
         t.set_column_visible(0, true);
         assert!(t.column_visible(0));
     }

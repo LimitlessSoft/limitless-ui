@@ -8,8 +8,9 @@ use crate::ui::syntax::Syntax;
 use crate::ui::widget::{self, Action, Constraints, Cursor, DragFn, Input, Key, Widget, WidgetBase};
 use crate::ui::widgets::editor::Editor;
 
-/// A multi-line text input. Long lines scroll sideways (no word wrap yet);
-/// the mouse wheel scrolls (Shift+wheel sideways).
+/// A multi-line text input. Long lines scroll sideways, or with
+/// `word_wrap` break at the right edge; the mouse wheel scrolls
+/// (Shift+wheel sideways).
 ///
 /// ```ignore
 /// let notes = TextArea::new().rows(6).width(300.0);
@@ -20,6 +21,10 @@ use crate::ui::widgets::editor::Editor;
 ///     .line_numbers(true)
 ///     .highlight_current_line(true)
 ///     .auto_close(true);
+///
+/// // A chat input: grows from 1 to 5 rows, Ctrl+Enter sends.
+/// let message = TextArea::new().word_wrap(true).auto_grow(1, 5);
+/// message.on_submit(|m| println!("send {}", m.text()));
 /// ```
 ///
 /// Keys (Ctrl is Command on macOS):
@@ -39,6 +44,7 @@ use crate::ui::widgets::editor::Editor;
 /// | Shift+Alt+Up/Down | duplicate the line (or selected lines) |
 /// | Escape | drop the selection |
 /// | Ctrl+Tab | leave the area (move focus on) |
+/// | Ctrl+Enter | `on_submit`, if set |
 ///
 /// With the mouse: click to place the caret, drag or Shift+click to select,
 /// double-click for a word, triple-click for a line.
@@ -141,6 +147,53 @@ impl TextArea {
     pub fn tab_size(self, size: usize) -> Self {
         self.0.set_tab_size(size);
         self
+    }
+
+    /// Indent with tab characters instead of spaces (default false). Tabs
+    /// line up at every `tab_size` spaces.
+    pub fn use_tabs(self, on: bool) -> Self {
+        self.0.set_use_tabs(on);
+        self
+    }
+
+    /// Break long lines at the right edge, between words where possible,
+    /// instead of scrolling sideways (default false). Up/Down move by rows
+    /// on screen.
+    pub fn word_wrap(self, on: bool) -> Self {
+        self.set_word_wrap(on);
+        self
+    }
+
+    pub fn set_word_wrap(&self, on: bool) {
+        self.0.set_wrap(on);
+    }
+
+    /// Show spaces as dots and tabs as arrows (default false).
+    pub fn show_whitespace(self, on: bool) -> Self {
+        self.0.set_show_whitespace(on);
+        self
+    }
+
+    /// Grow and shrink with the text, from `min` to `max` rows, instead of
+    /// a fixed number of `rows`. Past `max` it scrolls.
+    pub fn auto_grow(self, min: usize, max: usize) -> Self {
+        self.0.set_auto_grow(Some((min, max)));
+        self
+    }
+
+    /// A disabled area is faded, can't be focused and ignores the mouse
+    /// (default enabled).
+    pub fn enabled(self, on: bool) -> Self {
+        self.set_enabled(on);
+        self
+    }
+
+    pub fn set_enabled(&self, on: bool) {
+        self.0.set_enabled(on);
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        self.0.is_enabled()
     }
 
     pub fn text(&self) -> String {
@@ -260,6 +313,17 @@ impl TextArea {
         }));
     }
 
+    /// What to do when Ctrl+Enter (Command+Enter on macOS) is pressed,
+    /// e.g. to send a message. Plain Enter still starts a new line.
+    pub fn on_submit(&self, mut f: impl FnMut(&TextArea) + 'static) {
+        let weak = Rc::downgrade(&self.0);
+        self.0.set_on_submit(Box::new(move || {
+            if let Some(editor) = weak.upgrade() {
+                f(&TextArea(editor));
+            }
+        }));
+    }
+
     /// What to do when the caret moves or the selection changes, e.g. to
     /// show the caret's line and column.
     pub fn on_select(&self, mut f: impl FnMut(&TextArea) + 'static) {
@@ -287,7 +351,7 @@ impl Widget for TextArea {
 
     fn click(&self, press: Point, release: Point, out: &mut Vec<Action>) {
         let rect = self.rect();
-        if rect.contains(press) && rect.contains(release) {
+        if self.is_enabled() && rect.contains(press) && rect.contains(release) {
             let this = self.clone();
             out.push(Box::new(move || {
                 this.focus();
@@ -297,11 +361,15 @@ impl Widget for TextArea {
     }
 
     fn drag_start(&self, at: Point) -> Option<DragFn> {
+        if !self.is_enabled() {
+            return None;
+        }
         select_by_drag(self, &self.0, at)
     }
 
     fn cursor_at(&self, at: Point) -> Option<Cursor> {
-        self.rect().contains(at).then_some(Cursor::Text)
+        let cursor = if self.is_enabled() { Cursor::Text } else { Cursor::Arrow };
+        self.rect().contains(at).then_some(cursor)
     }
 
     fn scroll(&self, at: Point, delta: f32) -> bool {
@@ -313,7 +381,7 @@ impl Widget for TextArea {
     }
 
     fn focusable(&self) -> bool {
-        true
+        self.is_enabled()
     }
 }
 

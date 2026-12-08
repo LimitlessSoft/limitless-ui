@@ -95,6 +95,8 @@ pub enum Icon {
     Table,
     /// ★ A solid five-pointed star: a rating, a favorite.
     Star,
+    /// ♥ A solid heart: a like, a favorite.
+    Heart,
     /// ⚠ A triangle with "!": a warning.
     Warning,
     /// ⓧ A ring with an "×" inside: an error.
@@ -123,6 +125,16 @@ pub enum Icon {
     Sparkline,
     /// ⧉ Two overlapping sheets: copy to the clipboard.
     Copy,
+    /// A magnifying glass: search.
+    Search,
+    /// An open eye: show hidden text (a password).
+    Eye,
+    /// A crossed-out eye: hide the text again.
+    EyeOff,
+    /// A folder with a tab: a directory in a file tree.
+    Folder,
+    /// A sheet with a folded corner: a file.
+    File,
 }
 
 /// Distance from `p` to the edge of a rounded box (negative inside).
@@ -483,6 +495,14 @@ fn draw_more(canvas: &mut Canvas, icon: Icon, area: Rect, color: Color) -> bool 
                 inside
             });
         }
+        Icon::Heart => {
+            // The curve (x² + y² - 1)³ = x²y³, scaled to fill the square.
+            canvas.fill_shape(area, color, |p| {
+                let x = (p.x - cx) / h * 1.16;
+                let y = (cy - p.y) / h * 1.13 + 0.12;
+                (x * x + y * y - 1.0).powi(3) - x * x * y * y * y <= 0.0
+            });
+        }
         Icon::Warning => {
             // A triangle outline, with a stem and a dot inside.
             let (top, left, right) = (at(0.0, -0.9), at(-0.95, 0.8), at(0.95, 0.8));
@@ -589,6 +609,40 @@ fn draw_more(canvas: &mut Canvas, icon: Icon, area: Rect, color: Color) -> bool 
                     && !inside(p, 0.2, 0.2, 0.6, 0.65, 0.15);
                 front || back
             });
+        }
+        Icon::Folder => {
+            // A body, and a tab sticking up at its top left.
+            canvas.fill_shape(area, color, |p| {
+                outline(p, 0.0, 0.12, 0.9, 0.62, 0.12)
+                    || (outline(p, -0.5, -0.55, 0.4, 0.2, 0.1) && p.y <= cy - 0.5 * h)
+            });
+        }
+        Icon::File => {
+            // A sheet whose top right corner is folded over.
+            canvas.fill_shape(area, color, |p| {
+                let fold = (p.x - cx) / h + (cy - p.y) / h > 1.07;
+                (outline(p, 0.0, 0.0, 0.62, 0.9, 0.12) && !fold)
+                    || ((p.x - cx) / h + (cy - p.y) / h - 1.07).abs() <= sw / (2.0 * h) * 1.4
+                        && p.x <= cx + 0.62 * h
+                        && p.y >= cy - 0.9 * h
+            });
+        }
+        Icon::Search => {
+            // A ring with a handle to the lower right.
+            canvas.fill_shape(area, color, |p| (dist(p, at(-0.18, -0.18)) - 0.58 * h).abs() <= sw / 2.0);
+            line(canvas, 0.25, 0.25, 0.85, 0.85);
+        }
+        Icon::Eye | Icon::EyeOff => {
+            // An almond outline with a round pupil; crossed out for EyeOff.
+            canvas.fill_shape(area, color, |p| {
+                let (dx, dy) = ((p.x - cx) / h, (p.y - cy) / h);
+                let lid = 0.6 * (1.0 - (dx / 0.95).powi(2));
+                let ring = dx.abs() <= 0.95 && (dy.abs() - lid).abs() <= sw / h * 0.6;
+                ring || dist(p, at(0.0, 0.0)) <= 0.26 * h
+            });
+            if icon == Icon::EyeOff {
+                line(canvas, -0.8, 0.8, 0.8, -0.8);
+            }
         }
         _ => return false,
     }

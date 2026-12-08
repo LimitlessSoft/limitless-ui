@@ -1,7 +1,7 @@
 //! `Table`'s row features and look: stripes, hover, row height, grid lines,
 //! empty and loading states, row numbers, pinned rows, a totals footer,
-//! tooltips for cut-off cells, dragging rows to reorder them, a right-click
-//! callback and type-to-jump.
+//! tooltips for cut-off cells, dragging rows (or Alt+Up/Down) to reorder
+//! them, buttons on the hovered row, a right-click callback and type-to-jump.
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -11,9 +11,10 @@ use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::icons::{self, Icon};
 use crate::ui::modifiers::{self, Modifiers};
 use crate::ui::theme;
-use crate::ui::widget::{DragFn, Widget};
+use crate::ui::widget::{DragFn, Key, Widget};
 use crate::ui::widgets::rows::{self, rect, BORDER, PAD_X};
 use crate::ui::widgets::table::{Inner, Table};
 use crate::ui::widgets::table_columns::Span;
@@ -29,6 +30,12 @@ const LOADING_TEXT: &str = "Loading\u{2026}";
 type FooterFn = Box<dyn Fn(usize, &[&str]) -> Option<String>>;
 type ReorderFn = Box<dyn FnMut(&Table)>;
 type RowContextFn = Box<dyn FnMut(&Table, usize, Point)>;
+type RowActionFn = Box<dyn FnMut(&Table, usize, usize)>;
+
+/// Largest and smallest row action button, and the gap between them.
+const ACTION_MAX: f32 = 22.0;
+const ACTION_MIN: f32 = 12.0;
+const ACTION_GAP: f32 = 2.0;
 
 /// Which lines a `Table` draws between its cells.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -73,6 +80,9 @@ pub(super) struct RowFeatures {
     reorder: Cell<bool>,
     on_reordered: RefCell<Option<ReorderFn>>,
     on_context: RefCell<Option<RowContextFn>>,
+    /// Buttons shown on the row under the pointer.
+    actions: RefCell<Vec<Icon>>,
+    on_action: RefCell<Option<RowActionFn>>,
     /// Cells (display position, column) drawn cut short in the last paint.
     truncated: RefCell<Vec<(usize, usize)>>,
     /// While a cell's text is the tooltip: the tooltip it replaced.
@@ -99,6 +109,8 @@ impl Default for RowFeatures {
             reorder: Cell::new(false),
             on_reordered: RefCell::new(None),
             on_context: RefCell::new(None),
+            actions: RefCell::new(Vec::new()),
+            on_action: RefCell::new(None),
             truncated: RefCell::new(Vec::new()),
             saved_tip: RefCell::new(None),
             typed: RefCell::new(String::new()),
@@ -230,13 +242,24 @@ impl Table {
     }
 
     /// The footer's text for column `col`, if there is a footer.
+    /// Without a `footer` function's text for the column, its aggregate
+    /// (see `column_aggregate`) if it has one.
     pub fn footer_text(&self, col: usize) -> Option<String> {
-        let footer = self.rf().footer.borrow();
-        let f = footer.as_ref()?;
-        let cells: Vec<String> =
-            self.display_order().into_iter().map(|r| self.cell(r, col).unwrap_or_default()).collect();
-        let values: Vec<&str> = cells.iter().map(String::as_str).collect();
-        f(col, &values)
+        let own = {
+            let footer = self.rf().footer.borrow();
+            footer.as_ref().and_then(|f| {
+                let cells: Vec<String> =
+                    self.display_order().into_iter().map(|r| self.cell(r, col).unwrap_or_default()).collect();
+                let values: Vec<&str> = cells.iter().map(String::as_str).collect();
+                f(col, &values)
+            })
+        };
+        own.or_else(|| self.footer_aggregate(col))
+    }
+
+    /// Whether the footer row shows: a `footer` function or an aggregate.
+    fn has_footer(&self) -> bool {
+        self.rf().footer.borrow().is_some() || self.has_aggregates()
     }
 
     /// A footer aggregator: the sum of the values that are numbers, or
@@ -306,15 +329,34 @@ impl Table {
 
     /// What to do on a right-click on a row: gets the data row and the
     /// pointer position (e.g. to open a `Menu` there). The row is selected
-    /// first if it was not. Replaces a menu set with `Menu::attach`.
+    /// first if it was not. Replaces a menu set with `Menu::attach`; the
+    /// header's column menu stays.
     pub fn on_row_context(&self, f: impl FnMut(&Table, usize, Point) + 'static) {
         *self.rf().on_context.borrow_mut() = Some(Box::new(f));
         let me: Weak<Inner> = Rc::downgrade(&self.0);
-        self.0.base.set_context(Some(Rc::new(move |_, at| {
+        self.0.base.set_context(Some(Rc::new(move |window, at| {
             if let Some(me) = me.upgrade() {
-                Table(me).context_press(at);
+                // The header keeps its own menu.
+                let t = Table(me);
+                if !t.open_header_menu(window, at) {
+                    t.context_press(at);
+                }
             }
         })));
+    }
+
+    /// Show buttons with these icons at the right end of the row under the
+    /// pointer, e.g. edit and delete. Clicking one calls `on_row_action`
+    /// (it does not select the row).
+    pub fn row_actions(self, icons: impl IntoIterator<Item = Icon>) -> Self {
+        *self.rf().actions.borrow_mut() = icons.into_iter().collect();
+        self
+    }
+
+    /// What to do when a row's button is clicked: gets the data row and
+    /// the button's index in `row_actions`.
+    pub fn on_row_action(&self, f: impl FnMut(&Table, usize, usize) + 'static) {
+        *self.rf().on_action.borrow_mut() = Some(Box::new(f));
     }
 
     fn context_press(&self, at: Point) {
@@ -370,7 +412,7 @@ impl Table {
 
     /// Layout hook: the footer row's height (0 without a footer).
     pub(super) fn footer_height(&self, row_h: f32) -> f32 {
-        if self.rf().footer.borrow().is_some() {
+        if self.has_footer() {
             row_h
         } else {
             0.0
@@ -485,7 +527,7 @@ impl Table {
 
     fn paint_footer(&self, canvas: &mut Canvas, shown: &[Span]) {
         let footer = self.rf().footer_rect.get();
-        if self.rf().footer.borrow().is_none() || footer.h <= 0.0 {
+        if !self.has_footer() || footer.h <= 0.0 {
             return;
         }
         let t = theme::current();
@@ -525,7 +567,7 @@ impl Table {
             .filter(|cell| self.rf().truncated.borrow().contains(cell))
             .and_then(|(pos, col)| {
                 let row = self.row_at_pos(pos)?;
-                self.cell(row, col)
+                self.display_text(row, col)
             });
         let base = &self.0.base;
         let mut saved = self.rf().saved_tip.borrow_mut();
@@ -550,7 +592,7 @@ impl Table {
     pub(super) fn reorder_drag_start(&self, at: Point) -> Option<DragFn> {
         let m = modifiers::current();
         // Not while sorted, or with groups, tree rows or details showing.
-        if !self.rf().reorder.get() || !self.sort_keys().is_empty() || !self.0.data_state.is_plain() || self.is_loading() || m.shift || m.command() {
+        if !self.can_reorder() || m.shift || m.command() || m.alt {
             return None;
         }
         let rows = self.0.rows.clone();
@@ -587,6 +629,83 @@ impl Table {
             }
         };
         self.move_row(a, b);
+    }
+
+    /// Key hook: Alt+Up/Down move the current row up or down one place,
+    /// when rows can be reordered (as for dragging).
+    pub(super) fn reorder_key(&self, key: &Key) -> Option<bool> {
+        let m = modifiers::current();
+        if !m.alt || !matches!(key, Key::Up | Key::Down) || !self.can_reorder() {
+            return None;
+        }
+        let rows = &self.0.rows;
+        let pos = rows.sel().cursor().filter(|&p| rows.sel().contains(p))?;
+        let target = if matches!(key, Key::Up) { pos.checked_sub(1)? } else { pos + 1 };
+        if pos < rows.frozen() || target < rows.frozen() || target >= rows.len() {
+            return Some(true);
+        }
+        self.move_display(pos, target);
+        rows.reveal(target);
+        rows::fire(&self.rf().on_reordered, |f| f(self));
+        Some(true)
+    }
+
+    /// Whether rows can be moved now: reordering is on, the table is not
+    /// sorted, and no groups, tree rows or details show.
+    fn can_reorder(&self) -> bool {
+        self.rf().reorder.get() && self.sort_keys().is_empty() && self.0.data_state.is_plain() && !self.is_loading()
+    }
+
+    /// The row action buttons in row rect `r`, right to left from the
+    /// view's right edge.
+    fn action_rects(&self, r: Rect) -> Vec<Rect> {
+        let n = self.rf().actions.borrow().len();
+        let view = self.0.rows.view();
+        let size = (r.h - 6.0).clamp(ACTION_MIN, ACTION_MAX).min(r.h);
+        let y = r.y + (r.h - size) / 2.0;
+        let right = view.x + view.w - PAD_X / 2.0;
+        (0..n).map(|i| rect(right - (n - i) as f32 * (size + ACTION_GAP) + ACTION_GAP, y, size, size)).collect()
+    }
+
+    /// The row action button under `at`, as (display position, index).
+    pub(super) fn row_action_at(&self, at: Point) -> Option<(usize, usize)> {
+        if self.rf().actions.borrow().is_empty() || self.is_loading() {
+            return None;
+        }
+        let pos = self.0.rows.row_at(at)?;
+        self.row_at_pos(pos)?;
+        let r = self.0.rows.row_rect(pos);
+        self.action_rects(r).iter().position(|b| b.contains(at)).map(|i| (pos, i))
+    }
+
+    pub(super) fn fire_row_action(&self, pos: usize, index: usize) {
+        if let Some(row) = self.row_at_pos(pos) {
+            rows::fire(&self.rf().on_action, |f| f(self, row, index));
+        }
+    }
+
+    /// Paint hook: the row action buttons on row rect `r`, under the
+    /// pointer at `mouse`.
+    pub(super) fn paint_row_actions(&self, canvas: &mut Canvas, r: Rect, mouse: Point) {
+        let icons = self.rf().actions.borrow().clone();
+        if icons.is_empty() || self.0.rows.row_at(mouse).and_then(|p| self.row_at_pos(p)).is_none() {
+            return;
+        }
+        let t = theme::current();
+        let buttons = self.action_rects(r);
+        let (Some(first), Some(last)) = (buttons.first(), buttons.last()) else { return };
+        let back = rect(first.x - ACTION_GAP, first.y - 1.0, last.x + last.w - first.x + 2.0 * ACTION_GAP, first.h + 2.0);
+        canvas.with_clip(self.0.rows.view(), |canvas| {
+            canvas.fill_rounded_rect(back, t.radius.min(back.h / 2.0), t.surface);
+            for (b, icon) in buttons.iter().zip(icons) {
+                let lit = b.contains(mouse);
+                if lit {
+                    canvas.fill_rounded_rect(*b, t.radius.min(b.h / 2.0), t.hover);
+                }
+                let color = if lit { t.text } else { t.text_dim };
+                icons::draw(canvas, icon, b.inset(b.w * 0.22), color);
+            }
+        });
     }
 
     /// The column type-to-jump matches against.
@@ -834,6 +953,59 @@ mod tests {
         t.move_row(3, 0);
         assert_eq!(t.pinned_rows(), vec![0]);
         assert_eq!(t.cell(0, 0).as_deref(), Some("delta"));
+    }
+
+    #[test]
+    fn alt_arrows_move_the_current_row() {
+        let t = table().row_reorder(true);
+        let count = Rc::new(Cell::new(0));
+        let c = count.clone();
+        t.on_rows_reordered(move |_| c.set(c.get() + 1));
+        t.set_selected_rows([1]);
+        let alt = Modifiers { alt: true, ..Modifiers::default() };
+        modifiers::set(alt);
+        assert!(t.key(&Key::Up));
+        assert_eq!(t.cell(0, 0).as_deref(), Some("Alpha"));
+        assert_eq!(t.selected_rows(), vec![0], "the selection follows");
+        assert!(t.key(&Key::Up), "at the top: nothing moves");
+        assert!(t.key(&Key::Down));
+        assert!(t.key(&Key::Down));
+        assert_eq!(t.cell(2, 0).as_deref(), Some("Alpha"));
+        modifiers::set(Modifiers::default());
+        assert_eq!(count.get(), 3);
+        // Sorted: Alt+Down is an ordinary Down.
+        t.sort_by(0, SortOrder::Ascending);
+        modifiers::set(alt);
+        t.key(&Key::Down);
+        modifiers::set(Modifiers::default());
+        assert_eq!(count.get(), 3);
+    }
+
+    #[test]
+    fn row_action_buttons_on_hover() {
+        let Ok(text) = Text::load_default() else { return };
+        let t = table().row_actions([Icon::Copy, Icon::Close]);
+        lay_out(&t, &text);
+        let got = Rc::new(Cell::new(None));
+        let g = got.clone();
+        t.on_row_action(move |_, row, i| g.set(Some((row, i))));
+        let row_h = t.0.rows.row_h();
+        let r = t.0.rows.row_rect(2);
+        let buttons = t.action_rects(r);
+        assert_eq!(buttons.len(), 2);
+        let close = Point::new(buttons[1].x + buttons[1].w / 2.0, buttons[1].y + buttons[1].h / 2.0);
+        assert_eq!(t.row_action_at(close), Some((2, 1)));
+        assert!(t.drag_start(close).is_none(), "no drag from a button");
+        click(&t, close);
+        assert_eq!(got.get(), Some((2, 1)));
+        assert!(t.selected_rows().is_empty(), "a button does not select");
+        // Painted while hovered.
+        let mut buf = vec![0u32; 400 * 300];
+        let mut canvas = Canvas::new(&mut buf, 400, 300, 1.0, &text);
+        let input = Input { mouse: Some(close), ..Input::default() };
+        t.paint(&mut canvas, &input);
+        click(&t, Point::new(20.0, 1.0 + row_h * 1.5));
+        assert_eq!(t.selected_rows(), vec![0]);
     }
 
     #[test]

@@ -6,7 +6,14 @@ use crate::base::geometry::{Point, Rect, Size};
 use crate::render::bitmap::Bitmap;
 use crate::render::canvas::{Canvas, ImageStyle};
 use crate::render::text::Text;
-use crate::ui::widget::{Align, Constraints, Input, Sizing, Widget, WidgetBase};
+use crate::ui::icons::{self, Icon};
+use crate::ui::theme;
+use crate::ui::widget::{Action, Align, Constraints, Input, Sizing, Widget, WidgetBase};
+
+/// Size of a placeholder with nothing else to go by.
+const PLACEHOLDER: f32 = 64.0;
+
+type ClickFn = Box<dyn FnMut(&Image)>;
 
 /// How an `Image` sizes its picture inside the widget's rect.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -48,6 +55,18 @@ pub enum ImageFit {
 /// let gradient = Image::from_fn(64, 64, |x, y| Color::rgb(((x * 4) << 16 | (y * 4) << 8) as u32));
 /// ```
 ///
+/// An image with no pixels (`Image::placeholder`, or a file that could not
+/// be read with `Image::load_or_placeholder`) shows a gray box with a
+/// picture icon instead. `grayscale(true)` drops the colors, e.g. for a
+/// disabled or "offline" look, and `on_click` makes it clickable.
+///
+/// ```ignore
+/// let thumb = Image::load_or_placeholder("missing.png")
+///     .width(Sizing::Fixed(120.0))
+///     .height(Sizing::Fixed(80.0));
+/// let faded = Image::load("logo.png")?.grayscale(true).opacity(0.5);
+/// ```
+///
 /// Cloning gives another handle to the same image, not a copy.
 #[derive(Clone)]
 pub struct Image(Rc<Inner>);
@@ -63,6 +82,10 @@ struct Inner {
     opacity: Cell<f32>,
     smooth: Cell<bool>,
     border: Cell<(f32, Color)>,
+    grayscale: Cell<bool>,
+    /// The bitmap without colors, made when first needed.
+    gray: RefCell<Option<Rc<Bitmap>>>,
+    on_click: RefCell<Option<ClickFn>>,
 }
 
 impl Image {
@@ -89,7 +112,21 @@ impl Image {
             opacity: Cell::new(1.0),
             smooth: Cell::new(true),
             border: Cell::new((0.0, Color::rgb(0))),
+            grayscale: Cell::new(false),
+            gray: RefCell::new(None),
+            on_click: RefCell::new(None),
         }))
+    }
+
+    /// An image with no pixels yet: draws a gray box with a picture icon,
+    /// 64x64 unless given a `width`/`height`. Fill it in with `set_bitmap`.
+    pub fn placeholder() -> Self {
+        Self::from_rgba(0, 0, Vec::new())
+    }
+
+    /// Read an image file, or show a placeholder if it can't be read.
+    pub fn load_or_placeholder(path: impl AsRef<std::path::Path>) -> Self {
+        Self::load(path).unwrap_or_else(|_| Self::placeholder())
     }
 
     /// Decode an image file's bytes (PNG with the `png` feature, BMP, PPM, PGM, PAM).
@@ -159,6 +196,44 @@ impl Image {
         self
     }
 
+    /// Show the picture in shades of gray.
+    pub fn grayscale(self, on: bool) -> Self {
+        self.set_grayscale(on);
+        self
+    }
+
+    pub fn set_grayscale(&self, on: bool) {
+        self.0.grayscale.set(on);
+    }
+
+    /// Run `f` when the image is clicked.
+    pub fn on_click(&self, f: impl FnMut(&Image) + 'static) {
+        *self.0.on_click.borrow_mut() = Some(Box::new(f));
+    }
+
+    /// Whether there are no pixels (it shows the placeholder).
+    pub fn is_placeholder(&self) -> bool {
+        let b = self.0.bitmap.borrow();
+        b.width() == 0 || b.height() == 0
+    }
+
+    /// The pixels to draw: the bitmap, or its gray copy.
+    fn shown_bitmap(&self) -> Rc<Bitmap> {
+        if !self.0.grayscale.get() {
+            return self.bitmap();
+        }
+        let mut gray = self.0.gray.borrow_mut();
+        gray.get_or_insert_with(|| {
+            let b = self.0.bitmap.borrow();
+            Rc::new(Bitmap::from_fn(b.width(), b.height(), |x, y| {
+                let c = b.pixel(x, y);
+                let l = (0.299 * c.r as f32 + 0.587 * c.g as f32 + 0.114 * c.b as f32).round() as u8;
+                Color { r: l, g: l, b: l, a: c.a }
+            }))
+        })
+        .clone()
+    }
+
     pub fn set_opacity(&self, opacity: f32) {
         self.0.opacity.set(opacity.clamp(0.0, 1.0));
     }
@@ -166,6 +241,7 @@ impl Image {
     /// Show different pixels (takes effect on the next layout/paint).
     pub fn set_bitmap(&self, bitmap: Bitmap) {
         *self.0.bitmap.borrow_mut() = Rc::new(bitmap);
+        self.0.gray.borrow_mut().take();
     }
 
     /// Show different raw RGBA8 pixels (see `from_rgba`).
@@ -224,7 +300,10 @@ impl Widget for Image {
     }
 
     fn layout(&self, _text: &Text, origin: Point, constraints: Constraints) -> Size {
-        let natural = self.image_size();
+        let mut natural = self.image_size();
+        if self.is_placeholder() {
+            natural = Size::new(PLACEHOLDER, PLACEHOLDER);
+        }
         let pick = |sizing: Sizing, max: f32| match sizing {
             Sizing::Fit => None,
             Sizing::Fixed(v) => Some(v),
@@ -248,7 +327,11 @@ impl Widget for Image {
 
     fn paint(&self, canvas: &mut Canvas, _input: &Input) {
         let rect = self.rect();
-        let bitmap = self.bitmap();
+        if self.is_placeholder() {
+            self.paint_placeholder(canvas, rect);
+            return;
+        }
+        let bitmap = self.shown_bitmap();
         let mut dest = fit_rect(self.0.fit.get(), self.image_size(), rect, self.0.align.get());
         // Unscaled pictures land on whole pixels, so they stay sharp.
         if dest.w == self.image_size().w && dest.h == self.image_size().h {
@@ -283,6 +366,46 @@ impl Widget for Image {
             dest,
             ImageStyle { opacity, smooth: self.0.smooth.get(), clip: Some(clip), radius },
         );
+    }
+
+    fn click(&self, press: Point, release: Point, out: &mut Vec<Action>) {
+        let r = self.rect();
+        if self.0.on_click.borrow().is_none() || !(r.contains(press) && r.contains(release)) {
+            return;
+        }
+        let image = self.clone();
+        out.push(Box::new(move || {
+            let Some(mut f) = image.0.on_click.borrow_mut().take() else { return };
+            f(&image);
+            let mut slot = image.0.on_click.borrow_mut();
+            if slot.is_none() {
+                *slot = Some(f);
+            }
+        }));
+    }
+}
+
+impl Image {
+    /// A gray box with a picture icon, in the image's shape and border.
+    fn paint_placeholder(&self, canvas: &mut Canvas, rect: Rect) {
+        if rect.w <= 0.0 || rect.h <= 0.0 {
+            return;
+        }
+        let t = theme::current();
+        let radius = self.0.radius.get();
+        let (border, color) = self.0.border.get();
+        canvas.with_opacity(self.0.opacity.get(), |canvas| {
+            canvas.fill_rounded_rect(rect, radius, t.surface);
+            if border > 0.0 {
+                crate::ui::widgets::display_kit::ring(canvas, rect, radius, border, color);
+            }
+            let s = (rect.w.min(rect.h) * 0.4).min(48.0);
+            let icon = Rect::new(
+                Point::new(rect.x + (rect.w - s) / 2.0, rect.y + (rect.h - s) / 2.0),
+                Size::new(s, s),
+            );
+            icons::draw(canvas, Icon::Image, icon, t.text_dim);
+        });
     }
 }
 
@@ -432,6 +555,21 @@ mod tests {
         assert_eq!(buf[6 * 12 + 6], 0xFF0000);
         assert_eq!(buf[12 + 1], 0xFFFFFF);
         assert_eq!(buf[6 * 12 + 11], 0xFFFFFF);
+    }
+
+    #[test]
+    fn placeholder_and_grayscale() {
+        let Ok(text) = Text::load_default() else { return };
+        let c = Constraints::loose(Size::new(1000.0, 1000.0));
+        let empty = Image::placeholder();
+        assert!(empty.is_placeholder());
+        assert_eq!(empty.layout(&text, Point::ZERO, c), Size::new(PLACEHOLDER, PLACEHOLDER));
+        assert!(Image::load_or_placeholder("/no/such/file.png").is_placeholder());
+        let img = Image::from_fn(1, 1, |_, _| Color::rgb(0xFF0000)).grayscale(true);
+        let gray = img.shown_bitmap().pixel(0, 0);
+        assert_eq!((gray.r, gray.g, gray.b), (76, 76, 76));
+        img.set_grayscale(false);
+        assert_eq!(img.shown_bitmap().pixel(0, 0).r, 255);
     }
 
     #[test]
