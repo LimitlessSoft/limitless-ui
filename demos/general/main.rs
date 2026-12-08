@@ -17,6 +17,13 @@ use chart_pages::CHART_PAGES;
 use power_pages::*;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Draw with the GPU when there is one (Vulkan, then Metal or DX12,
+    // then OpenGL), else with the CPU. LIMITLESS_UI_BACKEND=cpu overrides.
+    run(main_window(), &[Backend::Vulkan, Backend::Metal, Backend::Dx12, Backend::Gl, Backend::Cpu])
+}
+
+/// Build the demo's main window with all its content.
+fn main_window() -> Window {
     let window = Window::new("limitless-ui")
         .decorations(Decorations::Custom(TitleBar::new()))
         .icon(app_icon());
@@ -283,10 +290,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     layout.add(&right);
     window.add(&layout);
-
-    // Draw with the GPU when there is one (Vulkan, then Metal or DX12,
-    // then OpenGL), else with the CPU. LIMITLESS_UI_BACKEND=cpu overrides.
-    run(window, &[Backend::Vulkan, Backend::Metal, Backend::Dx12, Backend::Gl, Backend::Cpu])
+    window
 }
 
 /// How many one-second samples the resource charts keep.
