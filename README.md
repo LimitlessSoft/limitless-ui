@@ -44,7 +44,7 @@ run(window, &[Backend::Vulkan, Backend::Metal, Backend::Dx12, Backend::Gl, Backe
 - `every_frame(f)` runs `f` right before each frame, for smooth animation; `frames_drawn()` counts frames, for an FPS readout (demo: Charts > Live Chart).
 - Backends that fail are reported on stderr with the reason, then the next one is tried.
 
-Both renderers draw the same picture: `src/render/gpu/` has a test comparing them pixel by pixel.
+Both renderers draw the same picture: `src/render/gpu/` has a test comparing them pixel by pixel, and `cargo run --release --example general -- --gpu-audit` compares every demo page.
 
 ## Model
 

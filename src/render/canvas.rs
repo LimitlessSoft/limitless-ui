@@ -13,7 +13,7 @@ use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect};
 use crate::render::bitmap::Bitmap;
 use crate::render::frame::{FxHasher, Recorder};
-use crate::render::list::{kind, Cmd, DisplayList, Inst, TexKey, Upload};
+use crate::render::list::{kind, Cmd, DisplayList, Inst, TexKey, Upload, DATA_TEX};
 use crate::render::text::Text;
 
 /// Polygons with more corners than this are drawn as masks on the GPU.
@@ -404,47 +404,53 @@ impl<'a> Canvas<'a> {
         }
     }
 
-    /// For the display list: the instance color and `k[3]` that draw
-    /// `paint`. A solid color is the color itself and `k[3]` 0; any other
-    /// paint goes into the frame's data table (`k[3]` is its row + 1) and
-    /// the color is white faded by the opacity. The shader then works out
-    /// each pixel's color like `Paint::at`. `None` when the table is full.
+    /// For the display list: the instance color, `k[3]` and texture that
+    /// draw `paint`. A solid color is the color itself, `k[3]` 0 and no
+    /// texture; any other paint goes into the frame's data table (`k[3]`
+    /// is its row + 1, the texture `DATA_TEX`) and the color is white
+    /// faded by the opacity. The shader then works out each pixel's color
+    /// like `Paint::at`. `None` when the table is full.
     ///
-    /// Rows: `[kind (1 linear, 2 checker, 3 stripes), stop count, scale, 0]`,
-    /// then per kind (floats as bits, colors as RGBA8, red lowest):
-    /// linear `[from.x, from.y, to.x, to.y]` and the stops two per row
-    /// `[t, color, t, color]`; checker `[origin.x, origin.y, cell, 0]`,
-    /// `[a, b, 0, 0]`; stripes `[period, offset, color, 0]`.
-    fn gpu_paint(&mut self, paint: &Paint) -> Option<([f32; 4], u32)> {
-        let f = f32::to_bits;
-        let c = |c: Color| c.r as u32 | (c.g as u32) << 8 | (c.b as u32) << 16 | (c.a as u32) << 24;
-        let mut rows = [[0u32; 4]; 2 + Stops::MAX / 2];
+    /// Rows of four floats (all values stay exact: small integers, the
+    /// paint's own floats, color channels as 0..=255): first
+    /// `[kind (1 linear, 2 checker, 3 stripes), stop count, scale, 0]`,
+    /// then per kind: linear `[from.x, from.y, to.x, to.y]`, the stop
+    /// positions four per row, then one row per stop color; checker
+    /// `[origin.x, origin.y, cell, 0]` and the colors `a`, `b`; stripes
+    /// `[period, offset, 0, 0]` and the color.
+    fn gpu_paint(&mut self, paint: &Paint) -> Option<([f32; 4], u32, TexKey)> {
+        let c = |c: Color| [c.r as f32, c.g as f32, c.b as f32, c.a as f32];
+        let mut rows = [[0f32; 4]; 4 + Stops::MAX];
+        let s = self.scale;
         let n = match *paint {
-            Paint::Solid(col) => return Some((self.rgba(col), 0)),
+            Paint::Solid(col) => return Some((self.rgba(col), 0, 0)),
             Paint::Linear { from, to, ref stops } => {
                 let st = stops.as_slice();
-                rows[0] = [1, st.len() as u32, f(self.scale), 0];
-                rows[1] = [f(from.x), f(from.y), f(to.x), f(to.y)];
-                for (row, pair) in rows[2..].iter_mut().zip(st.chunks(2)) {
-                    let (t1, c1) = pair.get(1).map_or((0, 0), |&(t, col)| (f(t), c(col)));
-                    *row = [f(pair[0].0), c(pair[0].1), t1, c1];
+                let ts = st.len().div_ceil(4);
+                rows[0] = [1.0, st.len() as f32, s, 0.0];
+                rows[1] = [from.x, from.y, to.x, to.y];
+                for (i, &(t, col)) in st.iter().enumerate() {
+                    rows[2 + i / 4][i % 4] = t;
+                    rows[2 + ts + i] = c(col);
                 }
-                2 + st.len().div_ceil(2)
+                2 + ts + st.len()
             }
             Paint::Checker { origin, cell, a, b } => {
-                rows[0] = [2, 0, f(self.scale), 0];
-                rows[1] = [f(origin.x), f(origin.y), f(cell.max(1e-3)), 0];
-                rows[2] = [c(a), c(b), 0, 0];
-                3
+                rows[0] = [2.0, 0.0, s, 0.0];
+                rows[1] = [origin.x, origin.y, cell.max(1e-3), 0.0];
+                rows[2] = c(a);
+                rows[3] = c(b);
+                4
             }
             Paint::Stripes { period, offset, color } => {
-                rows[0] = [3, 0, f(self.scale), 0];
-                rows[1] = [f(period.max(1e-3)), f(offset), c(color), 0];
-                2
+                rows[0] = [3.0, 0.0, s, 0.0];
+                rows[1] = [period.max(1e-3), offset, 0.0, 0.0];
+                rows[2] = c(color);
+                3
             }
         };
         let at = self.list.as_mut()?.push_data(rows[..n].iter().copied())?;
-        Some(([1.0, 1.0, 1.0, self.opacity], at + 1))
+        Some(([1.0, 1.0, 1.0, self.opacity], at + 1, DATA_TEX))
     }
 
     /// For the display list: rasterize `draw` on the CPU into a texture
@@ -458,8 +464,11 @@ impl<'a> Canvas<'a> {
         if x0 >= x1 || y0 >= y1 || x1 <= cx0 || x0 >= cx1 || y1 <= cy0 || y0 >= cy1 {
             return;
         }
+        // Opacity is drawn into the mask, as the CPU applies it: to each
+        // shape, not to the group (overlapping shapes show through).
+        let opacity = self.opacity;
         let mut h = FxHasher::default();
-        (key, x0, y0, x1, y1, self.scale.to_bits()).hash(&mut h);
+        (key, x0, y0, x1, y1, self.scale.to_bits(), opacity.to_bits()).hash(&mut h);
         let key = h.finish() | 1; // never 0, which means "no texture"
         let (scale, text) = (self.scale, self.text);
         let Some(list) = &mut self.list else { return };
@@ -469,8 +478,11 @@ impl<'a> Canvas<'a> {
             // both the coverage and the (premultiplied) color.
             let mut black = vec![0u32; w * h];
             let mut white = vec![0xFF_FFFFu32; w * h];
-            draw(&mut Canvas::region(&mut black, x0, y0, w, h, scale, text));
-            draw(&mut Canvas::region(&mut white, x0, y0, w, h, scale, text));
+            for buf in [&mut black, &mut white] {
+                let mut c = Canvas::region(buf, x0, y0, w, h, scale, text);
+                c.opacity = opacity;
+                draw(&mut c);
+            }
             let mut rgba = Vec::with_capacity(w * h * 4);
             for (&b, &wh) in black.iter().zip(&white) {
                 let ch = |v: u32, sh: u32| ((v >> sh) & 0xFF) as i32;
@@ -482,7 +494,7 @@ impl<'a> Canvas<'a> {
         let (x0, y0, x1, y1) = (x0 as f32, y0 as f32, x1 as f32, y1 as f32);
         let inst = Inst {
             rect: [x0, y0, x1, y1],
-            color: [1.0, 1.0, 1.0, self.opacity],
+            color: [1.0, 1.0, 1.0, 1.0],
             p: [x0, y0, 0.0, 0.0],
             k: [kind::MASK, 0, 0, 0],
             ..Inst::default()
@@ -714,7 +726,7 @@ impl<'a> Canvas<'a> {
     /// false (draw it as a mask) when the frame's paint table is full.
     fn area_on_gpu(&mut self, top: &[Point], bottom: &[Point], paint: &Paint) -> bool {
         let s = self.scale;
-        let Some((color, pref)) = self.gpu_paint(paint) else {
+        let Some((color, pref, tex)) = self.gpu_paint(paint) else {
             return false;
         };
         let k = [kind::AREA, 0, 0, pref];
@@ -747,7 +759,7 @@ impl<'a> Canvas<'a> {
                     k,
                     ..Inst::default()
                 };
-                self.push(inst, 0);
+                self.push(inst, tex);
             }
             ya = yb;
         }
@@ -822,7 +834,14 @@ impl<'a> Canvas<'a> {
         }
         if self.list.is_some() {
             let s = self.scale;
-            let rect = [area.x * s - 1.0, area.y * s - 1.0, (area.x + area.w) * s + 1.0, (area.y + area.h) * s + 1.0];
+            // Exactly the pixels the CPU visits (`px_box`): near a sharp
+            // corner, coverage reaches past the triangle's bounds.
+            let rect = [
+                (area.x * s).floor(),
+                (area.y * s).floor(),
+                ((area.x + area.w) * s).ceil(),
+                ((area.y + area.h) * s).ceil(),
+            ];
             let inst = Inst {
                 rect,
                 color: self.rgba(color),
@@ -883,7 +902,7 @@ impl<'a> Canvas<'a> {
             // edges: those become masks, as does a full data table.
             let rows = corners.chunks(2).map(|p| {
                 let (x1, y1) = p.get(1).map_or((0.0, 0.0), |q| (q.x * s, q.y * s));
-                [(p[0].x * s).to_bits(), (p[0].y * s).to_bits(), x1.to_bits(), y1.to_bits()]
+                [p[0].x * s, p[0].y * s, x1, y1]
             });
             let at = if corners.len() <= POLYGON_MAX { self.list.as_mut().and_then(|l| l.push_data(rows)) } else { None };
             if let Some(at) = at {
@@ -895,7 +914,7 @@ impl<'a> Canvas<'a> {
                     k: [kind::POLYGON, at, corners.len() as u32, 0],
                     ..Inst::default()
                 };
-                self.push(inst, 0);
+                self.push(inst, DATA_TEX);
                 return;
             }
             let mut h = FxHasher::default();
@@ -1044,7 +1063,7 @@ impl<'a> Canvas<'a> {
                 return;
             }
             match self.gpu_paint(&paint) {
-                Some((color, pref)) => {
+                Some((color, pref, tex)) => {
                     let inst = Inst {
                         rect: [x0 - 1.0, y0 - 1.0, x1 + 1.0, y1 + 1.0],
                         color,
@@ -1053,7 +1072,7 @@ impl<'a> Canvas<'a> {
                         k: [kind::RECT, 0, 0, pref],
                         ..Inst::default()
                     };
-                    self.push(inst, 0);
+                    self.push(inst, tex);
                 }
                 None => {
                     // The frame's paint table is full.
@@ -1144,7 +1163,7 @@ impl<'a> Canvas<'a> {
         let irad = (rad - w).max(0.0);
         if self.list.is_some() {
             match self.gpu_paint(&paint) {
-                Some((color, pref)) => {
+                Some((color, pref, tex)) => {
                     let inst = Inst {
                         rect: [o.0 - 1.0, o.1 - 1.0, o.2 + 1.0, o.3 + 1.0],
                         color,
@@ -1153,7 +1172,7 @@ impl<'a> Canvas<'a> {
                         k: [kind::STROKE, 0, 0, pref],
                         ..Inst::default()
                     };
-                    self.push(inst, 0);
+                    self.push(inst, tex);
                 }
                 None => {
                     // The frame's paint table is full.
@@ -1603,7 +1622,7 @@ mod tests {
         assert_eq!(recorded(&mut list, |c| c.fill_polygon(&many, Color::rgb(0xFF0000))), [(kind::MASK, false)]);
         // A full table: everything is a mask.
         let full = |c: &mut Canvas| {
-            c.list.as_mut().unwrap().data.resize(crate::render::list::DATA_MAX, [0; 4]);
+            c.list.as_mut().unwrap().data.resize(crate::render::list::DATA_MAX, [0.0; 4]);
             draw(c);
         };
         assert!(recorded(&mut list, full).iter().all(|&(k, _)| k == kind::MASK));

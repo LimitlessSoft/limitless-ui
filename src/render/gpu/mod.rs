@@ -22,7 +22,7 @@ use crate::platform::backend::Backend;
 use crate::base::color::Color;
 use crate::render::canvas::Canvas;
 use crate::render::frame::{Damage, PxRect};
-use crate::render::list::{DisplayList, Inst, TexKey, ATLAS, DATA_WIDTH};
+use crate::render::list::{DisplayList, Inst, TexKey, ATLAS, DATA_TEX, DATA_WIDTH};
 use crate::render::text::Text;
 
 /// Textures unused for this many frames are freed.
@@ -39,15 +39,13 @@ pub(crate) struct Gpu {
     layout: wgpu::BindGroupLayout,
     globals: wgpu::Buffer,
     atlas: wgpu::Texture,
-    atlas_view: wgpu::TextureView,
-    /// Bind group for commands without an image (a 1x1 stand-in).
+    /// Bind group for commands without an image: the glyph atlas.
     plain: wgpu::BindGroup,
     textures: HashMap<TexKey, (wgpu::Texture, wgpu::BindGroup)>,
     instances: wgpu::Buffer,
     /// The frame's paint and polygon table (`DisplayList::data`) as an
-    /// RGBA32Uint texture `DATA_WIDTH` wide, in bind group 1, and how
-    /// many rows it has room for.
-    data_layout: wgpu::BindGroupLayout,
+    /// RGBA32Float texture `DATA_WIDTH` wide, its bind group (commands
+    /// with `tex == DATA_TEX` use it), and how many rows it has room for.
     data: (wgpu::Texture, wgpu::BindGroup),
     data_rows: u32,
     list: DisplayList,
@@ -103,6 +101,14 @@ fn backends(b: Backend) -> wgpu::Backends {
     }
 }
 
+/// wgpu's default instance flags, minus checks of indirect draws: we make
+/// none, and on OpenGL contexts without compute shaders in GLSL (NVIDIA's
+/// GL 3.3 core context) setting those checks up fails, losing the device
+/// as it is created ("Parent device is lost").
+fn instance_flags(flags: wgpu::InstanceFlags) -> wgpu::InstanceFlags {
+    flags - wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL
+}
+
 impl Gpu {
     /// Set up `backend` for drawing into `window`, or say why it can't.
     pub(crate) fn new(
@@ -116,6 +122,7 @@ impl Gpu {
         }
         let mut desc = wgpu::InstanceDescriptor::new_with_display_handle(Box::new(display));
         desc.backends = flags;
+        desc.flags = instance_flags(desc.flags);
         let instance = wgpu::Instance::new(desc);
         let surface = instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
@@ -152,8 +159,8 @@ impl Gpu {
         Ok((gpu, ws))
     }
 
-    /// A GPU without a window, drawing into textures (for tests).
-    #[cfg(test)]
+    /// A GPU without a window, drawing into textures (for tests and
+    /// `Offscreen`).
     pub(crate) fn headless(backend: Backend) -> Result<Gpu, String> {
         let flags = backends(backend);
         if flags.is_empty() || (wgpu::Instance::enabled_backend_features() & flags).is_empty() {
@@ -161,6 +168,7 @@ impl Gpu {
         }
         let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
         desc.backends = flags;
+        desc.flags = instance_flags(desc.flags);
         let instance = wgpu::Instance::new(desc);
         let adapter = pollster::block_on(instance.request_adapter(&Default::default())).map_err(|e| e.to_string())?;
         let info = adapter.get_info();
@@ -223,25 +231,11 @@ impl Gpu {
                     count: None,
                 },
                 texture_entry(1),
-                texture_entry(2),
             ],
-        });
-        let data_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("limitless-ui data"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Uint,
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
-                },
-                count: None,
-            }],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("limitless-ui"),
-            bind_group_layouts: &[Some(&layout), Some(&data_layout)],
+            bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
         let attrs = wgpu::vertex_attr_array![
@@ -290,15 +284,14 @@ impl Gpu {
         });
         let atlas = device.create_texture(&texture_desc(ATLAS, ATLAS, wgpu::TextureFormat::R8Unorm));
         let atlas_view = atlas.create_view(&Default::default());
-        let blank = device.create_texture(&texture_desc(1, 1, wgpu::TextureFormat::Rgba8Unorm));
-        let plain = bind_group(&device, &layout, &globals, &atlas_view, &blank.create_view(&Default::default()));
+        let plain = bind_group(&device, &layout, &globals, &atlas_view);
         let instances = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("limitless-ui instances"),
             size: 4096 * std::mem::size_of::<Inst>() as u64,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let data = data_texture(&device, &data_layout, 1);
+        let data = data_texture(&device, &layout, &globals, 1);
 
         Gpu {
             device,
@@ -309,11 +302,9 @@ impl Gpu {
             layout,
             globals,
             atlas,
-            atlas_view,
             plain,
             textures: HashMap::new(),
             instances,
-            data_layout,
             data,
             data_rows: 1,
             list: DisplayList::default(),
@@ -562,7 +553,6 @@ impl Gpu {
                 multiview_mask: None,
             });
             pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(1, &self.data.1, &[]);
             pass.set_vertex_buffer(0, self.instances.slice(..));
             // One draw per run of commands with the same texture and clip.
             let cmds = &self.list.cmds;
@@ -573,7 +563,11 @@ impl Gpu {
                 while end < cmds.len() && cmds[end].tex == tex && cmds[end].clip == clip {
                     end += 1;
                 }
-                let group = if tex == 0 { Some(&self.plain) } else { self.textures.get(&tex).map(|(_, g)| g) };
+                let group = match tex {
+                    0 => Some(&self.plain),
+                    DATA_TEX => Some(&self.data.1),
+                    _ => self.textures.get(&tex).map(|(_, g)| g),
+                };
                 let (x0, y0) = (clip.0.min(width), clip.1.min(height));
                 let (x1, y1) = (clip.2.min(width), clip.3.min(height));
                 if let (Some(group), true) = (group, x0 < x1 && y0 < y1) {
@@ -587,8 +581,8 @@ impl Gpu {
         encoder
     }
 
-    /// Draw a frame offscreen and read it back as 0RGB pixels (for tests).
-    #[cfg(test)]
+    /// Draw a frame offscreen and read it back as 0RGB pixels (for tests
+    /// and `Offscreen`).
     pub(crate) fn render_offscreen(
         &mut self,
         width: u32,
@@ -624,8 +618,8 @@ impl Gpu {
         self.read_back(encoder, layer.texture.as_ref().expect("drawn above"))
     }
 
-    /// Run `encoder`, then copy `target` back as 0RGB pixels (for tests).
-    #[cfg(test)]
+    /// Run `encoder`, then copy `target` back as 0RGB pixels (for tests
+    /// and `Offscreen`).
     fn read_back(&mut self, mut encoder: wgpu::CommandEncoder, target: &wgpu::Texture) -> Vec<u32> {
         let (width, height) = (target.width(), target.height());
         let row = (width * 4).div_ceil(256) * 256;
@@ -700,7 +694,7 @@ impl Gpu {
                 wgpu::Extent3d { width: up.width, height: up.height, depth_or_array_layers: 1 },
             );
             let view = texture.create_view(&Default::default());
-            let group = bind_group(&self.device, &self.layout, &self.globals, &self.atlas_view, &view);
+            let group = bind_group(&self.device, &self.layout, &self.globals, &view);
             self.textures.insert(up.key, (texture, group));
         }
         for key in self.list.evict(KEEP_FRAMES, TEXTURE_BUDGET) {
@@ -720,7 +714,7 @@ impl Gpu {
         }
         if rows > self.data_rows {
             self.data_rows = rows.next_power_of_two();
-            self.data = data_texture(&self.device, &self.data_layout, self.data_rows);
+            self.data = data_texture(&self.device, &self.layout, &self.globals, self.data_rows);
         }
         // Whole rows, then what is left in a last partial one.
         let full = data.len() / width;
@@ -746,14 +740,14 @@ impl Gpu {
 }
 
 /// A data texture with room for `rows` rows of `DATA_WIDTH`, and its bind group.
-fn data_texture(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, rows: u32) -> (wgpu::Texture, wgpu::BindGroup) {
-    let texture = device.create_texture(&texture_desc(DATA_WIDTH, rows, wgpu::TextureFormat::Rgba32Uint));
-    let view = texture.create_view(&Default::default());
-    let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("limitless-ui data"),
-        layout,
-        entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) }],
-    });
+fn data_texture(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    globals: &wgpu::Buffer,
+    rows: u32,
+) -> (wgpu::Texture, wgpu::BindGroup) {
+    let texture = device.create_texture(&texture_desc(DATA_WIDTH, rows, wgpu::TextureFormat::Rgba32Float));
+    let group = bind_group(device, layout, globals, &texture.create_view(&Default::default()));
     (texture, group)
 }
 
@@ -775,23 +769,21 @@ fn bind_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     globals: &wgpu::Buffer,
-    atlas: &wgpu::TextureView,
-    image: &wgpu::TextureView,
+    texture: &wgpu::TextureView,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("limitless-ui"),
         layout,
         entries: &[
             wgpu::BindGroupEntry { binding: 0, resource: globals.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(atlas) },
-            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(image) },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(texture) },
         ],
     })
 }
 
 /// The bytes of plain-old-data values (floats and integers only).
 fn as_bytes<T: Copy>(v: &[T]) -> &[u8] {
-    // SAFETY: only used with `f32` arrays, `[u32; 4]` rows and `Inst`,
+    // SAFETY: only used with `f32` arrays, `[f32; 4]` rows and `Inst`,
     // which is `repr(C)` with only 4-byte fields: no padding, every byte
     // initialized.
     unsafe { std::slice::from_raw_parts(v.as_ptr().cast(), std::mem::size_of_val(v)) }
@@ -920,6 +912,24 @@ mod tests {
             c.stroke_line(Point::new(10.0, 200.0), Point::new(150.0, 20.0), 1.0, Color::rgb(0x00FF00));
             c.fill_triangle(Point::new(200.0, 30.0), Point::new(300.0, 120.0), Point::new(180.0, 150.0), Color::rgb(0xFF00FF));
         });
+        check("thin triangles", g, |c| {
+            bg(c);
+            // Lines as two triangles each, like the title bar's close
+            // button: coverage near the sharp corners reaches past the
+            // triangles' bounds, where the CPU doesn't draw.
+            for i in 0..12 {
+                let (x, y) = (10.0 + i as f32 * 25.3, 20.0 + (i % 3) as f32 * 0.37);
+                for (a, b) in [((x, y), (x + 10.0, y + 10.0)), ((x + 10.0, y), (x, y + 10.0))] {
+                    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+                    let len = (dx * dx + dy * dy).sqrt();
+                    let (nx, ny) = (-dy / len * 0.5, dx / len * 0.5);
+                    let p = |x: f32, y: f32| Point::new(x, y);
+                    let color = Color::rgb(0xFFFFFF);
+                    c.fill_triangle(p(a.0 + nx, a.1 + ny), p(a.0 - nx, a.1 - ny), p(b.0 - nx, b.1 - ny), color);
+                    c.fill_triangle(p(a.0 + nx, a.1 + ny), p(b.0 - nx, b.1 - ny), p(b.0 + nx, b.1 + ny), color);
+                }
+            }
+        });
         check("text", g, |c| {
             bg(c);
             c.draw_text("Hello, GPU! gjpqy 0123", Point::new(10.0, 10.0), 16.0, Color::rgb(0xFFFFFF));
@@ -934,6 +944,17 @@ mod tests {
             c.fill_area(&top, &[Point::new(150.0, 220.0), Point::new(300.0, 220.0)], Color::rgba(0x88FF88, 160));
             c.keyed(r(220.0, 20.0, 40.0, 40.0), 7u8, |c| {
                 c.fill_shape(r(220.0, 20.0, 40.0, 40.0), Color::rgb(0xFFFFFF), |p| (p.x - 240.0).hypot(p.y - 40.0) < 15.0)
+            });
+            // Opacity applies to each shape, also inside a mask: where
+            // these strokes overlap they show through each other.
+            c.with_opacity(0.5, |c| {
+                c.keyed(r(220.0, 70.0, 80.0, 40.0), 8u8, |c| {
+                    for i in 0..4 {
+                        let x = 225.0 + i as f32 * 18.0;
+                        c.stroke_line(Point::new(x, 75.0), Point::new(x + 10.0, 105.0), 4.0, Color::rgb(0xFFFFFF));
+                        c.stroke_line(Point::new(x + 10.0, 105.0), Point::new(x + 18.0, 75.0), 4.0, Color::rgb(0xFFFFFF));
+                    }
+                })
             });
         });
         check("areas", g, |c| {
