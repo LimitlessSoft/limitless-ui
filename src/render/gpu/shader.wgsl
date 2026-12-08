@@ -13,6 +13,10 @@ struct Globals {
 @group(0) @binding(1) var atlas: texture_2d<f32>;
 // The instance's image or mask, premultiplied RGBA.
 @group(0) @binding(2) var image: texture_2d<f32>;
+// This frame's paints and polygon corners (`DisplayList::data`): rows of
+// four u32, DATA_WIDTH to a texture row.
+@group(1) @binding(0) var data: texture_2d<u32>;
+const DATA_WIDTH: u32 = 1024u;
 
 struct Inst {
     @location(0) rect: vec4<f32>,
@@ -41,10 +45,12 @@ const IMAGE: u32 = 5u;
 const MASK: u32 = 6u;
 const GLYPH: u32 = 7u;
 const AREA: u32 = 8u;
+const POLYGON: u32 = 9u;
 
 const TAU: f32 = 6.283185307179586;
 const HALF_PI: f32 = 1.5707963267948966;
 const BIG: f32 = 1e30;
+const SQRT_2: f32 = 1.4142135623730951;
 
 @vertex
 fn vs(@builtin(vertex_index) v: u32, inst: Inst) -> Varying {
@@ -226,9 +232,8 @@ fn image_color(c: vec2<f32>, in: Varying) -> vec4<f32> {
 // top and bottom lines. Like the CPU: each column takes the lines' height
 // at its center; coverage is exact vertically and at the area's ends.
 // p: top line (xa, top at xa, xb, top at xb); q: (bottom at xa, bottom at
-// xb, area x0, area x1); r: gradient from, to; color: first color;
-// k: (AREA, second color as RGBA8, stop positions as two u16, opacity).
-fn area_color(c: vec2<f32>, in: Varying) -> vec4<f32> {
+// xb, area x0, area x1).
+fn area_cov(c: vec2<f32>, in: Varying) -> f32 {
     let x = clamp(c.x, in.p.x, in.p.z);
     let span = in.p.z - in.p.x;
     var f = 0.0;
@@ -241,25 +246,152 @@ fn area_color(c: vec2<f32>, in: Varying) -> vec4<f32> {
     let bottom = max(a, b);
     let py = floor(c.y);
     let px = floor(c.x);
-    let cov = sat(min(px + 1.0, in.q.w) - max(px, in.q.z)) * sat(min(py + 1.0, bottom) - max(py, top));
-    // Gradient position, then the two stops.
-    let d = in.r.zw - in.r.xy;
-    let len2 = dot(d, d);
-    var t = 0.0;
-    if len2 > 0.0 {
-        t = dot(c - in.r.xy, d) / len2;
+    return sat(min(px + 1.0, in.q.w) - max(px, in.q.z)) * sat(min(py + 1.0, bottom) - max(py, top));
+}
+
+fn row(i: u32) -> vec4<u32> {
+    return textureLoad(data, vec2<i32>(i32(i % DATA_WIDTH), i32(i / DATA_WIDTH)), 0);
+}
+
+// An RGBA8 color (red in the low byte) as 0..=255 floats.
+fn rgba8(c: u32) -> vec4<f32> {
+    return vec4<f32>(f32(c & 255u), f32((c >> 8u) & 255u), f32((c >> 16u) & 255u), f32(c >> 24u));
+}
+
+// `Stops::at`: `n` stops from row `at` on, two per row (t, color, t, color).
+// 0..=255, rounded like the CPU's 8-bit mix.
+fn stops_at(at: u32, n: u32, t: f32) -> vec4<f32> {
+    let first = row(at);
+    var pt = bitcast<f32>(first.x);
+    var pc = rgba8(first.y);
+    if t <= pt {
+        return pc;
     }
-    let t0 = f32(in.k.z & 0xFFFFu) / 65535.0;
-    let t1 = f32(in.k.z >> 16u) / 65535.0;
-    var m = 0.0;
-    if t >= t1 {
-        m = 1.0;
-    } else if t > t0 {
-        m = (t - t0) / (t1 - t0);
+    for (var i = 1u; i < n; i++) {
+        let r = row(at + i / 2u);
+        var ti = bitcast<f32>(r.x);
+        var ci = rgba8(r.y);
+        if (i & 1u) == 1u {
+            ti = bitcast<f32>(r.z);
+            ci = rgba8(r.w);
+        }
+        if t <= ti {
+            var k = 1.0;
+            if ti > pt {
+                k = (t - pt) / (ti - pt);
+            }
+            return clamp(floor(pc + (ci - pc) * k + 0.5), vec4(0.0), vec4(255.0));
+        }
+        pt = ti;
+        pc = ci;
     }
-    let color = mix(in.color, unpack4x8unorm(in.k.y), m);
-    let alpha = color.a * bitcast<f32>(in.k.w) * cov;
-    return vec4(color.rgb * alpha, alpha);
+    return pc;
+}
+
+// `Paint::at` for the paint at data row `at`, at physical pixel center `c`:
+// straight RGBA, 0..=1, quantized to 8 bits like the CPU's `Color`.
+fn paint_color(c: vec2<f32>, at: u32) -> vec4<f32> {
+    let head = row(at);
+    let s = bitcast<f32>(head.z);
+    let p = c / s;
+    let a = row(at + 1u);
+    switch head.x {
+        case 1u: { // linear
+            let p0 = vec2(bitcast<f32>(a.x), bitcast<f32>(a.y));
+            let p1 = vec2(bitcast<f32>(a.z), bitcast<f32>(a.w));
+            let d = p1 - p0;
+            let len2 = d.x * d.x + d.y * d.y;
+            var t = 0.0;
+            if len2 > 0.0 {
+                t = ((p.x - p0.x) * d.x + (p.y - p0.y) * d.y) / len2;
+            }
+            return stops_at(at + 2u, head.y, t) / 255.0;
+        }
+        case 2u: { // checker
+            let origin = vec2(bitcast<f32>(a.x), bitcast<f32>(a.y));
+            let cell = bitcast<f32>(a.z);
+            let i = i32(floor((p.x - origin.x) / cell)) + i32(floor((p.y - origin.y) / cell));
+            let ab = row(at + 2u);
+            if (i & 1) == 0 {
+                return rgba8(ab.x) / 255.0;
+            }
+            return rgba8(ab.y) / 255.0;
+        }
+        case 3u: { // stripes
+            let period = bitcast<f32>(a.x);
+            let offset = bitcast<f32>(a.y);
+            let x = p.x - p.y - offset;
+            let t = x - period * floor(x / period);
+            let half = period / 2.0;
+            // Distance to the nearest stripe edge, along x - y; positive inside.
+            var d: f32;
+            if t < half {
+                d = min(t, half - t);
+            } else {
+                d = -min(t - half, period - t);
+            }
+            let cov = sat(d * s / SQRT_2 + 0.5);
+            let col = rgba8(a.z);
+            return vec4(col.rgb, floor(col.a * cov + 0.5)) / 255.0;
+        }
+        default: {
+            return vec4(0.0);
+        }
+    }
+}
+
+// Polygon corner `i` of those from data row `at` on, two per row.
+fn corner(at: u32, i: u32) -> vec2<f32> {
+    let r = row(at + i / 2u);
+    if (i & 1u) == 1u {
+        return vec2(bitcast<f32>(r.z), bitcast<f32>(r.w));
+    }
+    return vec2(bitcast<f32>(r.x), bitcast<f32>(r.y));
+}
+
+// For sample row `y`: which of the sample columns `xs` have edge a -> b
+// crossing at or left of them (1) or not (0), the CPU's `fill_polygon`
+// test `x >= a.x + (y - a.y) * (b.x - a.x) / (b.y - a.y)`. Multiplied out,
+// because GPU division isn't correctly rounded: a crossing landing
+// exactly on a sample (common with round coordinates) would then fall on
+// the wrong side.
+fn crossings(a: vec2<f32>, b: vec2<f32>, y: f32, xs: vec4<f32>) -> vec4<u32> {
+    if (a.y > y) == (b.y > y) {
+        return vec4(0u);
+    }
+    let dy = b.y - a.y;
+    let lhs = (xs - a.x) * dy;
+    let rhs = vec4((y - a.y) * (b.x - a.x));
+    if dy > 0.0 {
+        return select(vec4(0u), vec4(1u), lhs >= rhs);
+    }
+    return select(vec4(0u), vec4(1u), lhs <= rhs);
+}
+
+// `fill_polygon`: 4x4 samples per pixel, even-odd rule. A sample is inside
+// when an odd number of edges cross its row at or left of it, which is
+// what the CPU's sorted crossing pairs amount to.
+fn polygon_cov(c: vec2<f32>, at: u32, n: u32) -> f32 {
+    let px = floor(c);
+    let ys = px.y + vec4(0.125, 0.375, 0.625, 0.875);
+    let xs = px.x + vec4(0.125, 0.375, 0.625, 0.875);
+    var n0 = vec4(0u);
+    var n1 = vec4(0u);
+    var n2 = vec4(0u);
+    var n3 = vec4(0u);
+    var a = corner(at, n - 1u);
+    for (var i = 0u; i < n; i++) {
+        let b = corner(at, i);
+        if max(a.y, b.y) > ys.x && min(a.y, b.y) <= ys.w {
+            n0 += crossings(a, b, ys.x, xs);
+            n1 += crossings(a, b, ys.y, xs);
+            n2 += crossings(a, b, ys.z, xs);
+            n3 += crossings(a, b, ys.w, xs);
+        }
+        a = b;
+    }
+    let odd = (n0 & vec4(1u)) + (n1 & vec4(1u)) + (n2 & vec4(1u)) + (n3 & vec4(1u));
+    return f32(odd.x + odd.y + odd.z + odd.w) / 16.0;
 }
 
 @fragment
@@ -303,10 +435,20 @@ fn fs(in: Varying) -> @location(0) vec4<f32> {
             cov = textureLoad(atlas, t, 0).r;
         }
         case 8u: { // AREA
-            return area_color(c, in);
+            cov = area_cov(c, in);
+        }
+        case 9u: { // POLYGON: k.y data row of the corners, k.z how many
+            cov = polygon_cov(c, in.k.y, in.k.z);
         }
         default: {}
     }
-    let a = in.color.a * cov;
-    return vec4(in.color.rgb * a, a);
+    // k.w: 0 for a solid `color`, else 1 + the data row of a paint,
+    // faded by `color.a` (the opacity).
+    var color = in.color;
+    if in.k.w != 0u && cov > 0.0 {
+        let pc = paint_color(c, in.k.w - 1u);
+        color = vec4(pc.rgb, pc.a * in.color.a);
+    }
+    let a = color.a * cov;
+    return vec4(color.rgb * a, a);
 }
