@@ -36,7 +36,14 @@ Like WinForms: create a window, create widgets, add them.
   - `Grid`: fixed number of columns, filled row by row
   - `DockPanel`: stuck to an edge (`add_docked(&w, Dock::Top)`), plain `add` fills the rest
   - `Flow`: left to right, wrapping to a new line
+  - `TabPanel`: one page at a time behind tabs (`add_tab`, `on_change`), can collapse and animate
+  - `Accordion`: sections that open and close (`add_section`), one or many at once; drag items between accordions in the same `drag_group`
+- Sizes: `width`/`height` take `Sizing::Fit` (natural), `Fill` (stretch) or `Fixed(px)`. `Stack` also has
+  `content_width`/`content_height` for its children and `content_align`/`main_align` for alignment.
 - A window holds a `Panel` that puts widgets at 0,0. Add a `Stack` to lay them out.
+- `PowerWindow::new("App")`: a window built on a `DockPanel` with menus on the left, right and bottom
+  (`add_left_button`, ...), shown as an accordion or an icon strip (`MenuKind`). Tool buttons (`add_left_tool`, ...)
+  toggle resizable side panels; `dock()` gives the panel for toolbars and status bars.
 - Every widget has `parent()` (the container it is in) and `window()`.
 - `TextBox` (one line) and `TextArea` (many lines) take keyboard input once clicked; `on_change` runs after each edit.
 - Editing in both: selection (Shift+keys, drag, double/triple click), clipboard (`Ctrl+C/X/V`, via `clipboard`, in-app unless you `clipboard::set_provider` a system one), undo/redo, word moves. `TextArea` adds line numbers, current-line highlight, auto-indent, bracket closing, block indent, moving/duplicating lines (`Alt+Up/Down`), read-only, `max_length`, find/replace and `go_to_line`.
@@ -54,11 +61,19 @@ Like WinForms: create a window, create widgets, add them.
   `ColorPicker` (a field that opens a saturation/brightness square, hue and opacity bars and preset swatches; type a hex to pick it).
 - Data: `ListView`, `Table` (sortable, resizable columns) and `TreeView`, which only draw the visible rows.
 - `Table` also has: hiding, moving, freezing, stretching and auto-fitting columns, grouped headers, multi-column and typed sorting, saved layouts; striped rows, grid lines, row numbers, pinned rows, a totals footer, empty/loading text, dragging rows; cell selection, editing, copy (TSV) and CSV export, checkbox/progress/icon cells and cell styles; filtering and search, grouping, tree rows, detail rows, paging, and `TableSource` for millions of rows fetched on demand.
+- Charts: `Chart` (line, area, bars, stacked bars/areas, candles; legend, curved lines), `PieChart` (and `PieChart::donut()`
+  with a center label), `RadarChart`, `ScatterChart` (bubble sizes, axis titles), `Sparkline` (line, area or bars; `push`
+  for live data), `BarList` (ranked horizontal bars) and `BarSegment` (one bar split into parts, optional marker).
+- `Label::new("text")`: text that can wrap, cut itself short with "…" (`ellipsis`, `max_lines`), be bold, muted,
+  underlined or struck through, and be selectable (drag, Ctrl+C). `Label::heading(text, 1..4)` and `Label::link(text)` (`on_click`).
 - `Image` shows RGBA pixels, BMP, PPM/PGM/PAM files, and PNG with the `png` feature.
 - Overlays: `Tooltip::attach(&w, "text")` (or `attach_widget` for any widget), `Menu` (`open_below`, or `attach` for right-click),
   `Dialog` (modal, `on_result`), and `Toast` notifications (six positions, per-toast scale).
+- Timers: `every(period, f)` and `after(delay, f)` run on the UI thread; `stop()` the returned `Timer`.
+- `set_scale(1.5)` scales the whole UI; users can zoom with Ctrl+Plus/Minus/0 or Ctrl+wheel.
+- `set_icons(..)` swaps the icon set. Themes ship as packages in `packages/` (`theme-light`, `themes`).
 
-The `general` demo has a sample of every widget, with its code beside it.
+The `general` demo (`demos/general/`) has a sample of every widget, with its code beside it.
 
 ```rust
 let window = Window::new("Hello").size(300.0, 400.0);
@@ -83,7 +98,7 @@ and return `Some(self)` from `Widget::as_container()`.
 - [x] Keyboard input, focus, `TextBox` / `TextArea`
 - [x] Text selection, clipboard (in-app, pluggable), undo/redo
 - [ ] Word wrap, blinking caret, system clipboard built in
-- [ ] Alignment, expand/fill, fixed sizes in `Stack`
+- [x] Alignment, expand/fill, fixed sizes in `Stack`
 - [x] Images
 - [ ] Borders/strokes, shadows
 - [ ] Dirty-region redraw
