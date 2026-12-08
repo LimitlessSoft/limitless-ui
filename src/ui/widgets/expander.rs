@@ -2,6 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use crate::ui::animation::FrameClock;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
@@ -140,7 +141,7 @@ impl Expander {
         }
         if self.0.animated.get() {
             let from = self.openness();
-            self.0.animation.set(Some((Instant::now(), from)));
+            self.0.animation.set(Some((crate::ui::animation::now(), from)));
             request_frame();
         }
         self.0.expanded.set(open);
@@ -169,7 +170,7 @@ impl Expander {
         let Some((start, from)) = self.0.animation.get() else {
             return target;
         };
-        let t = start.elapsed().as_secs_f32() / DURATION.as_secs_f32();
+        let t = start.frame_elapsed().as_secs_f32() / DURATION.as_secs_f32();
         if t >= 1.0 {
             self.0.animation.set(None);
             return target;

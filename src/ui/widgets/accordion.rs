@@ -3,6 +3,7 @@ use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
+use crate::ui::animation::FrameClock;
 use crate::base::color::Color;
 
 use crate::base::geometry::{Point, Rect, Size};
@@ -487,7 +488,7 @@ impl Accordion {
         }
         let from = Self::open_amount(&section);
         section.open = open;
-        section.animation = self.0.animated.get().then(|| (Instant::now(), from));
+        section.animation = self.0.animated.get().then(|| (crate::ui::animation::now(), from));
         self.0.sections.set(content, section);
         true
     }
@@ -510,7 +511,7 @@ impl Accordion {
         let Some((start, from)) = section.animation else {
             return target;
         };
-        let t = start.elapsed().as_secs_f32() / OPENING.as_secs_f32();
+        let t = start.frame_elapsed().as_secs_f32() / OPENING.as_secs_f32();
         if t >= 1.0 {
             return target;
         }
@@ -1440,7 +1441,7 @@ impl Accordion {
                         None => source,
                     };
                     let from = DragState { at: at.unwrap_or(state.at), ..state }.ghost();
-                    let settling = Settling { home: Rc::downgrade(&home.0), item, from, start: Instant::now() };
+                    let settling = Settling { home: Rc::downgrade(&home.0), item, from, start: crate::ui::animation::now() };
                     SETTLING.with(|s| *s.borrow_mut() = Some(settling));
                     crate::ui::animation::request_frame();
                 }
@@ -1707,7 +1708,7 @@ pub(crate) fn paint_drag_ghost(window: &crate::ui::window::Window, canvas: &mut 
             return;
         }
         let to = home.section(settling.item.as_ref()).header;
-        let t = settling.start.elapsed().as_secs_f32() / SETTLE.as_secs_f32();
+        let t = settling.start.frame_elapsed().as_secs_f32() / SETTLE.as_secs_f32();
         if t >= 1.0 || to.w <= 0.0 || to.h <= 0.0 || !home.is_visible() {
             *slot = None;
             crate::ui::animation::request_frame(); // repaint without the fade

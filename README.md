@@ -8,6 +8,7 @@ A GUI toolkit that draws every pixel itself. No GTK, Qt or native widgets.
 |---|---|
 | Window, input events | `winit` (Wayland/X11, Win32, Cocoa) |
 | Raw pixel buffer | `softbuffer` (`&mut [u32]`, never draws) |
+| GPU access (optional) | `wgpu` (Vulkan, Metal, DX12, OpenGL; never draws on its own) |
 | Glyph bitmaps | `ab_glyph` |
 | Shapes, antialiasing, text placement | **ours**: `src/render/canvas.rs` |
 | Widgets, layout, hit-testing | **ours**: `src/ui/` |
@@ -25,6 +26,25 @@ If no font is found, point it at one:
 ```sh
 LIMITLESS_UI_FONT=/path/to/font.ttf cargo run --example general
 ```
+
+## Rendering
+
+`run` takes the ways to draw, most wanted first; the first one that works on the machine draws every window:
+
+```rust
+run(window, &[Backend::Vulkan, Backend::Metal, Backend::Dx12, Backend::Gl, Backend::Cpu])
+```
+
+- `Vulkan`, `Metal`, `Dx12`, `Gl`: the GPU, through wgpu (cargo feature `gpu`, on by default). Software GPU drivers are skipped.
+- `Cpu`: our own rasterizer; works everywhere and only redraws what changed.
+- An empty list (`&[]`) means all of them, in that order.
+- `LIMITLESS_UI_BACKEND=gl,cpu` overrides the list without rebuilding; `active_backend()` tells which one is in use.
+- `set_backends(&[Backend::Cpu])` switches every open window while the app runs (the demo has a picker in its Rendering tab).
+- `set_vsync(false)` (or `LIMITLESS_UI_VSYNC=0`) stops waiting for the screen's refresh, to measure how fast it can draw; with vsync on, the CPU renderer is capped at the refresh rate too.
+- `every_frame(f)` runs `f` right before each frame, for smooth animation; `frames_drawn()` counts frames, for an FPS readout (demo: Charts > Live Chart).
+- Backends that fail are reported on stderr with the reason, then the next one is tried.
+
+Both renderers draw the same picture: `src/render/gpu/` has a test comparing them pixel by pixel, and `cargo run --release --example general -- --gpu-audit` compares every demo page.
 
 ## Model
 
@@ -84,7 +104,7 @@ add.on_click(|button| button.parent().add(&Button::new("Another one")));
 
 list.add(&add);
 window.add(&list);
-run(window) // main window; closing it quits
+run(window, &[Backend::Vulkan, Backend::Gl, Backend::Cpu]) // main window; closing it quits
 ```
 
 `show(window)` opens more windows, `window.close()` closes one.
@@ -149,8 +169,8 @@ makes a worktree off `origin/develop` next to this checkout.
 - [x] Alignment, expand/fill, fixed sizes in `Stack`
 - [x] Images
 - [ ] Borders/strokes, shadows
-- [ ] Dirty-region redraw
-- [ ] GPU renderer (wgpu/Vulkan) behind the same `Canvas` API
+- [x] Dirty-region redraw (only changed 32x32 tiles are repainted; `LIMITLESS_UI_FULL_REDRAW=1` turns it off)
+- [x] GPU renderer (wgpu: Vulkan, Metal, DX12, OpenGL) behind the same `Canvas` API, picked in `run` (see Rendering)
 - [ ] Shaping (HarfBuzz/rustybuzz) for complex scripts
 - [ ] Accessibility tree (AccessKit)
 - [ ] The DSL

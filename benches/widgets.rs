@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{buffer, font, frame, Rng, H, LOREM, W};
+use common::{buffer, font, frame, lay_out, Rng, H, LOREM, W};
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
 use limitless_ui::prelude::*;
 
@@ -140,6 +140,31 @@ fn dashboard(c: &mut Criterion) {
     let mut g = c.benchmark_group("dashboard");
     g.sample_size(20);
     g.bench_function("frame", |b| b.iter(|| frame(&page, &text, &mut buf, W, H)));
+
+    // Partial redraws: the same page through a `Frame`, which only redraws
+    // what changed since the previous frame.
+    lay_out(&page, &text, W, H);
+    let paint = |canvas: &mut Canvas, input: &Input| {
+        canvas.clear(Color::rgb(0xffffff));
+        page.paint(canvas, input);
+    };
+    let mut f = Frame::new();
+    let still = Input::default();
+    f.render(W, H, 1.0, &text, |c| paint(c, &still));
+    g.bench_function("partial/unchanged", |b| {
+        b.iter(|| f.render(W, H, 1.0, &text, |c| paint(c, &still)))
+    });
+    // The pointer moves between two toolbar buttons: two of them change.
+    let over = |x: f32| Input { mouse: Some(Point::new(x, 30.0)), ..Input::default() };
+    let (a, b2) = (over(40.0), over(160.0));
+    let mut flip = false;
+    g.bench_function("partial/hover", |b| {
+        b.iter(|| {
+            flip = !flip;
+            let input = if flip { &a } else { &b2 };
+            f.render(W, H, 1.0, &text, |c| paint(c, input))
+        })
+    });
     g.finish();
 }
 

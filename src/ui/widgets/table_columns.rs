@@ -695,7 +695,7 @@ impl Table {
     /// or drag the column to a new place (a press without a drag sorts).
     pub(super) fn header_drag(&self, at: Point) -> Option<DragFn> {
         if let Some(col) = self.edge_at(at) {
-            let now = Instant::now();
+            let now = crate::ui::animation::now();
             let last = self.0.colx.last_edge_press.get();
             if last.is_some_and(|(t, c)| c == col && now.duration_since(t) < DOUBLE_CLICK) {
                 self.0.colx.last_edge_press.set(None);

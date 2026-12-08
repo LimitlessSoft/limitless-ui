@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::error::Error;
 use std::num::NonZeroU32;
-use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use softbuffer::{Context, Surface};
@@ -16,14 +16,15 @@ use winit::keyboard::{Key as OsKey, ModifiersState, NamedKey};
 use winit::window::{CursorIcon, ResizeDirection, Window as OsWindow, WindowId};
 
 use crate::base::geometry::{Point, Size};
-use crate::render::canvas::Canvas;
+use crate::platform::backend::{self, Backend};
+use crate::render::frame::{Frame, PxRect};
 use crate::render::text::Text;
 use crate::ui::chrome::{ChromeButton, Edge, Hit};
 use crate::ui::{scale, theme};
 use crate::ui::widget::{self, Action, Constraints, Cursor, DragFn, Input, Key, Widget, WidgetClone};
 use crate::ui::window::{take_queued, Layer, PressTarget, Window, WindowIcon};
 
-pub(crate) fn run(main: Window) -> Result<(), Box<dyn Error>> {
+pub(crate) fn run(main: Window, backends: &[Backend]) -> Result<(), Box<dyn Error>> {
     let text = Text::load_default()?;
     let event_loop = EventLoop::new()?;
     event_loop.set_control_flow(ControlFlow::Wait);
@@ -32,6 +33,13 @@ pub(crate) fn run(main: Window) -> Result<(), Box<dyn Error>> {
         main: Some(main),
         main_id: None,
         windows: HashMap::new(),
+        backends: backend::order(backends),
+        chosen: None,
+        #[cfg(feature = "gpu")]
+        gpu: None,
+        paced: HashMap::new(),
+        #[cfg(feature = "gpu")]
+        unpresented: HashMap::new(),
     };
     event_loop.run_app(&mut rt)?;
     Ok(())
@@ -42,12 +50,9 @@ struct WinState {
     window: Window,
     /// Whether the OS window currently has OS decorations.
     os_decorations: bool,
-    os: Rc<OsWindow>,
-    context: Context<Rc<OsWindow>>,
-    surface: Surface<Rc<OsWindow>, Rc<OsWindow>>,
-    /// Largest pixel count `surface` has been sized for. Its buffers never
-    /// shrink, so it is replaced when the window gets much smaller.
-    surface_peak: u64,
+    os: Arc<OsWindow>,
+    /// Where the pictures go: the CPU path or the GPU.
+    output: Output,
     input: Input,
     /// Shift/Ctrl/Alt/Super currently held.
     modifiers: ModifiersState,
@@ -65,6 +70,55 @@ struct WinState {
     /// Pointer position in physical pixels, to recompute `input.mouse`
     /// when the scale changes.
     cursor_px: Option<(f32, f32)>,
+}
+
+/// How a window is drawn.
+enum Output {
+    Cpu(CpuOutput),
+    #[cfg(feature = "gpu")]
+    Gpu(crate::render::gpu::WindowSurface),
+}
+
+/// A window drawn by our CPU rasterizer into softbuffer.
+struct CpuOutput {
+    context: Context<Arc<OsWindow>>,
+    surface: Surface<Arc<OsWindow>, Arc<OsWindow>>,
+    /// Largest pixel count `surface` has been sized for. Its buffers never
+    /// shrink, so it is replaced when the window gets much smaller.
+    surface_peak: u64,
+    /// The window's picture, redrawn only where it changes.
+    frame: Frame,
+    /// What each of the last few frames redrew, newest first, to bring
+    /// older softbuffer buffers up to date.
+    damage: Vec<Vec<PxRect>>,
+    /// The windowing system is X11, which may lose the window's contents
+    /// (and then asks for a redraw) when no compositor keeps them.
+    x11: bool,
+    /// When the last frame was drawn, to pace frames with vsync on.
+    last_frame: Option<Instant>,
+}
+
+impl CpuOutput {
+    fn new(os: &Arc<OsWindow>) -> Self {
+        let context = Context::new(os.clone()).expect("failed to create softbuffer context");
+        let surface = Surface::new(&context, os.clone()).expect("failed to create surface");
+        let x11 = is_x11(os);
+        CpuOutput { context, surface, surface_peak: 0, frame: Frame::new(), damage: Vec::new(), x11, last_frame: None }
+    }
+}
+
+/// Whether `os` is an X11 window, which may lose its contents (and then
+/// asks for a redraw) when no compositor keeps them.
+pub(crate) fn is_x11(os: &OsWindow) -> bool {
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    os.window_handle()
+        .is_ok_and(|h| matches!(h.as_raw(), RawWindowHandle::Xlib(_) | RawWindowHandle::Xcb(_)))
+}
+
+/// How long one refresh of the screen showing `os` takes.
+fn refresh_interval(os: &OsWindow) -> Duration {
+    let hz = os.current_monitor().and_then(|m| m.refresh_rate_millihertz()).unwrap_or(60_000);
+    Duration::from_micros(1_000_000_000 / u64::from(hz.max(1_000)))
 }
 
 /// Logical pixels one wheel notch scrolls.
@@ -113,9 +167,94 @@ struct Runtime {
     main: Option<Window>,
     main_id: Option<WindowId>,
     windows: HashMap<WindowId, WinState>,
+    /// Backends to try, most wanted first.
+    backends: Vec<Backend>,
+    /// The backend picked when the first window opened.
+    chosen: Option<Backend>,
+    #[cfg(feature = "gpu")]
+    gpu: Option<crate::render::gpu::Gpu>,
+    /// Windows whose redraw waits for the next refresh (vsync), and when.
+    paced: HashMap<WindowId, Instant>,
+    /// GPU windows whose last frame changed nothing, so presented nothing
+    /// (and didn't wait for the screen), and when. With vsync on, their
+    /// next frame waits for a refresh, as CPU windows' frames do.
+    #[cfg(feature = "gpu")]
+    unpresented: HashMap<WindowId, Instant>,
 }
 
 impl Runtime {
+    /// Apply a `set_vsync` call to every GPU window (CPU windows check it
+    /// every frame).
+    fn apply_vsync(&mut self) {
+        if !backend::take_vsync_change() {
+            return;
+        }
+        let on = backend::vsync();
+        #[cfg(feature = "gpu")]
+        if let Some(gpu) = &self.gpu {
+            for win in self.windows.values_mut() {
+                if let Output::Gpu(ws) = &mut win.output {
+                    gpu.set_vsync(ws, on);
+                }
+            }
+        }
+        let _ = on;
+        self.paced.clear();
+        self.redraw_all();
+    }
+
+    /// How to draw `os`. The first window tries the backends in order and
+    /// keeps the first that works; later windows use the same one (or the
+    /// CPU if the GPU can't draw them).
+    fn output_for(&mut self, el: &ActiveEventLoop, os: &Arc<OsWindow>) -> Output {
+        #[cfg(feature = "gpu")]
+        {
+            if let Some(gpu) = &mut self.gpu {
+                match gpu.surface(os.clone()) {
+                    Ok(ws) => return Output::Gpu(ws),
+                    Err(e) => {
+                        eprintln!("limitless-ui: GPU can't draw this window ({e}); using the CPU for it");
+                        return Output::Cpu(CpuOutput::new(os));
+                    }
+                }
+            }
+        }
+        if self.chosen.is_none() {
+            let mut failed = Vec::new();
+            for &b in &self.backends.clone() {
+                if b == Backend::Cpu {
+                    self.chosen = Some(b);
+                    break;
+                }
+                #[cfg(feature = "gpu")]
+                match crate::render::gpu::Gpu::new(b, os.clone(), el.owned_display_handle()) {
+                    Ok((gpu, ws)) => {
+                        if !failed.is_empty() {
+                            eprintln!("limitless-ui: drawing with {b} ({})", gpu.name);
+                        }
+                        self.gpu = Some(gpu);
+                        self.chosen = Some(b);
+                        backend::set_active(b);
+                        return Output::Gpu(ws);
+                    }
+                    Err(e) => failed.push(format!("{b}: {e}")),
+                }
+                #[cfg(not(feature = "gpu"))]
+                failed.push(format!("{b}: built without the `gpu` feature"));
+            }
+            let _ = el;
+            if self.chosen.is_none() {
+                failed.push("no backend left; falling back to the CPU".into());
+                self.chosen = Some(Backend::Cpu);
+            }
+            for f in failed {
+                eprintln!("limitless-ui: {f}");
+            }
+            backend::set_active(Backend::Cpu);
+        }
+        Output::Cpu(CpuOutput::new(os))
+    }
+
     fn create_window(&mut self, el: &ActiveEventLoop, window: Window) -> WindowId {
         let size = window.initial_size();
         let ui_scale = scale::scale();
@@ -128,9 +267,8 @@ impl Runtime {
                 (size.w * ui_scale) as f64,
                 (size.h * ui_scale) as f64,
             ));
-        let os = Rc::new(el.create_window(attrs).expect("failed to create window"));
-        let context = Context::new(os.clone()).expect("failed to create softbuffer context");
-        let surface = Surface::new(&context, os.clone()).expect("failed to create surface");
+        let os = Arc::new(el.create_window(attrs).expect("failed to create window"));
+        let output = self.output_for(el, &os);
         let id = os.id();
         let os_decorations = window.decorations_now().is_system();
         self.windows.insert(
@@ -139,9 +277,7 @@ impl Runtime {
                 window,
                 os_decorations,
                 os,
-                context,
-                surface,
-                surface_peak: 0,
+                output,
                 input: Input::default(),
                 modifiers: ModifiersState::empty(),
                 drag: None,
@@ -155,6 +291,56 @@ impl Runtime {
         id
     }
 
+    /// The GPU stopped working (device lost, driver error): move every
+    /// window to the next backend in the list, or the CPU.
+    fn check_gpu(&mut self) {
+        #[cfg(feature = "gpu")]
+        {
+            let Some(gpu) = &self.gpu else { return };
+            if backend::take_simulated_loss() {
+                gpu.lose();
+            }
+            let Some(why) = gpu.failure() else { return };
+            let lost = self.chosen.unwrap_or(Backend::Cpu);
+            let next = backend::after(&self.backends, lost);
+            eprintln!("limitless-ui: {lost} stopped working ({why}); switching to {}", next[0]);
+            // Not this GPU again: stops a broken one from being picked.
+            self.gpu = None;
+            backend::set_backends(&next);
+            self.redraw_all();
+        }
+        #[cfg(not(feature = "gpu"))]
+        backend::take_simulated_loss();
+    }
+
+    /// Apply a `set_backends` call: pick again, for every window.
+    fn switch_backend(&mut self, el: &ActiveEventLoop) {
+        let Some(list) = backend::take_pending() else {
+            return;
+        };
+        // Let go of every GPU surface before the GPU itself.
+        for win in self.windows.values_mut() {
+            win.output = Output::Cpu(CpuOutput::new(&win.os));
+        }
+        #[cfg(feature = "gpu")]
+        {
+            self.gpu = None;
+        }
+        self.backends = list;
+        self.chosen = None;
+        // The main window picks first; the others follow it.
+        let mut order: Vec<(WindowId, Arc<OsWindow>)> =
+            self.windows.iter().map(|(id, w)| (*id, w.os.clone())).collect();
+        order.sort_by_key(|(id, _)| Some(*id) != self.main_id);
+        for (id, os) in order {
+            let output = self.output_for(el, &os);
+            if let Some(win) = self.windows.get_mut(&id) {
+                win.output = output;
+            }
+            os.request_redraw();
+        }
+    }
+
     fn open_queued(&mut self, el: &ActiveEventLoop) {
         for w in take_queued() {
             self.create_window(el, w);
@@ -162,8 +348,10 @@ impl Runtime {
     }
 
     fn close(&mut self, el: &ActiveEventLoop, id: WindowId) {
-        // Dropping the WinState drops the last Rc<OsWindow>, closing it.
+        // Dropping the WinState drops the last Arc<OsWindow>, closing it.
         self.windows.remove(&id);
+        #[cfg(feature = "gpu")]
+        self.unpresented.remove(&id);
         if Some(id) == self.main_id || self.windows.is_empty() {
             el.exit();
         }
@@ -172,6 +360,9 @@ impl Runtime {
     /// After click handlers ran: open windows they `show`ed, close windows
     /// they `close`d, and repaint everything (a handler may change any window).
     fn after_handlers(&mut self, el: &ActiveEventLoop) {
+        self.check_gpu();
+        self.switch_backend(el);
+        self.apply_vsync();
         self.sync_scale();
         self.open_queued(el);
         let closing: Vec<WindowId> = self
@@ -210,16 +401,42 @@ impl Runtime {
         let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else {
             return;
         };
-        // softbuffer keeps its pixel buffers at the largest size ever
-        // requested (two of them, ~8 MiB each at 1080p). Once the window is
-        // under half that size, start over with buffers that fit.
-        let pixels = u64::from(w.get()) * u64::from(h.get());
-        if pixels * 2 < win.surface_peak {
-            win.surface = Surface::new(&win.context, win.os.clone()).expect("failed to create surface");
-            win.surface_peak = 0;
+        if let Output::Cpu(cpu) = &mut win.output {
+            // Vsync: softbuffer doesn't wait for the screen, so wait here
+            // until a refresh has passed since the last frame.
+            if backend::vsync() {
+                if let Some(last) = cpu.last_frame {
+                    let due = last + refresh_interval(&win.os);
+                    if Instant::now() < due {
+                        self.paced.insert(id, due);
+                        return;
+                    }
+                }
+            }
+            cpu.last_frame = Some(Instant::now());
+            // softbuffer keeps its pixel buffers at the largest size ever
+            // requested (two of them, ~8 MiB each at 1080p). Once the window
+            // is under half that size, start over with buffers that fit.
+            let pixels = u64::from(w.get()) * u64::from(h.get());
+            if pixels * 2 < cpu.surface_peak {
+                cpu.surface = Surface::new(&cpu.context, win.os.clone()).expect("failed to create surface");
+                cpu.surface_peak = 0;
+                cpu.damage.clear();
+            }
+            cpu.surface_peak = cpu.surface_peak.max(pixels);
+            cpu.surface.resize(w, h).expect("failed to resize surface");
         }
-        win.surface_peak = win.surface_peak.max(pixels);
-        win.surface.resize(w, h).expect("failed to resize surface");
+        // A GPU frame that changes nothing presents nothing, so it doesn't
+        // wait for the screen: with vsync, wait here instead, or something
+        // asking for frames without changing anything would spin.
+        #[cfg(feature = "gpu")]
+        if let (Output::Gpu(_), Some(&last)) = (&win.output, self.unpresented.get(&id)) {
+            let due = last + refresh_interval(&win.os);
+            if backend::vsync() && Instant::now() < due {
+                self.paced.insert(id, due);
+                return;
+            }
+        }
 
         if win.window.take_icon_changed() {
             win.os
@@ -244,6 +461,10 @@ impl Runtime {
             win.chrome_pressed = None;
         }
 
+        // Animations read the clock once per frame, so the record and
+        // redraw passes below draw the same picture.
+        crate::ui::animation::begin_frame(Instant::now());
+        crate::ui::timer::run_frame_fns();
         let scale = win.scale();
         let logical = win.logical_size();
         let maximized = win.os.is_maximized();
@@ -281,18 +502,10 @@ impl Runtime {
             input
         };
 
-        let mut buffer = win
-            .surface
-            .buffer_mut()
-            .expect("failed to get pixel buffer");
-        {
-            let mut canvas = Canvas::new(
-                &mut buffer,
-                size.width as usize,
-                size.height as usize,
-                scale,
-                &self.text,
-            );
+        let (width, height) = (size.width as usize, size.height as usize);
+        let window = &win.window;
+        let (input, chrome_pressed) = (&win.input, win.chrome_pressed);
+        let paint = |canvas: &mut crate::render::canvas::Canvas| {
             canvas.clear(theme::current().background);
             canvas.with_clip(area, |c| {
                 root.paint(c, &input_for(None));
@@ -300,22 +513,39 @@ impl Runtime {
                     layer.paint(c, &input_for(Some(i)));
                 }
                 for overlay in &overlays {
-                    overlay.paint(c, &win.input);
+                    overlay.paint(c, input);
                 }
                 // A dragged accordion item follows the pointer above all.
-                crate::ui::widgets::paint_drag_ghost(&win.window, c);
+                crate::ui::widgets::paint_drag_ghost(window, c);
             });
             decorations.paint(
-                &mut canvas,
-                win.window.title(),
+                canvas,
+                window.title(),
                 logical,
                 maximized,
-                win.window.is_resizable(),
-                win.input.mouse,
-                win.chrome_pressed,
+                window.is_resizable(),
+                input.mouse,
+                chrome_pressed,
             );
+        };
+        match &mut win.output {
+            Output::Cpu(cpu) => {
+                let damage = cpu.frame.render(width, height, scale, &self.text, paint);
+                crate::ui::animation::end_frame();
+                present(cpu, damage);
+            }
+            #[cfg(feature = "gpu")]
+            Output::Gpu(ws) => {
+                if let Some(gpu) = &mut self.gpu {
+                    if gpu.render(ws, width as u32, height as u32, scale, &self.text, paint) {
+                        self.unpresented.remove(&id);
+                    } else {
+                        self.unpresented.insert(id, Instant::now());
+                    }
+                }
+                crate::ui::animation::end_frame();
+            }
         }
-        buffer.present().expect("failed to present");
         // Something is animating: draw again as soon as possible.
         if crate::ui::animation::take_frame_request() {
             win.os.request_redraw();
@@ -335,6 +565,9 @@ impl ApplicationHandler for Runtime {
     /// Pick up windows passed to the free `show()` while running.
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         if self.main_id.is_some() && !el.exiting() {
+            self.check_gpu();
+            self.switch_backend(el);
+            self.apply_vsync();
             self.open_queued(el);
         }
         // Run due timers, repaint what they may have changed, and sleep
@@ -345,6 +578,18 @@ impl ApplicationHandler for Runtime {
                 w.os.request_redraw();
             }
         }
+        // Redraws held back by vsync whose refresh has come.
+        let now = Instant::now();
+        self.paced.retain(|id, due| {
+            if *due > now {
+                return true;
+            }
+            if let Some(w) = self.windows.get(id) {
+                w.os.request_redraw();
+            }
+            false
+        });
+        let next = next.into_iter().chain(self.paced.values().copied()).min();
         el.set_control_flow(match next {
             Some(at) => ControlFlow::WaitUntil(at),
             None => ControlFlow::Wait,
@@ -612,6 +857,51 @@ impl ApplicationHandler for Runtime {
             _ => {}
         }
     }
+}
+
+/// Copy what changed from the window's `Frame` into the next softbuffer
+/// buffer and show it.
+fn present(win: &mut CpuOutput, damage: Vec<PxRect>) {
+    // Nothing changed. Other systems keep showing the last picture; X11
+    // without a compositor may have lost it, so show it again there.
+    if damage.is_empty() && !win.x11 && !win.damage.is_empty() {
+        return;
+    }
+    let mut buffer = win.surface.buffer_mut().expect("failed to get pixel buffer");
+    let width = win.frame.width();
+    let pixels = win.frame.pixels();
+    // The buffer holds the picture from `age` frames ago (0: unknown).
+    let age = buffer.age() as usize;
+    let full = age == 0 || age > win.damage.len() + 1 || buffer.len() != pixels.len();
+    if full {
+        buffer.copy_from_slice(pixels);
+    } else {
+        for r in damage.iter().chain(win.damage.iter().take(age - 1).flatten()) {
+            for y in r.y..r.y + r.h {
+                let row = y * width;
+                buffer[row + r.x..row + r.x + r.w].copy_from_slice(&pixels[row + r.x..row + r.x + r.w]);
+            }
+        }
+    }
+    let result = if full || damage.is_empty() {
+        buffer.present()
+    } else {
+        let rects: Vec<softbuffer::Rect> = damage
+            .iter()
+            .filter_map(|r| {
+                Some(softbuffer::Rect {
+                    x: r.x as u32,
+                    y: r.y as u32,
+                    width: NonZeroU32::new(r.w as u32)?,
+                    height: NonZeroU32::new(r.h as u32)?,
+                })
+            })
+            .collect();
+        buffer.present_with_damage(&rects)
+    };
+    result.expect("failed to present");
+    win.damage.insert(0, damage);
+    win.damage.truncate(3);
 }
 
 fn to_os_icon(icon: &WindowIcon) -> Option<winit::window::Icon> {

@@ -280,7 +280,7 @@ impl Alert {
     pub fn countdown(&self) -> Option<f32> {
         let total = self.0.auto_dismiss.get()?.as_secs_f32().max(f32::MIN_POSITIVE);
         let left = match (self.0.deadline.get(), self.0.paused_left.get()) {
-            (Some(d), _) => d.saturating_duration_since(Instant::now()),
+            (Some(d), _) => d.saturating_duration_since(crate::ui::animation::now()),
             (None, Some(left)) => left,
             (None, None) => return None,
         };
@@ -298,7 +298,7 @@ impl Alert {
     /// Count down `left`, then close.
     fn start_countdown(&self, left: Duration) {
         self.stop_countdown();
-        self.0.deadline.set(Some(Instant::now() + left));
+        self.0.deadline.set(Some(crate::ui::animation::now() + left));
         let weak: Weak<Inner> = Rc::downgrade(&self.0);
         let timer = timer::after(left, move || {
             if let Some(inner) = weak.upgrade() {
@@ -315,7 +315,7 @@ impl Alert {
         match (self.0.deadline.get(), self.0.paused_left.get()) {
             (None, None) => self.start_countdown(total),
             (Some(d), _) if hover => {
-                let left = d.saturating_duration_since(Instant::now());
+                let left = d.saturating_duration_since(crate::ui::animation::now());
                 self.stop_countdown();
                 self.0.paused_left.set(Some(left));
             }

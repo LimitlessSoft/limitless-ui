@@ -2,6 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
+use crate::ui::animation::FrameClock;
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
@@ -343,7 +344,7 @@ impl TooltipLayer {
             return;
         }
         self.stop_timer();
-        let now = Instant::now();
+        let now = crate::ui::animation::now();
         if self.0.shown_at.take().is_some() {
             self.0.hidden_at.set(Some(now));
         }
@@ -382,7 +383,7 @@ impl TooltipLayer {
     /// Show the hovered widget's tooltip now, without waiting.
     pub(crate) fn show_now(&self) {
         if self.0.target.borrow().is_some() && !self.0.suppressed.get() {
-            self.0.shown_at.set(Some(Instant::now()));
+            self.0.shown_at.set(Some(crate::ui::animation::now()));
         }
     }
 
@@ -500,7 +501,7 @@ impl Widget for TooltipLayer {
         if rect.w <= 0.0 {
             return;
         }
-        let k = shown.elapsed().as_secs_f32() / FADE_IN.as_secs_f32();
+        let k = shown.frame_elapsed().as_secs_f32() / FADE_IN.as_secs_f32();
         if k < 1.0 {
             request_frame();
         }

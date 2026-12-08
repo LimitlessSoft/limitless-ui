@@ -3,9 +3,10 @@ use std::f32::consts::TAU;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use crate::ui::animation::FrameClock;
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
-use crate::render::canvas::Canvas;
+use crate::render::canvas::{Arc, Canvas};
 use crate::render::text::Text;
 use crate::ui::animation::request_frame;
 use crate::ui::theme;
@@ -121,7 +122,7 @@ impl Loader {
             thickness: Cell::new(0.0),
             track: Cell::new(true),
             delay: Cell::new(Duration::ZERO),
-            running: Cell::new(Some(Instant::now())),
+            running: Cell::new(Some(crate::ui::animation::now())),
         }))
     }
 
@@ -222,7 +223,7 @@ impl Loader {
     /// Show and animate. Does nothing if already running.
     pub fn start(&self) {
         if !self.is_running() {
-            self.0.running.set(Some(Instant::now()));
+            self.0.running.set(Some(crate::ui::animation::now()));
         }
     }
 
@@ -237,7 +238,7 @@ impl Loader {
 
     /// Whether it is running and past its delay, so it actually shows.
     pub fn is_showing(&self) -> bool {
-        self.0.running.get().is_some_and(|start| start.elapsed() >= self.0.delay.get())
+        self.0.running.get().is_some_and(|start| start.frame_elapsed() >= self.0.delay.get())
     }
 
     /// Where the indicator goes within `r`.
@@ -315,7 +316,7 @@ impl Widget for Loader {
     fn paint(&self, canvas: &mut Canvas, _input: &Input) {
         let Some(start) = self.0.running.get() else { return };
         request_frame();
-        let Some(elapsed) = start.elapsed().checked_sub(self.0.delay.get()) else {
+        let Some(elapsed) = start.frame_elapsed().checked_sub(self.0.delay.get()) else {
             return;
         };
         let theme = theme::current();
@@ -326,7 +327,7 @@ impl Widget for Loader {
         let area = self.indicator_area(r);
         let s = ind.h;
         let (cx, cy) = (area.x + area.w / 2.0, area.y + area.h / 2.0);
-        let dist = |p: Point| ((p.x - cx).powi(2) + (p.y - cy).powi(2)).sqrt();
+        let center = Point::new(cx, cy);
 
         canvas.with_clip(r, |canvas| {
             match self.0.kind.get() {
@@ -335,19 +336,10 @@ impl Widget for Loader {
                     let sw = if w > 0.0 { w.min(s / 2.0) } else { (s * 0.12).max(2.0) };
                     let radius = s / 2.0 - sw / 2.0;
                     if self.0.track.get() {
-                        canvas.fill_shape(area, fade(color, TRACK_ALPHA as f32 / 255.0), |p| {
-                            (dist(p) - radius).abs() <= sw / 2.0
-                        });
+                        canvas.fill_arc(Arc::ring(center, radius, sw), fade(color, TRACK_ALPHA as f32 / 255.0));
                     }
                     let (a0, sweep) = arc(t);
-                    let end = |a: f32| Point::new(cx + radius * a.cos(), cy + radius * a.sin());
-                    let (head, tail) = (end(a0), end(a0 + sweep));
-                    let cap = |p: Point, q: Point| (p.x - q.x).powi(2) + (p.y - q.y).powi(2) <= (sw / 2.0).powi(2);
-                    canvas.fill_shape(area, color, |p| {
-                        let on_ring = (dist(p) - radius).abs() <= sw / 2.0
-                            && ((p.y - cy).atan2(p.x - cx) - a0).rem_euclid(TAU) <= sweep;
-                        on_ring || cap(p, head) || cap(p, tail)
-                    });
+                    canvas.fill_arc(Arc::stroke(center, radius, sw, a0, sweep).with_round_caps(), color);
                 }
                 LoaderKind::Dots => {
                     let d = s * 0.32;
@@ -356,9 +348,7 @@ impl Widget for Loader {
                         let k = wave(t, i, DOTS);
                         let c = Point::new(area.x + d / 2.0 + i as f32 * (d + gap), cy);
                         let rad = d / 2.0 * (0.6 + 0.4 * k);
-                        canvas.fill_shape(area, fade(color, k), |p| {
-                            (p.x - c.x).powi(2) + (p.y - c.y).powi(2) <= rad * rad
-                        });
+                        canvas.fill_circle(c, rad, fade(color, k));
                     }
                 }
                 LoaderKind::Bars => {
@@ -380,12 +370,10 @@ impl Widget for Loader {
                     for offset in [0.0, 0.5] {
                         let p = (phase(t, WAVE) + offset).fract();
                         let radius = (s / 2.0 - sw / 2.0) * p;
-                        canvas.fill_shape(area, fade(color, 1.0 - p), |q| {
-                            (dist(q) - radius).abs() <= sw / 2.0
-                        });
+                        canvas.fill_arc(Arc::ring(center, radius, sw), fade(color, 1.0 - p));
                     }
                     let core = s * 0.12;
-                    canvas.fill_shape(area, color, |q| dist(q) <= core);
+                    canvas.fill_circle(center, core, color);
                 }
                 LoaderKind::Spokes => {
                     // The head spoke is solid; those behind it fade out.
@@ -409,25 +397,19 @@ impl Widget for Loader {
                         let lift = (wave(t, i, DOTS) - LOW) / (1.0 - LOW);
                         let y = cy + (s - d) / 2.0 - lift * (s - d);
                         let c = Point::new(area.x + d / 2.0 + i as f32 * (d + gap), y);
-                        canvas.fill_shape(area, color, |p| {
-                            (p.x - c.x).powi(2) + (p.y - c.y).powi(2) <= (d / 2.0).powi(2)
-                        });
+                        canvas.fill_circle(c, d / 2.0, color);
                     }
                 }
                 LoaderKind::Orbit => {
                     let d = s * 0.26;
                     let radius = s / 2.0 - d / 2.0;
                     let sw = (s * 0.05).max(1.0);
-                    canvas.fill_shape(area, fade(color, TRACK_ALPHA as f32 / 255.0), |p| {
-                        (dist(p) - radius).abs() <= sw / 2.0
-                    });
+                    canvas.fill_arc(Arc::ring(center, radius, sw), fade(color, TRACK_ALPHA as f32 / 255.0));
                     let a = phase(t, TURN) * TAU;
                     for (offset, size) in [(0.0, 1.0), (TAU / 2.0, 0.65)] {
                         let c = Point::new(cx + radius * (a + offset).cos(), cy + radius * (a + offset).sin());
                         let rad = d / 2.0 * size;
-                        canvas.fill_shape(area, color, |p| {
-                            (p.x - c.x).powi(2) + (p.y - c.y).powi(2) <= rad * rad
-                        });
+                        canvas.fill_circle(c, rad, color);
                     }
                 }
             }

@@ -8,6 +8,7 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use crate::ui::animation::FrameClock;
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
@@ -479,7 +480,7 @@ impl Rows {
 
     /// Record a click on row `i`; true if it completes a double-click.
     pub fn double_click(&self, i: usize) -> bool {
-        let now = Instant::now();
+        let now = crate::ui::animation::now();
         let last = self.0.last_click.get();
         if last.is_some_and(|(t, j)| j == i && now.duration_since(t) < DOUBLE_CLICK) {
             self.0.last_click.set(None);
@@ -793,7 +794,7 @@ impl TypeAhead {
 
     /// Whether a search is under way, so a space belongs to it.
     pub fn is_typing(&self) -> bool {
-        self.last.get().is_some_and(|t| t.elapsed() < TYPE_AHEAD) && !self.typed.borrow().is_empty()
+        self.last.get().is_some_and(|t| t.frame_elapsed() < TYPE_AHEAD) && !self.typed.borrow().is_empty()
     }
 
     /// `s` was typed: the row to jump to, given the cursor, the number of
@@ -809,7 +810,7 @@ impl TypeAhead {
             self.typed.borrow_mut().clear();
         }
         self.typed.borrow_mut().push_str(s);
-        self.last.set(Some(Instant::now()));
+        self.last.set(Some(crate::ui::animation::now()));
         find_prefix(&self.typed.borrow(), cursor, len, label)
     }
 }
