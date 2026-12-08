@@ -302,6 +302,7 @@ impl Table {
         for r in self.rf().pinned.borrow_mut().iter_mut() {
             *r = map(*r);
         }
+        self.remap_cell_rows(&map);
         self.apply_sort();
     }
 
@@ -548,7 +549,7 @@ impl Table {
             return None;
         }
         self.focus();
-        self.press_row(pos);
+        self.press_row(pos, self.column_at(at), at);
         let this = self.clone();
         let mut current = pos;
         Some(Box::new(move |p: Point| {

@@ -8,11 +8,12 @@ use crate::render::text::Text;
 use crate::ui::modifiers;
 use crate::ui::theme;
 use crate::ui::widget::{
-    Action, Align, Constraints, Cursor, DragFn, Input, Key, Sizing, Widget, WidgetBase,
+    Action, Constraints, Cursor, DragFn, Input, Key, Sizing, Widget, WidgetBase,
 };
 use crate::ui::widgets::rows::{self, rect, Rows, SelectionMode, BORDER, PAD_X};
+use crate::ui::widgets::table_cells::CellState;
 use crate::ui::widgets::table_columns::ColumnState;
-use crate::ui::widgets::table_rows::{draw_cell_text, RowFeatures};
+use crate::ui::widgets::table_rows::RowFeatures;
 
 pub use crate::ui::widgets::table_columns::TableLayout;
 
@@ -97,6 +98,8 @@ pub(super) struct Inner {
     on_activate: RefCell<Option<ActivateFn>>,
     /// Stripes, grid lines, pinned rows, footer... (see `table_rows`).
     pub(super) row_features: RowFeatures,
+    /// Cell cursor, editing, undo, renderers: see `table_cells`.
+    pub(super) cells: CellState,
 }
 
 impl Table {
@@ -124,6 +127,7 @@ impl Table {
             on_select: RefCell::new(None),
             on_activate: RefCell::new(None),
             row_features: RowFeatures::default(),
+            cells: CellState::default(),
         }));
         table.install_header_menu();
         table
@@ -210,6 +214,7 @@ impl Table {
         self.clear_pins();
         self.0.rows.sel().clear();
         self.0.rows.set_len(self.row_count());
+        self.reset_cells();
         self.apply_sort();
     }
 
@@ -308,16 +313,19 @@ impl Table {
         rows::fire(&self.0.on_select, |f| f(self));
     }
 
-    fn fire_activate(&self, pos: usize) {
+    pub(super) fn fire_activate(&self, pos: usize) {
         let Some(row) = self.0.order.borrow().get(pos).copied() else {
             return;
         };
         rows::fire(&self.0.on_activate, |f| f(self, row));
     }
 
-    pub(super) fn press_row(&self, pos: usize) {
+    pub(super) fn press_row(&self, pos: usize, col: Option<usize>, at: Point) {
         let rows = &self.0.rows;
         let double = rows.double_click(pos);
+        if self.press_cell(pos, col, at, double) {
+            return;
+        }
         if rows.sel().click(pos, modifiers::current()) {
             self.fire_select();
         }
@@ -333,6 +341,11 @@ impl Table {
             return;
         }
         self.sort_click(col, modifiers::current().shift);
+    }
+
+    /// The data column under `at` in the rows (by x only).
+    pub(super) fn column_at(&self, at: Point) -> Option<usize> {
+        self.spans_in_view().into_iter().find(|s| at.x >= s.left && at.x < s.x + s.w).map(|s| s.col)
     }
 }
 
@@ -394,46 +407,39 @@ impl Widget for Table {
         let title_y = inner.y + header_h - head_h;
         self.0.header.set(rect(inner.x, title_y, view.w, head_h.min(inner.h)));
         self.place_footer(inner, view.w, foot_h);
+        self.layout_cells(text);
         size
     }
 
     fn paint(&self, canvas: &mut Canvas, input: &Input) {
-        let t = theme::current();
         let focused = self.has_focus();
         let rows = &self.0.rows;
         self.paint_frame(canvas, focused);
-        let line_h = canvas.text().line_height(t.font_size);
 
         // Shown columns at least partly in view (column hook).
         let shown = self.spans_in_view();
         let data = self.0.data.borrow();
         let order = self.0.order.borrow();
+        let cells = self.cell_paint(focused);
         self.begin_row_paint();
         // While loading, a message shows instead of the rows.
         if !self.is_loading() {
             rows.paint(canvas, input, focused, |canvas, pos, r, color| {
                 let row = &data[order[pos]];
-                let y = r.y + (r.h - line_h) / 2.0;
                 for s in &shown {
                     let Some(cell) = row.get(s.col) else { continue };
-                    let cell_rect = rect(s.x + PAD_X, r.y, s.w - 2.0 * PAD_X, r.h);
+                    let full = rect(s.x, r.y, s.w, r.h);
                     canvas.with_clip(s.clip(r.y, r.h), |canvas| {
-                        canvas.with_clip(cell_rect, |canvas| {
-                            let w = match s.align {
-                                Align::Start => 0.0,
-                                _ => canvas.text().measure(cell, t.font_size).w.min(cell_rect.w),
-                            };
-                            let at = Point::new(s.text_x(cell_rect, w), y);
-                            if draw_cell_text(canvas, cell, at, cell_rect.w, color) {
-                                self.note_truncated(pos, s.col);
-                            }
-                        });
+                        if self.paint_cell(&cells, canvas, (pos, order[pos], s.col), cell, full, s.align, color) {
+                            self.note_truncated(pos, s.col);
+                        }
                     });
                 }
                 self.paint_row_extras(canvas, pos, r, color);
             });
         }
         drop((data, order));
+        self.paint_editor(canvas);
         self.paint_body_extras(canvas, &shown);
 
         // The header, on top of the rows (column hook).
@@ -449,13 +455,14 @@ impl Widget for Table {
         let header = self.header_column_at(press).filter(|&c| self.header_column_at(release) == Some(c));
         let row = rows.row_at(press).filter(|&i| rows.row_at(release) == Some(i));
         let row = row.filter(|_| !self.is_loading());
+        let col = self.column_at(press).filter(|&c| self.column_at(release) == Some(c));
         let this = self.clone();
         out.push(Box::new(move || {
             this.focus();
             if let Some(c) = header {
                 this.press_header(c);
             } else if let Some(i) = row {
-                this.press_row(i);
+                this.press_row(i, col, release);
             }
         }));
     }
@@ -481,6 +488,9 @@ impl Widget for Table {
     }
 
     fn key(&self, key: &Key) -> bool {
+        if let Some(used) = self.cells_key(key) {
+            return used;
+        }
         match key {
             Key::Text(typed) => return self.type_to_jump(typed),
             Key::Enter => {
@@ -499,6 +509,10 @@ impl Widget for Table {
             },
         }
         true
+    }
+
+    fn blur(&self) {
+        self.commit_edit();
     }
 
     fn focusable(&self) -> bool {

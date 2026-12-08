@@ -106,6 +106,16 @@ pub enum Key {
     PageDown,
     /// Ctrl+A (Command+A on macOS).
     SelectAll,
+    /// F2: start editing (e.g. a table cell).
+    F2,
+    /// Ctrl+C (Command+C on macOS).
+    Copy,
+    /// Ctrl+V (Command+V on macOS).
+    Paste,
+    /// Ctrl+Z (Command+Z on macOS).
+    Undo,
+    /// Ctrl+Y or Ctrl+Shift+Z (Command+Shift+Z on macOS).
+    Redo,
 }
 
 /// Follows the pointer during a drag: called with its position on every
