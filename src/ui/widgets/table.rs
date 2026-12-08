@@ -11,6 +11,7 @@ use crate::ui::widget::{
     Action, Constraints, Cursor, DragFn, Input, Key, Sizing, Widget, WidgetBase,
 };
 use crate::ui::widgets::rows::{self, rect, Rows, SelectionMode, BORDER, PAD_X};
+use crate::ui::widgets::table_data::{self, Line};
 
 /// How close to a header edge the pointer must be to resize the column.
 const EDGE_GRAB: f32 = 4.0;
@@ -87,6 +88,8 @@ struct Inner {
     height: Cell<Sizing>,
     on_select: RefCell<Option<SelectFn>>,
     on_activate: RefCell<Option<ActivateFn>>,
+    /// Filtering, grouping, trees, details, paging, sources: see `table_data`.
+    data_state: table_data::State,
 }
 
 impl Table {
@@ -112,6 +115,7 @@ impl Table {
             height: Cell::new(Sizing::Fill),
             on_select: RefCell::new(None),
             on_activate: RefCell::new(None),
+            data_state: table_data::State::default(),
         }))
     }
 
@@ -168,17 +172,19 @@ impl Table {
         self.0.columns.borrow().len()
     }
 
+    /// How many data rows there are (from the source, if it has one).
     pub fn row_count(&self) -> usize {
-        self.0.data.borrow().len()
+        self.0.data_state.row_count(&self.0.data.borrow())
     }
 
     /// Row `row`'s cells, in data order.
     pub fn row(&self, row: usize) -> Option<Vec<String>> {
-        self.0.data.borrow().get(row).cloned()
+        self.0.data_state.row(&self.0.data.borrow(), row, self.column_count())
     }
 
     pub fn cell(&self, row: usize, col: usize) -> Option<String> {
-        self.0.data.borrow().get(row)?.get(col).cloned()
+        let data = self.0.data.borrow();
+        self.0.data_state.cell(&data, row, col).map(|c| c.into_owned())
     }
 
     /// Replace all rows; clears the selection. The current sort is applied.
@@ -227,29 +233,31 @@ impl Table {
         self.apply_sort();
     }
 
-    /// The data rows in the order shown.
+    /// The data rows in the order shown (on this page, not inside closed
+    /// groups or tree rows; group headers and detail text left out).
     pub fn display_order(&self) -> Vec<usize> {
-        self.0.order.borrow().clone()
+        self.0.data_state.display_rows(&self.0.order.borrow())
     }
 
     /// The selected data rows, in display order.
     pub fn selected_rows(&self) -> Vec<usize> {
         let order = self.0.order.borrow();
-        self.0.rows.sel().indices().iter().map(|&i| order[i]).collect()
+        let indices = self.0.rows.sel().indices();
+        indices.iter().filter_map(|&i| self.0.data_state.row_of(i, &order)).collect()
     }
 
     /// The data row last clicked or moved to, if it is selected.
     pub fn current_row(&self) -> Option<usize> {
         let sel = self.0.rows.sel();
         let i = sel.cursor().filter(|&i| sel.contains(i))?;
-        self.0.order.borrow().get(i).copied()
+        self.0.data_state.row_of(i, &self.0.order.borrow())
     }
 
     /// Select these data rows and scroll the first shown into view. Does
     /// not call `on_select`.
     pub fn set_selected_rows(&self, rows: impl IntoIterator<Item = usize>) {
         let inverse = self.inverse();
-        let positions: Vec<usize> = rows.into_iter().filter_map(|r| inverse.get(r).copied()).collect();
+        let positions: Vec<usize> = rows.into_iter().filter_map(|r| inverse.get(r).copied().flatten()).collect();
         self.0.rows.sel().select(positions);
         if let Some(i) = self.0.rows.sel().cursor() {
             self.0.rows.reveal(i);
@@ -270,43 +278,34 @@ impl Table {
         *self.0.on_activate.borrow_mut() = Some(Box::new(f));
     }
 
-    /// Data row -> display position.
-    fn inverse(&self) -> Vec<usize> {
-        let order = self.0.order.borrow();
-        let mut inv = vec![0; order.len()];
-        for (pos, &row) in order.iter().enumerate() {
-            inv[row] = pos;
-        }
-        inv
+    /// Data row -> display position (`None` if not shown).
+    pub(super) fn inverse(&self) -> Vec<Option<usize>> {
+        self.0.data_state.positions(&self.0.order.borrow(), self.row_count())
     }
 
-    /// Reorder rows for the current sort, keeping the same data rows selected.
-    fn apply_sort(&self) {
-        let old = self.0.order.borrow().clone();
-        let mut order: Vec<usize> = (0..self.row_count()).collect();
-        if let Some((col, dir)) = self.0.sort.get() {
-            let data = self.0.data.borrow();
-            let cell = |r: usize| data[r].get(col).map_or("", String::as_str);
-            order.sort_by(|&a, &b| {
-                let o = compare(cell(a), cell(b));
-                if dir == SortOrder::Descending {
-                    o.reverse()
-                } else {
-                    o
-                }
-            });
-        }
-        *self.0.order.borrow_mut() = order;
-        let inverse = self.inverse();
-        self.0.rows.sel().remap(|pos| old.get(pos).map(|&row| inverse[row]));
+    /// Reorder rows for the current sort (then filter, group, page: see
+    /// `table_data`), keeping the same data rows selected.
+    pub(super) fn apply_sort(&self) {
+        let i = &self.0;
+        i.data_state.rebuild(&i.data.borrow(), i.sort.get(), &i.order, &i.rows);
+        self.page_changed();
     }
 
-    fn fire_select(&self) {
+    /// The parts `table_data` works with.
+    pub(super) fn parts(&self) -> table_data::Parts<'_> {
+        table_data::Parts {
+            order: &self.0.order,
+            rows: &self.0.rows,
+            state: &self.0.data_state,
+        }
+    }
+
+    pub(super) fn fire_select(&self) {
         rows::fire(&self.0.on_select, |f| f(self));
     }
 
     fn fire_activate(&self, pos: usize) {
-        let Some(row) = self.0.order.borrow().get(pos).copied() else {
+        let Some(row) = self.0.data_state.row_of(pos, &self.0.order.borrow()) else {
             return;
         };
         rows::fire(&self.0.on_activate, |f| f(self, row));
@@ -369,7 +368,7 @@ impl Table {
 }
 
 /// Numbers compare as numbers, anything else as case-insensitive text.
-fn compare(a: &str, b: &str) -> Ordering {
+pub(super) fn compare(a: &str, b: &str) -> Ordering {
     match (a.trim().parse::<f64>(), b.trim().parse::<f64>()) {
         (Ok(x), Ok(y)) => x.partial_cmp(&y).unwrap_or(Ordering::Equal),
         _ => a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| a.cmp(b)),
@@ -386,33 +385,38 @@ impl Widget for Table {
         let row_h = rows::row_height(text);
         {
             let data = self.0.data.borrow();
+            let ds = &self.0.data_state;
+            let sample = ds.row_count(&data).min(MEASURE_LIMIT);
             for (i, col) in self.0.columns.borrow_mut().iter_mut().enumerate() {
                 if col.width.is_some() {
                     continue;
                 }
                 let title = text.measure(&col.title, font).w + ARROW_ROOM;
-                let cells = data
-                    .iter()
-                    .take(MEASURE_LIMIT)
-                    .filter_map(|r| r.get(i))
-                    .map(|s| text.measure(s, font).w)
+                let cells = (0..sample)
+                    .filter_map(|r| ds.cell(&data, r, i))
+                    .map(|s| text.measure(&s, font).w)
                     .fold(title, f32::max);
                 col.auto = (cells + 2.0 * PAD_X).clamp(AUTO_MIN, AUTO_MAX);
             }
         }
         let content_w: f32 = self.column_widths().iter().sum();
+        let filter_h = self.0.data_state.filter_height(row_h);
         let natural = Size::new(
             content_w + 2.0 * BORDER + rows::SCROLLBAR,
-            rows::natural_height(row_h, row_h),
+            rows::natural_height(row_h, row_h + filter_h),
         );
         let size = rows::size(constraints, self.0.width.get(), self.0.height.get(), natural);
         let r = Rect::new(origin, size);
         self.0.base.set_rect(r);
         let inner = r.inset(BORDER);
-        let body = rect(inner.x, inner.y + row_h, inner.w, inner.h - row_h);
-        self.0.rows.layout(body, row_h, self.row_count(), content_w);
+        let top = row_h + filter_h;
+        let body = rect(inner.x, inner.y + top, inner.w, inner.h - top);
+        let lines = self.0.order.borrow().len();
+        self.0.rows.layout(body, row_h, lines, content_w);
         let view = self.0.rows.view();
         self.0.header.set(rect(inner.x, inner.y, view.w, row_h.min(inner.h)));
+        let filter = rect(inner.x, inner.y + row_h, view.w, filter_h.min(inner.h - row_h));
+        self.0.data_state.set_filter_rect(filter);
         size
     }
 
@@ -432,17 +436,26 @@ impl Widget for Table {
             .collect();
         let data = self.0.data.borrow();
         let order = self.0.order.borrow();
+        let ds = &self.0.data_state;
         rows.paint(canvas, input, focused, |canvas, pos, r, color| {
-            let row = &data[order[pos]];
+            // Group headers and detail text are drawn by `table_data`; data
+            // rows may start with chevrons (details, tree) in column 0.
+            let (row, lead) = match ds.line(pos, &order) {
+                Line::Row { row, depth } => (row, ds.paint_lead(canvas, row, depth, r, color)),
+                line => return ds.paint_line(canvas, line, r, view, color),
+            };
             let y = r.y + (r.h - line_h) / 2.0;
             for &c in &shown {
-                let Some(cell) = row.get(c) else { continue };
-                let cell_rect = rect(edges[c] + PAD_X, r.y, edges[c + 1] - edges[c] - 2.0 * PAD_X, r.h);
+                let Some(cell) = ds.cell(&data, row, c) else { continue };
+                let lead = if c == 0 { lead } else { 0.0 };
+                let x = edges[c] + PAD_X + lead;
+                let cell_rect = rect(x, r.y, edges[c + 1] - edges[c] - 2.0 * PAD_X - lead, r.h);
                 canvas.with_clip(cell_rect, |canvas| {
-                    canvas.draw_text(cell, Point::new(cell_rect.x, y), t.font_size, color);
+                    canvas.draw_text(&cell, Point::new(cell_rect.x, y), t.font_size, color);
                 });
             }
         });
+        ds.paint_filter_row(canvas, &edges, &shown, focused);
 
         // The header, on top of the rows.
         let header = self.0.header.get();
@@ -497,13 +510,20 @@ impl Widget for Table {
         let rows = &self.0.rows;
         let header = self.header_column_at(press).filter(|&c| self.header_column_at(release) == Some(c));
         let row = rows.row_at(press).filter(|&i| rows.row_at(release) == Some(i));
+        let edges = self.edges();
+        let ds = &self.0.data_state;
+        let filter = ds.filter_column_at(press, &edges).filter(|&c| ds.filter_column_at(release, &edges) == Some(c));
         let this = self.clone();
         out.push(Box::new(move || {
             this.focus();
+            this.focus_filter(filter);
             if let Some(c) = header {
                 this.press_header(c);
             } else if let Some(i) = row {
-                this.press_row(i);
+                // Group headers, detail text and chevrons: see `table_data`.
+                if !this.press_data(i, release) {
+                    this.press_row(i);
+                }
             }
         }));
     }
@@ -528,6 +548,10 @@ impl Widget for Table {
     }
 
     fn key(&self, key: &Key) -> bool {
+        // The filter row, groups, trees, details and pages: see `table_data`.
+        if let Some(handled) = self.data_key(key) {
+            return handled;
+        }
         match key {
             Key::Enter => {
                 let sel = self.0.rows.sel();
@@ -545,6 +569,10 @@ impl Widget for Table {
             },
         }
         true
+    }
+
+    fn blur(&self) {
+        self.0.data_state.blur();
     }
 
     fn focusable(&self) -> bool {
