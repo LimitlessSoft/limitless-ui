@@ -22,7 +22,7 @@ use crate::platform::backend::Backend;
 use crate::base::color::Color;
 use crate::render::canvas::Canvas;
 use crate::render::frame::{Damage, PxRect};
-use crate::render::list::{DisplayList, Inst, TexKey, ATLAS};
+use crate::render::list::{DisplayList, Inst, TexKey, ATLAS, DATA_WIDTH};
 use crate::render::text::Text;
 
 /// Textures unused for this many frames are freed.
@@ -44,6 +44,12 @@ pub(crate) struct Gpu {
     plain: wgpu::BindGroup,
     textures: HashMap<TexKey, (wgpu::Texture, wgpu::BindGroup)>,
     instances: wgpu::Buffer,
+    /// The frame's paint and polygon table (`DisplayList::data`) as an
+    /// RGBA32Uint texture `DATA_WIDTH` wide, in bind group 1, and how
+    /// many rows it has room for.
+    data_layout: wgpu::BindGroupLayout,
+    data: (wgpu::Texture, wgpu::BindGroup),
+    data_rows: u32,
     list: DisplayList,
     format: wgpu::TextureFormat,
     /// Adapter name, for messages.
@@ -220,9 +226,22 @@ impl Gpu {
                 texture_entry(2),
             ],
         });
+        let data_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("limitless-ui data"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Uint,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            }],
+        });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("limitless-ui"),
-            bind_group_layouts: &[Some(&layout)],
+            bind_group_layouts: &[Some(&layout), Some(&data_layout)],
             immediate_size: 0,
         });
         let attrs = wgpu::vertex_attr_array![
@@ -279,6 +298,7 @@ impl Gpu {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let data = data_texture(&device, &data_layout, 1);
 
         Gpu {
             device,
@@ -293,6 +313,9 @@ impl Gpu {
             plain,
             textures: HashMap::new(),
             instances,
+            data_layout,
+            data,
+            data_rows: 1,
             list: DisplayList::default(),
             format,
             name,
@@ -539,6 +562,7 @@ impl Gpu {
                 multiview_mask: None,
             });
             pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(1, &self.data.1, &[]);
             pass.set_vertex_buffer(0, self.instances.slice(..));
             // One draw per run of commands with the same texture and clip.
             let cmds = &self.list.cmds;
@@ -682,7 +706,55 @@ impl Gpu {
         for key in self.list.evict(KEEP_FRAMES, TEXTURE_BUDGET) {
             self.textures.remove(&key);
         }
+        self.upload_data();
     }
+
+    /// Copy the frame's paint and polygon table to the data texture,
+    /// growing it when needed.
+    fn upload_data(&mut self) {
+        let data = &self.list.data;
+        let width = DATA_WIDTH as usize;
+        let rows = data.len().div_ceil(width) as u32;
+        if rows == 0 {
+            return;
+        }
+        if rows > self.data_rows {
+            self.data_rows = rows.next_power_of_two();
+            self.data = data_texture(&self.device, &self.data_layout, self.data_rows);
+        }
+        // Whole rows, then what is left in a last partial one.
+        let full = data.len() / width;
+        let parts = [(0, full, width), (full, 1, data.len() % width)];
+        for (y, height, w) in parts {
+            if height == 0 || w == 0 {
+                continue;
+            }
+            let bytes = as_bytes(&data[y * width..y * width + height * w]);
+            self.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.data.0,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d { x: 0, y: y as u32, z: 0 },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                bytes,
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w as u32 * 16), rows_per_image: Some(height as u32) },
+                wgpu::Extent3d { width: w as u32, height: height as u32, depth_or_array_layers: 1 },
+            );
+        }
+    }
+}
+
+/// A data texture with room for `rows` rows of `DATA_WIDTH`, and its bind group.
+fn data_texture(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, rows: u32) -> (wgpu::Texture, wgpu::BindGroup) {
+    let texture = device.create_texture(&texture_desc(DATA_WIDTH, rows, wgpu::TextureFormat::Rgba32Uint));
+    let view = texture.create_view(&Default::default());
+    let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("limitless-ui data"),
+        layout,
+        entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) }],
+    });
+    (texture, group)
 }
 
 fn texture_desc(width: u32, height: u32, format: wgpu::TextureFormat) -> wgpu::TextureDescriptor<'static> {
@@ -719,8 +791,9 @@ fn bind_group(
 
 /// The bytes of plain-old-data values (floats and integers only).
 fn as_bytes<T: Copy>(v: &[T]) -> &[u8] {
-    // SAFETY: only used with `f32` arrays and `Inst`, which is `repr(C)`
-    // with only 4-byte fields: no padding, every byte initialized.
+    // SAFETY: only used with `f32` arrays, `[u32; 4]` rows and `Inst`,
+    // which is `repr(C)` with only 4-byte fields: no padding, every byte
+    // initialized.
     unsafe { std::slice::from_raw_parts(v.as_ptr().cast(), std::mem::size_of_val(v)) }
 }
 
@@ -744,7 +817,8 @@ mod tests {
     use crate::base::color::Color;
     use crate::base::geometry::{Point, Rect, Size};
     use crate::render::bitmap::Bitmap;
-    use crate::render::canvas::{Arc as Ring, ImageStyle, Paint};
+    use crate::render::canvas::{Arc as Ring, ImageStyle, Paint, Stops};
+    use crate::render::list::kind;
 
     const W: u32 = 320;
     const H: u32 = 240;
@@ -790,6 +864,13 @@ mod tests {
             eprintln!("{name} at {scale}: {bad} pixels differ by more than 8, worst by {worst} ({})", gpu.name);
             assert!(bad <= 4, "{name} at scale {scale}: {bad} pixels differ, worst by {worst}");
         }
+    }
+
+    /// `check`, and also that the GPU drew it all itself: no CPU masks.
+    fn check_native(name: &str, gpu: &mut Gpu, scene: impl Fn(&mut Canvas)) {
+        check(name, gpu, &scene);
+        let masks = gpu.list.cmds.iter().filter(|c| c.inst.k[0] == kind::MASK).count();
+        assert_eq!(masks, 0, "{name}: {masks} shapes drawn as CPU masks");
     }
 
     fn bg(c: &mut Canvas) {
@@ -867,6 +948,109 @@ mod tests {
             c.fill_area(&a, &b, Color::rgba(0xFF8844, 180));
             c.with_opacity(0.5, |c| c.fill_area(&[Point::new(240.0, 130.0), Point::new(310.0, 180.0)], &[Point::new(240.0, 230.0)], Color::rgb(0x4488FF)));
         });
+        let rgb = |v, a| Color::rgba(v, a);
+        let stops3 = Stops::new(&[(0.0, rgb(0xFF0000, 255)), (0.5, rgb(0x00FF00, 200)), (1.0, rgb(0x0000FF, 255))]);
+        // Uneven, not starting at 0 nor ending at 1, with a hard step (two
+        // stops at 0.6) and translucent colors.
+        let stops5 = Stops::new(&[
+            (0.15, rgb(0xFFCC00, 255)),
+            (0.3, rgb(0x00CCFF, 120)),
+            (0.6, rgb(0xFF00FF, 255)),
+            (0.6, rgb(0x113355, 255)),
+            (0.9, rgb(0xFFFFFF, 60)),
+        ]);
+        let rainbow = [0xFF0000, 0xFF8800, 0xFFFF00, 0x00FF00, 0x00FFFF, 0x0000FF, 0x8800FF, 0xFF00FF];
+        let stops8 = Stops::even(&rainbow.map(|v| rgb(v, 255)));
+        check_native("gradients", g, |c| {
+            bg(c);
+            let lin = |a: (f32, f32), b: (f32, f32), stops| Paint::Linear { from: Point::new(a.0, a.1), to: Point::new(b.0, b.1), stops };
+            c.fill_rounded_rect(r(10.0, 10.0, 140.0, 50.0), 10.0, lin((10.0, 10.0), (150.0, 60.0), stops3));
+            c.fill_rounded_rect(r(160.0, 10.3, 150.0, 50.0), 0.0, lin((170.0, 70.0), (290.0, 5.0), stops5));
+            c.fill_rounded_rect(r(10.5, 70.0, 300.0, 24.0), 12.0, lin((10.0, 0.0), (310.0, 0.0), stops8));
+            c.stroke_rounded_rect(r(10.0, 100.0, 140.0, 60.0), 14.0, 5.0, lin((10.0, 160.0), (80.0, 100.0), stops8));
+            c.stroke_rounded_rect(r(160.0, 100.0, 150.0, 60.0), 6.0, 2.5, lin((160.0, 100.0), (310.0, 100.0), stops5));
+            let top: Vec<Point> = (0..30).map(|i| Point::new(10.0 + i as f32 * 10.0, 190.0 + ((i * 7 % 11) as f32 - 5.0) * 3.0)).collect();
+            c.fill_area(&top, &[Point::new(10.0, 235.0), Point::new(300.0, 235.0)], lin((0.0, 170.0), (60.0, 240.0), stops3));
+            // A degenerate gradient (from == to): the first stop everywhere.
+            c.fill_rounded_rect(r(280.0, 170.0, 30.0, 20.0), 4.0, lin((290.0, 180.0), (290.0, 180.0), stops5));
+            // One stop: one color.
+            c.fill_rounded_rect(r(280.0, 200.0, 30.0, 20.0), 0.0, lin((0.0, 0.0), (1.0, 0.0), Stops::new(&[(0.5, rgb(0xFF8800, 200))])));
+        });
+        check_native("checker and stripes", g, |c| {
+            bg(c);
+            let checker = Paint::Checker { origin: Point::new(10.3, 10.7), cell: 7.0, a: rgb(0xFFFFFF, 255), b: rgb(0x888888, 255) };
+            let fine = Paint::Checker { origin: Point::new(-3.1, 2.2), cell: 2.5, a: rgb(0xFF0000, 200), b: rgb(0x0000FF, 90) };
+            let stripes = Paint::Stripes { period: 12.0, offset: 3.3, color: rgb(0xFFDD00, 255) };
+            let thin = Paint::Stripes { period: 5.0, offset: -1.7, color: rgb(0x55FFAA, 180) };
+            c.fill_rounded_rect(r(10.3, 10.7, 100.0, 60.0), 9.0, checker);
+            c.fill_rounded_rect(r(120.0, 10.0, 90.0, 60.0), 0.0, fine);
+            c.fill_rounded_rect(r(220.0, 10.0, 90.0, 60.0), 16.0, stripes);
+            c.stroke_rounded_rect(r(10.0, 80.0, 140.0, 60.0), 12.0, 6.0, checker);
+            c.stroke_rounded_rect(r(160.0, 80.0, 150.0, 60.0), 8.0, 4.0, thin);
+            let top = [Point::new(10.0, 170.0), Point::new(80.0, 150.0), Point::new(150.0, 190.0)];
+            c.fill_area(&top, &[Point::new(10.0, 230.0), Point::new(150.0, 225.0)], fine);
+            let top = [Point::new(160.0, 160.0), Point::new(240.0, 190.0), Point::new(310.0, 150.0)];
+            c.fill_area(&top, &[Point::new(160.0, 230.0), Point::new(310.0, 230.0)], stripes);
+        });
+        check_native("polygons", g, |c| {
+            bg(c);
+            // Convex, concave, self-intersecting (a star: its middle is
+            // outside under even-odd), and one sharing a vertical edge
+            // with sample-aligned coordinates.
+            let hex: Vec<Point> = (0..6).map(|i| {
+                let a = i as f32 * std::f32::consts::TAU / 6.0 + 0.2;
+                Point::new(60.0 + 45.0 * a.cos(), 60.0 + 45.0 * a.sin())
+            }).collect();
+            c.fill_polygon(&hex, rgb(0x33AAFF, 255));
+            let arrow = [
+                Point::new(120.0, 20.0), Point::new(200.0, 60.3), Point::new(120.0, 100.0),
+                Point::new(140.5, 60.0), Point::new(110.0, 40.0),
+            ];
+            c.fill_polygon(&arrow, rgb(0xFF8844, 200));
+            let star: Vec<Point> = (0..5).map(|i| {
+                let a = i as f32 * 2.0 * std::f32::consts::TAU / 5.0 - std::f32::consts::FRAC_PI_2;
+                Point::new(260.0 + 50.0 * a.cos(), 60.0 + 50.0 * a.sin())
+            }).collect();
+            c.fill_polygon(&star, rgb(0xFFFF66, 255));
+            let bowtie = [Point::new(20.0, 130.0), Point::new(140.0, 220.0), Point::new(140.0, 130.0), Point::new(20.0, 220.0)];
+            c.fill_polygon(&bowtie, rgb(0x66FF99, 230));
+            c.fill_polygon(&[Point::new(160.0, 130.0), Point::new(200.0, 130.0), Point::new(200.0, 180.0), Point::new(160.25, 180.0)], rgb(0xFF00AA, 255));
+            // Radar-chart like: many corners, translucent, overlapping.
+            let radar: Vec<Point> = (0..40).map(|i| {
+                let a = i as f32 * std::f32::consts::TAU / 40.0;
+                let d = 25.0 + ((i * 13 % 7) as f32) * 4.0;
+                Point::new(260.0 + d * a.cos(), 180.0 + d * a.sin())
+            }).collect();
+            c.fill_polygon(&radar, rgb(0x8888FF, 140));
+        });
+        check_native("paint opacity and clips", g, |c| {
+            bg(c);
+            let lin = Paint::Linear { from: Point::new(0.0, 0.0), to: Point::new(150.0, 100.0), stops: stops8 };
+            let checker = Paint::Checker { origin: Point::ZERO, cell: 9.0, a: rgb(0xFFFFFF, 255), b: rgb(0x000000, 255) };
+            let stripes = Paint::Stripes { period: 9.0, offset: 0.0, color: rgb(0xFF3366, 255) };
+            c.with_opacity(0.6, |c| {
+                c.fill_rounded_rect(r(10.0, 10.0, 140.0, 90.0), 12.0, lin);
+                c.stroke_rounded_rect(r(160.0, 10.0, 150.0, 90.0), 10.0, 7.0, checker);
+                c.fill_area(&[Point::new(10.0, 120.0), Point::new(150.0, 110.0)], &[Point::new(10.0, 160.0)], stripes);
+                c.fill_polygon(&[Point::new(170.0, 110.0), Point::new(300.0, 120.0), Point::new(220.0, 170.0)], rgb(0x00FFFF, 255));
+            });
+            c.with_clip(r(30.5, 170.0, 230.0, 50.0), |c| {
+                c.fill_rounded_rect(r(10.0, 160.0, 120.0, 75.0), 20.0, checker);
+                c.with_opacity(0.4, |c| c.stroke_rounded_rect(r(140.0, 160.0, 120.0, 75.0), 15.0, 8.0, lin));
+                c.fill_polygon(&[Point::new(200.0, 150.0), Point::new(310.0, 200.0), Point::new(200.0, 235.0)], rgb(0xFFAA00, 255));
+                c.fill_area(&[Point::new(100.0, 165.0), Point::new(300.0, 190.0)], &[Point::new(100.0, 230.0)], stripes);
+            });
+        });
+        check_native("many paints", g, |c| {
+            // More paint rows than one row of the data texture holds.
+            bg(c);
+            for i in 0..400 {
+                let (x, y) = ((i % 25) as f32 * 12.5 + 3.0, (i / 25) as f32 * 14.5 + 3.0);
+                let lin = Paint::Linear { from: Point::new(x, y), to: Point::new(x + 10.0, y + 12.0), stops: stops8 };
+                c.fill_rounded_rect(r(x, y, 10.0, 12.0), 3.0, lin);
+            }
+        });
+        assert!(g.list.data.len() > crate::render::list::DATA_WIDTH as usize, "spans several texture rows");
         let image = Bitmap::from_fn(64, 48, |x, y| Color { r: (x * 4) as u8, g: (y * 5) as u8, b: 128, a: if (x + y) % 7 == 0 { 80 } else { 255 } });
         check("images", g, |c| {
             bg(c);

@@ -3,11 +3,14 @@
 //! draws it; nothing here depends on the GPU library.
 //!
 //! Shapes the GPU draws itself (rectangles, rounded rectangles and their
-//! outlines, arcs, lines, triangles, glyphs and images) become one
-//! `Inst` each, in physical pixels. Everything else (gradients, polygons,
-//! chart areas, closure-drawn icons) is rasterized once on the CPU into a
-//! small premultiplied RGBA texture, cached by a key that changes whenever
-//! the drawing would.
+//! outlines, arcs, lines, triangles, polygons, chart areas, glyphs and
+//! images) become one or a few `Inst`s each, in physical pixels. Paints
+//! other than a solid color (gradients, checkers, stripes) and polygon
+//! corners don't fit an instance: they go into `data`, a per-frame table
+//! of 16-byte rows the shader reads, and the instance holds where. What
+//! the shader can't draw (closure-drawn icons) is rasterized once on the
+//! CPU into a small premultiplied RGBA texture, cached by a key that
+//! changes whenever the drawing would.
 
 use std::collections::HashMap;
 
@@ -25,7 +28,14 @@ pub(crate) mod kind {
     pub const MASK: u32 = 6;
     pub const GLYPH: u32 = 7;
     pub const AREA: u32 = 8;
+    pub const POLYGON: u32 = 9;
 }
+
+/// Width of the data texture, in rows of `data` (16 bytes each).
+pub(crate) const DATA_WIDTH: u32 = 1024;
+/// Most rows of `data` one frame can hold (a 1024 x 2048 texture, which
+/// every GPU supports); past that, shapes fall back to masks.
+pub(crate) const DATA_MAX: usize = DATA_WIDTH as usize * 2048;
 
 /// One shape for the GPU: a quad over `rect` whose fragments compute
 /// coverage the same way the CPU rasterizer does. Physical pixels.
@@ -85,12 +95,27 @@ pub struct DisplayList {
     pub(crate) uploads: Vec<Upload>,
     /// Frame counter, for evicting unused textures and closure masks.
     pub(crate) frame: u64,
+    /// Paints and polygon corners for this frame's instances, which refer
+    /// to them by index; see `Canvas::gpu_paint` and the shader.
+    pub(crate) data: Vec<[u32; 4]>,
 }
 
 impl DisplayList {
     pub(crate) fn begin(&mut self) {
         self.cmds.clear();
+        self.data.clear();
         self.frame += 1;
+    }
+
+    /// Append `rows` to `data` and return the index of the first, or
+    /// `None` when the frame's table is full.
+    pub(crate) fn push_data(&mut self, rows: impl ExactSizeIterator<Item = [u32; 4]>) -> Option<u32> {
+        let at = self.data.len();
+        if at + rows.len() > DATA_MAX {
+            return None;
+        }
+        self.data.extend(rows);
+        Some(at as u32)
     }
 
     /// Forget every glyph (the atlas is cleared).
