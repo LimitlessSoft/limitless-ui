@@ -25,6 +25,31 @@ pub enum Icon {
     Menu,
     /// ⓘ An "i" in a ring: information, details, an inspector.
     Info,
+    /// A sharp corner: no rounding.
+    CornerSquare,
+    /// A slightly rounded corner.
+    CornerSmall,
+    /// A rounded corner.
+    CornerMedium,
+    /// A very rounded corner.
+    CornerLarge,
+    /// Two boxes touching: no gap.
+    GapNone,
+    /// Two boxes a small gap apart.
+    GapSmall,
+    /// Two boxes a medium gap apart.
+    GapMedium,
+    /// Two boxes a large gap apart.
+    GapLarge,
+}
+
+/// Distance from `p` to the edge of a rounded box (negative inside).
+fn rounded_box_distance(p: Point, center: Point, half_w: f32, half_h: f32, radius: f32) -> f32 {
+    let r = radius.min(half_w).min(half_h);
+    let qx = (p.x - center.x).abs() - half_w + r;
+    let qy = (p.y - center.y).abs() - half_h + r;
+    let outside = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt();
+    outside + qx.max(qy).min(0.0) - r
 }
 
 /// Draws icons. Implement this in an icon set package:
@@ -106,6 +131,47 @@ impl IconSet for DefaultIcons {
                 });
                 return;
             }
+            Icon::CornerSquare | Icon::CornerSmall | Icon::CornerMedium | Icon::CornerLarge => {
+                // The top-left corner of a box drawn as a line, its rounding
+                // growing from none to most of the icon.
+                let radius = match icon {
+                    Icon::CornerSquare => 0.0,
+                    Icon::CornerSmall => 0.35,
+                    Icon::CornerMedium => 0.75,
+                    _ => 1.3,
+                } * half;
+                let stroke = (half * 0.24).max(1.2);
+                let size = 2.0 * half - stroke;
+                // A box twice the icon's size, so only its top-left corner shows.
+                let (x0, y0) = (cx - half + stroke / 2.0, cy - half + stroke / 2.0);
+                let center = Point::new(x0 + size, y0 + size);
+                canvas.fill_shape(area, color, |p| {
+                    let inside_icon = p.x <= cx + half && p.y <= cy + half;
+                    inside_icon && rounded_box_distance(p, center, size, size, radius).abs() <= stroke / 2.0
+                });
+                return;
+            }
+            Icon::GapNone | Icon::GapSmall | Icon::GapMedium | Icon::GapLarge => {
+                // Two outlined boxes side by side, the gap between them growing.
+                let gap = match icon {
+                    Icon::GapNone => 0.0,
+                    Icon::GapSmall => 0.2,
+                    Icon::GapMedium => 0.45,
+                    _ => 0.8,
+                } * half;
+                let stroke = (half * 0.2).max(1.2);
+                let box_w = (2.0 * half - gap - stroke) / 2.0;
+                let box_h = 2.0 * half * 0.8 - stroke;
+                let radius = half * 0.15;
+                let left = Point::new(cx - gap / 2.0 - box_w / 2.0, cy);
+                let right = Point::new(cx + gap / 2.0 + box_w / 2.0, cy);
+                canvas.fill_shape(area, color, |p| {
+                    [left, right].iter().any(|&c| {
+                        rounded_box_distance(p, c, box_w / 2.0, box_h / 2.0, radius).abs() <= stroke / 2.0
+                    })
+                });
+                return;
+            }
             _ => {}
         }
         let (a, b, c) = match icon {
@@ -119,7 +185,7 @@ impl IconSet for DefaultIcons {
                 Point::new(cx + half, cy - half * 0.6),
                 Point::new(cx, cy + half * 0.6),
             ),
-            Icon::Sun | Icon::Moon | Icon::Menu | Icon::Info => unreachable!("drawn above"),
+            _ => unreachable!("drawn above"),
         };
         canvas.fill_triangle(a, b, c, color);
     }

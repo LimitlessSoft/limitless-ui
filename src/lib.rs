@@ -13,8 +13,8 @@ pub mod ui;
 
 pub use ui::icons::set_icons;
 pub use ui::scale::set_scale;
-pub use ui::theme::set_theme;
-pub use ui::window::{run, show, Window};
+pub use ui::theme::{clear_overrides, override_theme, remove_override, set_theme};
+pub use ui::window::{run, show, Window, WindowIcon};
 
 pub mod prelude {
     pub use crate::base::color::Color;
@@ -27,7 +27,9 @@ pub mod prelude {
     pub use crate::ui::icons::{set_icons, DefaultIcons, Icon, IconSet};
     pub use crate::ui::scale::{self, set_scale};
     pub use crate::ui::syntax::{Syntax, SyntaxColors, TokenKind};
-    pub use crate::ui::theme::{self, set_theme, Theme};
+    pub use crate::ui::theme::{
+        self, clear_overrides, override_theme, remove_override, set_theme, OverrideId, Theme,
+    };
     pub use crate::ui::timer::{every, Timer};
     pub use crate::ui::widget::{
         Action, Align, Constraints, Cursor, DragFn, Input, Key, Sizing, Widget, WidgetBase,
@@ -36,5 +38,5 @@ pub mod prelude {
         Accordion, Axis, Button, Candle, Chart, ComboBox, IconPosition, Dock, DockPanel, Flow, Grid, Label, Panel, Series, Stack, Switch, SwitchSide, TabPanel,
         TextArea, TextBox,
     };
-    pub use crate::ui::window::{run, show, Window, WindowRef};
+    pub use crate::ui::window::{run, show, Window, WindowIcon, WindowRef};
 }

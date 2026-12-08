@@ -16,7 +16,8 @@ const ICON_SIZE: f32 = 14.0;
 /// Space between the icon and the text.
 const ICON_GAP: f32 = 6.0;
 
-/// Where a button's icon sits relative to its text.
+/// Where an icon sits relative to its text (in a `Button`, or a
+/// `ComboBox`'s items).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum IconPosition {
     /// Before the text (default).
@@ -28,6 +29,48 @@ pub enum IconPosition {
     Top,
     /// Below the text.
     Bottom,
+}
+
+impl IconPosition {
+    /// Puts an icon and a text of the given sizes together, `gap` apart.
+    /// Either may be missing. Returns the size of the box around both, and
+    /// where the icon and the text go inside it.
+    pub(crate) fn arrange(self, icon: Option<Size>, text: Option<Size>, gap: f32) -> (Size, Point, Point) {
+        let (icon, text) = match (icon, text) {
+            (Some(icon), Some(text)) => (icon, text),
+            (Some(only), None) | (None, Some(only)) => return (only, Point::ZERO, Point::ZERO),
+            (None, None) => return (Size::default(), Point::ZERO, Point::ZERO),
+        };
+        let center = |outer: f32, inner: f32| (outer - inner) / 2.0;
+        match self {
+            IconPosition::Left | IconPosition::Right => {
+                let size = Size::new(icon.w + gap + text.w, icon.h.max(text.h));
+                let (icon_x, text_x) = if self == IconPosition::Left {
+                    (0.0, icon.w + gap)
+                } else {
+                    (text.w + gap, 0.0)
+                };
+                (
+                    size,
+                    Point::new(icon_x, center(size.h, icon.h)),
+                    Point::new(text_x, center(size.h, text.h)),
+                )
+            }
+            IconPosition::Top | IconPosition::Bottom => {
+                let size = Size::new(icon.w.max(text.w), icon.h + gap + text.h);
+                let (icon_y, text_y) = if self == IconPosition::Top {
+                    (0.0, icon.h + gap)
+                } else {
+                    (text.h + gap, 0.0)
+                };
+                (
+                    size,
+                    Point::new(center(size.w, icon.w), icon_y),
+                    Point::new(center(size.w, text.w), text_y),
+                )
+            }
+        }
+    }
 }
 
 type ClickFn = Box<dyn FnMut(&Button)>;
@@ -117,42 +160,9 @@ impl Button {
     /// text's offsets inside it.
     fn content_layout(&self) -> (Size, Point, Point) {
         let text = self.0.text_size.get();
-        if self.0.icon.get().is_none() {
-            return (text, Point::ZERO, Point::ZERO);
-        }
-        let icon = Size::new(ICON_SIZE, ICON_SIZE);
-        if self.icon_only() {
-            return (icon, Point::ZERO, Point::ZERO);
-        }
-        let center = |outer: f32, inner: f32| (outer - inner) / 2.0;
-        match self.0.icon_position.get() {
-            position @ (IconPosition::Left | IconPosition::Right) => {
-                let size = Size::new(icon.w + ICON_GAP + text.w, icon.h.max(text.h));
-                let (icon_x, text_x) = if position == IconPosition::Left {
-                    (0.0, icon.w + ICON_GAP)
-                } else {
-                    (text.w + ICON_GAP, 0.0)
-                };
-                (
-                    size,
-                    Point::new(icon_x, center(size.h, icon.h)),
-                    Point::new(text_x, center(size.h, text.h)),
-                )
-            }
-            position @ (IconPosition::Top | IconPosition::Bottom) => {
-                let size = Size::new(icon.w.max(text.w), icon.h + ICON_GAP + text.h);
-                let (icon_y, text_y) = if position == IconPosition::Top {
-                    (0.0, icon.h + ICON_GAP)
-                } else {
-                    (text.h + ICON_GAP, 0.0)
-                };
-                (
-                    size,
-                    Point::new(center(size.w, icon.w), icon_y),
-                    Point::new(center(size.w, text.w), text_y),
-                )
-            }
-        }
+        let icon = self.0.icon.get().map(|_| Size::new(ICON_SIZE, ICON_SIZE));
+        let text = (!self.0.text.borrow().is_empty() || icon.is_none()).then_some(text);
+        self.0.icon_position.get().arrange(icon, text, ICON_GAP)
     }
 
     /// Make this a toggle button (starting off), or a plain one again.

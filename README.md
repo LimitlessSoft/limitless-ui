@@ -40,6 +40,8 @@ Like WinForms: create a window, create widgets, add them.
 - Every widget has `parent()` (the container it is in) and `window()`.
 - `TextBox` (one line) and `TextArea` (many lines) take keyboard input once clicked; `on_change` runs after each edit.
 - `TextArea::syntax(Syntax::rust())` colors code. Presets: Rust, C, C#, JavaScript, Python; `Syntax::new("Lua").keywords(..).line_comment("--")` for any other language. Colors come from `Theme::syntax`.
+- `set_theme(theme)` swaps the whole look. `override_theme(|t| t.radius = 0.0)` changes part of it
+  while running and stays in place across `set_theme`; undo with `remove_override(id)` or `clear_overrides()`.
 
 ```rust
 let window = Window::new("Hello").size(300.0, 400.0);

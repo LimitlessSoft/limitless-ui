@@ -21,7 +21,7 @@ use crate::render::text::Text;
 use crate::ui::chrome::{ChromeButton, Edge, Hit};
 use crate::ui::{scale, theme};
 use crate::ui::widget::{Action, Constraints, Cursor, DragFn, Input, Key, Widget};
-use crate::ui::window::{take_queued, Window};
+use crate::ui::window::{take_queued, Window, WindowIcon};
 
 pub(crate) fn run(main: Window) -> Result<(), Box<dyn Error>> {
     let text = Text::load_default()?;
@@ -118,6 +118,7 @@ impl Runtime {
             .with_title(window.title())
             .with_decorations(window.decorations_ref().is_system())
             .with_resizable(window.is_resizable())
+            .with_window_icon(window.icon_ref().as_ref().and_then(to_os_icon))
             .with_inner_size(LogicalSize::new(
                 (size.w * ui_scale) as f64,
                 (size.h * ui_scale) as f64,
@@ -211,6 +212,11 @@ impl Runtime {
         }
         win.surface_peak = win.surface_peak.max(pixels);
         win.surface.resize(w, h).expect("failed to resize surface");
+
+        if win.window.take_icon_changed() {
+            win.os
+                .set_window_icon(win.window.icon_ref().as_ref().and_then(to_os_icon));
+        }
 
         // Apply `set_decorations` / `set_resizable` calls to the OS window.
         if win.window.take_chrome_changed() {
@@ -524,6 +530,11 @@ impl ApplicationHandler for Runtime {
 
 /// Turn a winit key press into our `Key`. `None` for keys we ignore,
 /// including shortcuts (Ctrl/Alt/Super held).
+fn to_os_icon(icon: &WindowIcon) -> Option<winit::window::Icon> {
+    // `WindowIcon` already checked the size, so this should not fail.
+    winit::window::Icon::from_rgba(icon.rgba().to_vec(), icon.width(), icon.height()).ok()
+}
+
 fn to_key(event: &KeyEvent, modifiers: ModifiersState) -> Option<Key> {
     if let OsKey::Named(named) = &event.logical_key {
         let key = match named {

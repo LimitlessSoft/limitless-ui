@@ -1,7 +1,9 @@
 use limitless_ui::prelude::*;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let window = Window::new("limitless-ui").decorations(Decorations::Custom(TitleBar::new()));
+    let window = Window::new("limitless-ui")
+        .decorations(Decorations::Custom(TitleBar::new()))
+        .icon(app_icon());
     let layout = DockPanel::new();
 
     // Right: tabs docked on top, the example's code docked at the bottom,
@@ -9,9 +11,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // by dragging the gaps. No padding: the outer DockPanel already has it.
     let right = DockPanel::new().padding(0.0);
     let tabs = TabPanel::new().collapsible(true).height(Sizing::Fit);
-    // Appearance: dark/light (light comes from its own package), plus the
-    // window's title bar and border, all switchable while running.
+    // Theme tab: the theme (others come from their own packages) and
+    // overrides on top of it. Window tab: title bar and border. All of it
+    // switchable while running.
     let appearance = Flow::new();
+    let window_options = Flow::new();
     // Theme picker: dark is built in, the others come from their own packages.
     let themes: Vec<(&str, fn() -> Theme)> = [
         ("Dark", Theme::dark as fn() -> Theme),
@@ -27,6 +31,51 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
     appearance.add(&theme);
+    // A runtime override on top of whichever theme is picked; it stays
+    // when the theme changes.
+    let corner_sizes: [(&str, Icon, Option<f32>); 4] = [
+        ("Theme corners", Icon::CornerMedium, None),
+        ("Square corners", Icon::CornerSquare, Some(0.0)),
+        ("Slightly rounded", Icon::CornerSmall, Some(4.0)),
+        ("Very rounded", Icon::CornerLarge, Some(14.0)),
+    ];
+    let corners = ComboBox::new(corner_sizes.iter().map(|(name, _, _)| *name))
+        .icons(corner_sizes.iter().map(|(_, icon, _)| *icon))
+        .selected(0);
+    let corner_id = std::cell::Cell::new(None);
+    corners.on_change(move |combo| {
+        if let Some(id) = corner_id.take() {
+            remove_override(id);
+        }
+        if let Some(radius) = combo.selected_index().and_then(|i| corner_sizes[i].2) {
+            corner_id.set(Some(override_theme(move |t| t.radius = radius)));
+        }
+    });
+    appearance.add(&corners);
+    // Gaps between children and around container edges, in every container
+    // that uses the theme's spacing and padding (including the window's).
+    let gap_sizes: [(&str, Icon, Option<f32>); 4] = [
+        ("Theme gaps", Icon::GapMedium, None),
+        ("No gaps", Icon::GapNone, Some(0.0)),
+        ("Small gaps", Icon::GapSmall, Some(4.0)),
+        ("Large gaps", Icon::GapLarge, Some(16.0)),
+    ];
+    let gaps = ComboBox::new(gap_sizes.iter().map(|(name, _, _)| *name))
+        .icons(gap_sizes.iter().map(|(_, icon, _)| *icon))
+        .selected(0);
+    let gap_id = std::cell::Cell::new(None);
+    gaps.on_change(move |combo| {
+        if let Some(id) = gap_id.take() {
+            remove_override(id);
+        }
+        if let Some(gap) = combo.selected_index().and_then(|i| gap_sizes[i].2) {
+            gap_id.set(Some(override_theme(move |t| {
+                t.spacing = gap;
+                t.padding = gap;
+            })));
+        }
+    });
+    appearance.add(&gaps);
 
     let custom = Switch::new("Custom title bar").on(true);
     let centered = Switch::new("Center title");
@@ -34,7 +83,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let buttons = Switch::new("Min/max buttons").on(true);
     let resizable = Switch::new("Resizable").on(true);
     for switch in [&custom, &centered, &border, &buttons, &resizable] {
-        appearance.add(switch);
+        window_options.add(switch);
     }
     // Applies the switches to the window, and hides the title bar options
     // while the custom title bar is off (they do nothing then).
@@ -67,7 +116,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let win = window.clone();
     resizable.on_change(move |_, on| win.set_resizable(on));
-    tabs.add_tab("Appearance", &appearance);
+    tabs.add_tab("Theme", &appearance);
+    tabs.add_tab("Window", &window_options);
     // Hosts for the picked example: its preview and its code, either alone
     // or, for examples with several variants, as matching tab panels.
     let preview = DockPanel::new().padding(0.0);
@@ -358,6 +408,7 @@ const ACCORDIONS: &[Variant] = &[
     ("Basic", accordion_basic),
     ("One at a time", accordion_single),
     ("Collapsible", accordion_collapsible),
+    ("Nested", accordion_nested),
 ];
 
 fn accordion_basic(panel: &Panel) -> &'static str {
@@ -419,6 +470,54 @@ let accordion = Accordion::new()
 accordion.add_section("Files", &Label::new("main.rs"));
 accordion.add_section("Search", &Label::new("Nothing found."));
 accordion.add_button(&Button::new("Settings").with_icon(Icon::Info));
+panel.add_at(&accordion, 16.0, 16.0);"#
+}
+
+fn accordion_nested(panel: &Panel) -> &'static str {
+    // A section's content can be another accordion. Inner ones skip the
+    // background and indent their content, so the levels read as a tree.
+    let accordion = Accordion::new().width(Sizing::Fixed(280.0)).indent(12.0);
+
+    let src = Accordion::new().no_background().indent(12.0);
+    let ui = Stack::vertical();
+    ui.add(&Label::new("button.rs"));
+    ui.add(&Label::new("label.rs"));
+    src.add_section("ui", &ui);
+    let render = Stack::vertical();
+    render.add(&Label::new("canvas.rs"));
+    render.add(&Label::new("text.rs"));
+    src.add_section("render", &render);
+    src.set_open(&ui, true);
+    accordion.add_section("src", &src);
+
+    let demos = Accordion::new().no_background().indent(12.0);
+    demos.add_section("general", &Label::new("main.rs"));
+    accordion.add_section("demos", &demos);
+
+    accordion.set_open(&src, true);
+    panel.add_at(&accordion, 16.0, 16.0);
+
+    r#"// A section's content can be another accordion. Inner ones skip the
+// background and indent their content, so the levels read as a tree.
+let accordion = Accordion::new().width(Sizing::Fixed(280.0)).indent(12.0);
+
+let src = Accordion::new().no_background().indent(12.0);
+let ui = Stack::vertical();
+ui.add(&Label::new("button.rs"));
+ui.add(&Label::new("label.rs"));
+src.add_section("ui", &ui);
+let render = Stack::vertical();
+render.add(&Label::new("canvas.rs"));
+render.add(&Label::new("text.rs"));
+src.add_section("render", &render);
+src.set_open(&ui, true);
+accordion.add_section("src", &src);
+
+let demos = Accordion::new().no_background().indent(12.0);
+demos.add_section("general", &Label::new("main.rs"));
+accordion.add_section("demos", &demos);
+
+accordion.set_open(&src, true);
 panel.add_at(&accordion, 16.0, 16.0);"#
 }
 
@@ -814,4 +913,22 @@ let chart = Chart::new()
     .series(Series::candles("ACME", candles))
     .series(Series::line("Average (5)", average).color(Color::rgb(0xF2A33A)));
 panel.add_at(&chart, 16.0, 16.0);"#
+}
+
+/// A 64x64 blue disc with a lighter ring, drawn by hand (no image files).
+fn app_icon() -> WindowIcon {
+    const N: u32 = 64;
+    let mut rgba = Vec::with_capacity((N * N * 4) as usize);
+    let c = (N as f32 - 1.0) / 2.0;
+    for y in 0..N {
+        for x in 0..N {
+            let d = ((x as f32 - c).powi(2) + (y as f32 - c).powi(2)).sqrt();
+            // Antialiased edge of the disc.
+            let alpha = (c + 0.5 - d).clamp(0.0, 1.0);
+            let ring = (d - c * 0.55).abs() < 4.0;
+            let (r, g, b) = if ring { (150, 200, 255) } else { (40, 110, 220) };
+            rgba.extend_from_slice(&[r, g, b, (alpha * 255.0) as u8]);
+        }
+    }
+    WindowIcon::from_rgba(rgba, N, N).expect("icon size matches its pixels")
 }

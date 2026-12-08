@@ -18,10 +18,15 @@ const HEADER_PAD_Y: f32 = 8.0;
 /// Size of the open/closed icon, and the room it takes before the title.
 const ICON_SIZE: f32 = 8.0;
 const MARKER_WIDTH: f32 = 18.0;
-/// Gap between a header and its open content.
-const CONTENT_GAP: f32 = 6.0;
-/// Space between the background's edge and the sections.
-const INNER_PAD: f32 = 6.0;
+/// Gap between a header and its open content, as a share of the spacing
+/// (6 with the default spacing of 8), so the look scales with the gaps.
+const CONTENT_GAP: f32 = 0.75;
+/// Space between the background's edge and the sections, as a share of the
+/// spacing.
+const INNER_PAD: f32 = 0.75;
+/// Headers and content are never closer than this, even with no spacing,
+/// so neighbouring sections don't merge into one block.
+const MIN_GAP: f32 = 1.0;
 /// Size of the hamburger icon, and of button icons in the collapsed strip.
 const MENU_ICON_SIZE: f32 = 14.0;
 /// Gap between a collapsed accordion and a section's popup.
@@ -309,10 +314,15 @@ impl Accordion {
 
     fn inner_pad(&self) -> f32 {
         if self.0.show_background.get() {
-            INNER_PAD
+            (INNER_PAD * self.0.spacing.get().unwrap_or(theme::current().spacing)).round()
         } else {
             0.0
         }
+    }
+
+    /// Gap between sections: the set or theme spacing, but at least a hairline.
+    fn gap(&self) -> f32 {
+        self.0.spacing.get().unwrap_or(theme::current().spacing).max(MIN_GAP)
     }
 
     fn section(&self, content: &dyn Widget) -> Section {
@@ -346,7 +356,7 @@ impl Accordion {
     /// Collapsed: a strip of squares, one per item, under the menu button.
     fn layout_collapsed(&self, origin: Point, constraints: Constraints, mut y: f32, side: f32) -> Size {
         let p = self.inner_pad();
-        let spacing = self.0.spacing.get().unwrap_or(theme::current().spacing);
+        let spacing = self.gap();
         self.0.children.for_each(|content| {
             y += spacing;
             let mut section = self.section(content);
@@ -383,7 +393,7 @@ impl Widget for Accordion {
             .max(constraints.min.w)
             .max(min_width);
         let header_height = self.header_height(text);
-        let spacing = self.0.spacing.get().unwrap_or(theme::current().spacing);
+        let spacing = self.gap();
         // Sections sit inset from the background's edge.
         let p = self.inner_pad();
 
@@ -428,7 +438,7 @@ impl Widget for Accordion {
             y += header_height;
 
             if section.open {
-                y += CONTENT_GAP;
+                y += (CONTENT_GAP * spacing).round().max(MIN_GAP);
                 // Content gets the full width less the indent, and whatever
                 // height is left.
                 let indent = self.0.indent.get().min(inner_width);
@@ -652,9 +662,10 @@ impl Widget for SectionPopup {
         let content = self.0.content.as_ref();
         let anchor = accordion.section(content).header;
         let area = Rect::new(origin, constraints.max);
-        let p = INNER_PAD;
+        let spacing = accordion.gap();
+        let p = (INNER_PAD * spacing).round();
         let header_height = accordion.header_height(text);
-        let top_part = p + header_height + CONTENT_GAP;
+        let top_part = p + header_height + (CONTENT_GAP * spacing).round().max(MIN_GAP);
         let room = (area.h - top_part - p).max(0.0);
 
         // As wide as the expanded accordion, but never cramped.

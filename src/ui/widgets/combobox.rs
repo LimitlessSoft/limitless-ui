@@ -1,12 +1,14 @@
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
+use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
 use crate::ui::widget::{Action, Constraints, Input, Key, Widget, WidgetBase};
+use crate::ui::widgets::IconPosition;
 
 const PAD_X: f32 = 12.0;
 const PAD_Y: f32 = 8.0;
@@ -16,6 +18,10 @@ const ARROW: f32 = 10.0;
 const LIST_PAD: f32 = 4.0;
 /// Each item's vertical padding in the open list.
 const ITEM_PAD_Y: f32 = 6.0;
+/// Size of an item's icon.
+const ICON_SIZE: f32 = 14.0;
+/// Space between an item's icon and its text.
+const ICON_GAP: f32 = 8.0;
 
 type ChangeFn = Box<dyn FnMut(&ComboBox)>;
 
@@ -24,6 +30,11 @@ type ChangeFn = Box<dyn FnMut(&ComboBox)>;
 /// ```ignore
 /// let size = ComboBox::new(["Small", "Medium", "Large"]).selected(1);
 /// size.on_change(|combo| println!("{:?}", combo.selected_text()));
+///
+/// // Items can have icons, beside or above/below their text:
+/// let mode = ComboBox::new(["Light", "Dark"])
+///     .icons([Icon::Sun, Icon::Moon])
+///     .icon_position(IconPosition::Left);
 /// ```
 ///
 /// Click it (or focus it and press Enter) to open the list. Up/Down move
@@ -38,6 +49,9 @@ pub struct ComboBox(Rc<Inner>);
 struct Inner {
     base: WidgetBase,
     items: RefCell<Vec<String>>,
+    /// One per item; `None` (or missing): no icon.
+    icons: RefCell<Vec<Option<Icon>>>,
+    icon_position: Cell<IconPosition>,
     selected: Cell<Option<usize>>,
     width: Cell<Option<f32>>,
     placeholder: RefCell<String>,
@@ -52,6 +66,8 @@ impl ComboBox {
         let inner = Rc::new_cyclic(|me: &Weak<Inner>| Inner {
             base: WidgetBase::default(),
             items: RefCell::new(items.into_iter().map(Into::into).collect()),
+            icons: RefCell::new(Vec::new()),
+            icon_position: Cell::new(IconPosition::Left),
             selected: Cell::new(None),
             width: Cell::new(None),
             placeholder: RefCell::new(String::new()),
@@ -75,6 +91,77 @@ impl ComboBox {
         self
     }
 
+    /// Give the items icons, in order: the first icon goes with the first
+    /// item, and so on. Items past the end have none.
+    pub fn icons(self, icons: impl IntoIterator<Item = Icon>) -> Self {
+        *self.0.icons.borrow_mut() = icons.into_iter().map(Some).collect();
+        self
+    }
+
+    /// Where each item's icon sits relative to its text, in the box and in
+    /// the open list (default `IconPosition::Left`).
+    pub fn icon_position(self, position: IconPosition) -> Self {
+        self.set_icon_position(position);
+        self
+    }
+
+    pub fn set_icon_position(&self, position: IconPosition) {
+        self.0.icon_position.set(position);
+    }
+
+    /// Set or remove the icon of item `index`.
+    pub fn set_item_icon(&self, index: usize, icon: Option<Icon>) {
+        let mut icons = self.0.icons.borrow_mut();
+        if icons.len() <= index {
+            icons.resize(index + 1, None);
+        }
+        icons[index] = icon;
+    }
+
+    /// The icon of item `index`, if it has one.
+    pub fn item_icon(&self, index: usize) -> Option<Icon> {
+        self.0.icons.borrow().get(index).copied().flatten()
+    }
+
+    /// Size of an item's icon and text together, and where each goes inside
+    /// that box. Empty text with an icon: just the icon.
+    fn item_layout(&self, text: &Text, label: &str, icon: Option<Icon>) -> (Size, Point, Point) {
+        let font = theme::current().font_size;
+        let label_size = Size::new(text.measure(label, font).w, text.line_height(font));
+        let icon_size = icon.map(|_| Size::new(ICON_SIZE, ICON_SIZE));
+        let label_size = (!label.is_empty() || icon.is_none()).then_some(label_size);
+        self.0.icon_position.get().arrange(icon_size, label_size, ICON_GAP)
+    }
+
+    /// The tallest item (or the placeholder), so every row is the same height.
+    fn content_height(&self, text: &Text) -> f32 {
+        let items = self.0.items.borrow();
+        let placeholder = self.item_layout(text, &self.0.placeholder.borrow(), None).0.h;
+        items
+            .iter()
+            .enumerate()
+            .map(|(i, s)| self.item_layout(text, s, self.item_icon(i)).0.h)
+            .fold(placeholder, f32::max)
+    }
+
+    /// Draw item `index`'s icon and text (or `label` alone, for the
+    /// placeholder) with the box around them starting at `at`.
+    fn draw_item(&self, canvas: &mut Canvas, index: Option<usize>, label: &str, at: Point, color: Color) {
+        let icon = index.and_then(|i| self.item_icon(i));
+        let (_, icon_at, text_at) = self.item_layout(canvas.text(), label, icon);
+        if let Some(icon) = icon {
+            let area = Rect::new(
+                Point::new(at.x + icon_at.x, at.y + icon_at.y),
+                Size::new(ICON_SIZE, ICON_SIZE),
+            );
+            icons::draw(canvas, icon, area, color);
+        }
+        if !label.is_empty() {
+            let pos = Point::new(at.x + text_at.x, at.y + text_at.y);
+            canvas.draw_text(label, pos, theme::current().font_size, color);
+        }
+    }
+
     /// Width in logical pixels (default: fits the widest item).
     pub fn width(self, width: f32) -> Self {
         self.0.width.set(Some(width));
@@ -96,9 +183,11 @@ impl ComboBox {
         self.0.items.borrow().clone()
     }
 
-    /// Replace the items. The selection is kept if it is still in range.
+    /// Replace the items (removing their icons). The selection is kept if
+    /// it is still in range.
     pub fn set_items<S: Into<String>>(&self, items: impl IntoIterator<Item = S>) {
         *self.0.items.borrow_mut() = items.into_iter().map(Into::into).collect();
+        self.0.icons.borrow_mut().clear();
         self.set_selected(self.0.selected.get());
     }
 
@@ -169,18 +258,15 @@ impl Widget for ComboBox {
     }
 
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {
-        let font = theme::current().font_size;
-        let height = text.line_height(font);
+        let height = self.content_height(text);
         self.0.text_height.set(height);
         let width = self.0.width.get().unwrap_or_else(|| {
-            let widest = self
-                .0
-                .items
-                .borrow()
+            let items = self.0.items.borrow();
+            let widest = items
                 .iter()
-                .chain(std::iter::once(&*self.0.placeholder.borrow()))
-                .map(|s| text.measure(s, font).w)
-                .fold(0.0, f32::max);
+                .enumerate()
+                .map(|(i, s)| self.item_layout(text, s, self.item_icon(i)).0.w)
+                .fold(self.item_layout(text, &self.0.placeholder.borrow(), None).0.w, f32::max);
             widest + 3.0 * PAD_X + ARROW
         });
         let size = constraints.constrain(Size::new(width, height + 2.0 * PAD_Y));
@@ -206,16 +292,14 @@ impl Widget for ComboBox {
             Point::new(rect.x + PAD_X, rect.y),
             Size::new((rect.w - 3.0 * PAD_X - ARROW).max(0.0), rect.h),
         );
-        let y = rect.y + (rect.h - self.0.text_height.get()) / 2.0;
-        canvas.with_clip(text_area, |canvas| match self.selected_text() {
-            Some(s) => canvas.draw_text(&s, Point::new(text_area.x, y), t.font_size, t.text),
-            None => canvas.draw_text(
-                &self.0.placeholder.borrow(),
-                Point::new(text_area.x, y),
-                t.font_size,
-                t.text_dim,
-            ),
-        });
+        let selected = self.0.selected.get();
+        let (label, color) = match self.selected_text() {
+            Some(s) => (s, t.text),
+            None => (self.0.placeholder.borrow().clone(), t.text_dim),
+        };
+        let (content, _, _) = self.item_layout(canvas.text(), &label, selected.and_then(|i| self.item_icon(i)));
+        let at = Point::new(text_area.x, rect.y + (rect.h - content.h) / 2.0);
+        canvas.with_clip(text_area, |canvas| self.draw_item(canvas, selected, &label, at, color));
 
         let arrow = Rect::new(
             Point::new(rect.x + rect.w - PAD_X - ARROW, rect.y + (rect.h - ARROW) / 2.0),
@@ -322,7 +406,7 @@ impl Widget for List {
             self.0.base.set_rect(Rect::default());
             return Size::default();
         };
-        let item_h = text.line_height(theme::current().font_size) + 2.0 * ITEM_PAD_Y;
+        let item_h = combo.content_height(text) + 2.0 * ITEM_PAD_Y;
         self.0.item_height.set(item_h);
         let len = combo.0.items.borrow().len();
         let area = Rect::new(origin, constraints.max);
@@ -387,8 +471,9 @@ impl Widget for List {
                     canvas.fill_rounded_rect(row, (t.radius - LIST_PAD).max(2.0), t.hover);
                 }
                 let color = if Some(i) == selected { t.accent } else { t.text };
-                let at = Point::new(view.x + PAD_X - LIST_PAD, y + ITEM_PAD_Y);
-                canvas.draw_text(item, at, t.font_size, color);
+                let (content, _, _) = combo.item_layout(canvas.text(), item, combo.item_icon(i));
+                let at = Point::new(view.x + PAD_X - LIST_PAD, y + (item_h - content.h) / 2.0);
+                combo.draw_item(canvas, Some(i), item, at, color);
             }
         });
     }
@@ -427,6 +512,36 @@ mod tests {
         combo.set_selected(Some(2));
         combo.set_items(["x", "y"]);
         assert_eq!(combo.selected_index(), None);
+    }
+
+    #[test]
+    fn item_icons() {
+        let combo = ComboBox::new(["a", "b", "c"]).icons([Icon::Sun, Icon::Moon]);
+        assert_eq!(combo.item_icon(0), Some(Icon::Sun));
+        assert_eq!(combo.item_icon(2), None);
+        combo.set_item_icon(2, Some(Icon::Info));
+        combo.set_item_icon(0, None);
+        assert_eq!(combo.item_icon(0), None);
+        assert_eq!(combo.item_icon(2), Some(Icon::Info));
+        combo.set_items(["x"]);
+        assert_eq!(combo.item_icon(0), None);
+    }
+
+    #[test]
+    fn icon_positions_place_icon_around_text() {
+        let icon = Some(Size::new(14.0, 14.0));
+        let text = Some(Size::new(40.0, 20.0));
+        let (size, i, t) = IconPosition::Left.arrange(icon, text, 8.0);
+        assert_eq!(size, Size::new(62.0, 20.0));
+        assert!(i.x < t.x);
+        let (size, i, t) = IconPosition::Right.arrange(icon, text, 8.0);
+        assert_eq!(size.w, 62.0);
+        assert!(i.x > t.x);
+        let (size, i, t) = IconPosition::Top.arrange(icon, text, 8.0);
+        assert_eq!(size, Size::new(40.0, 42.0));
+        assert!(i.y < t.y);
+        let (_, i, t) = IconPosition::Bottom.arrange(icon, text, 8.0);
+        assert!(i.y > t.y);
     }
 
     #[test]

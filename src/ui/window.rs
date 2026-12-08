@@ -33,6 +33,44 @@ use crate::ui::widgets::Panel;
 
 pub const DEFAULT_SIZE: Size = Size::new(640.0, 480.0);
 
+/// A window icon: straight (not premultiplied) RGBA pixels, row by row.
+/// Shown by the desktop in the taskbar, alt-tab list and system title bar.
+///
+/// Cloning is cheap: the pixels are shared.
+#[derive(Clone, Debug)]
+pub struct WindowIcon {
+    rgba: Rc<[u8]>,
+    width: u32,
+    height: u32,
+}
+
+impl WindowIcon {
+    /// `rgba` must hold exactly `width * height * 4` bytes.
+    pub fn from_rgba(rgba: impl Into<Vec<u8>>, width: u32, height: u32) -> Result<Self, String> {
+        let rgba = rgba.into();
+        let expected = width as usize * height as usize * 4;
+        if width == 0 || height == 0 || rgba.len() != expected {
+            return Err(format!(
+                "icon is {width}x{height}, so it needs {expected} bytes of RGBA, got {}",
+                rgba.len()
+            ));
+        }
+        Ok(WindowIcon { rgba: rgba.into(), width, height })
+    }
+
+    pub fn width(&self) -> u32 {
+        self.width
+    }
+
+    pub fn height(&self) -> u32 {
+        self.height
+    }
+
+    pub fn rgba(&self) -> &[u8] {
+        &self.rgba
+    }
+}
+
 /// A window. Widgets you `add` go in its `Panel`, at the top-left corner;
 /// add a `Stack` to lay several out.
 ///
@@ -43,6 +81,9 @@ pub struct Window(Rc<Inner>);
 struct Inner {
     title: String,
     size: Cell<Size>,
+    icon: RefCell<Option<WindowIcon>>,
+    /// `set_icon` was called since the OS window last saw the icon.
+    icon_changed: Cell<bool>,
     decorations: RefCell<Decorations>,
     resizable: Cell<bool>,
     /// Decorations or resizable changed since the OS window last saw them.
@@ -72,6 +113,8 @@ impl Window {
         let window = Window(Rc::new(Inner {
             title: title.into(),
             size: Cell::new(DEFAULT_SIZE),
+            icon: RefCell::new(None),
+            icon_changed: Cell::new(false),
             decorations: RefCell::new(Decorations::System),
             resizable: Cell::new(true),
             chrome_changed: Cell::new(false),
@@ -92,6 +135,18 @@ impl Window {
     pub fn size(self, width: f32, height: f32) -> Self {
         self.0.size.set(Size::new(width, height));
         self
+    }
+
+    /// The icon the desktop shows for this window. Set before it is shown.
+    pub fn icon(self, icon: WindowIcon) -> Self {
+        *self.0.icon.borrow_mut() = Some(icon);
+        self
+    }
+
+    /// Change or remove the icon of a window that may already be open.
+    pub fn set_icon(&self, icon: Option<WindowIcon>) {
+        *self.0.icon.borrow_mut() = icon;
+        self.0.icon_changed.set(true);
     }
 
     /// Who draws the title bar and border: the desktop environment
@@ -203,6 +258,15 @@ impl Window {
 
     pub(crate) fn title(&self) -> &str {
         &self.0.title
+    }
+
+    pub(crate) fn icon_ref(&self) -> std::cell::Ref<'_, Option<WindowIcon>> {
+        self.0.icon.borrow()
+    }
+
+    /// True once after `set_icon` was called.
+    pub(crate) fn take_icon_changed(&self) -> bool {
+        self.0.icon_changed.replace(false)
     }
 
     pub(crate) fn decorations_ref(&self) -> std::cell::Ref<'_, Decorations> {

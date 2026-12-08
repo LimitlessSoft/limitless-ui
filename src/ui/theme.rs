@@ -1,8 +1,9 @@
 //! Colors and sizes every widget reads when it lays out and draws.
 //!
 //! The current theme can be swapped at any time with `set_theme`, e.g. to a
-//! theme from another package. Widgets that were not given an explicit color
-//! or spacing follow the theme.
+//! theme from another package. Parts of it can be changed while running with
+//! `override_theme`; overrides stay in place across `set_theme`. Widgets that
+//! were not given an explicit color or spacing follow the theme.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -90,17 +91,140 @@ impl Default for Theme {
     }
 }
 
+/// A change applied on top of whatever theme is set.
+type Override = Box<dyn Fn(&mut Theme)>;
+
+struct State {
+    /// The theme last given to `set_theme`.
+    base: Rc<Theme>,
+    /// Applied to `base` in order, every time it changes.
+    overrides: Vec<(u64, Override)>,
+    next_id: u64,
+    /// `base` with `overrides` applied; what widgets read.
+    effective: Rc<Theme>,
+}
+
+impl State {
+    fn rebuild(&mut self) {
+        let mut theme = (*self.base).clone();
+        for (_, f) in &self.overrides {
+            f(&mut theme);
+        }
+        self.effective = Rc::new(theme);
+    }
+}
+
 thread_local! {
-    static CURRENT: RefCell<Rc<Theme>> = RefCell::new(Rc::new(Theme::dark()));
+    static STATE: RefCell<State> = RefCell::new(State {
+        base: Rc::new(Theme::dark()),
+        overrides: Vec::new(),
+        next_id: 0,
+        effective: Rc::new(Theme::dark()),
+    });
 }
 
-/// The theme in use.
+/// The theme in use: the one from `set_theme` with every override applied.
 pub fn current() -> Rc<Theme> {
-    CURRENT.with(|t| t.borrow().clone())
+    STATE.with(|s| s.borrow().effective.clone())
 }
 
-/// Switch every widget to `theme`. Windows repaint after the current event;
-/// call it before `run` to start with it.
+/// The theme last given to `set_theme`, without overrides.
+pub fn base() -> Rc<Theme> {
+    STATE.with(|s| s.borrow().base.clone())
+}
+
+/// Switch every widget to `theme`. Overrides from `override_theme` are
+/// applied on top of it. Windows repaint after the current event; call it
+/// before `run` to start with it.
 pub fn set_theme(theme: Theme) {
-    CURRENT.with(|t| *t.borrow_mut() = Rc::new(theme));
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        s.base = Rc::new(theme);
+        s.rebuild();
+    });
+}
+
+/// Handle to an override added with `override_theme`; pass it to
+/// `remove_override` to undo it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct OverrideId(u64);
+
+/// Change part of the theme while running, and keep the change when the
+/// theme is switched with `set_theme`:
+///
+/// ```ignore
+/// let square = override_theme(|t| t.radius = 0.0);
+/// set_theme(limitless_themes::midnight()); // still square
+/// remove_override(square);                 // midnight's own radius again
+/// ```
+///
+/// Overrides run in the order they were added, so a later one wins.
+pub fn override_theme(f: impl Fn(&mut Theme) + 'static) -> OverrideId {
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        let id = s.next_id;
+        s.next_id += 1;
+        s.overrides.push((id, Box::new(f)));
+        s.rebuild();
+        OverrideId(id)
+    })
+}
+
+/// Undo one override. Does nothing if it was already removed.
+pub fn remove_override(id: OverrideId) {
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        let before = s.overrides.len();
+        s.overrides.retain(|(i, _)| *i != id.0);
+        if s.overrides.len() != before {
+            s.rebuild();
+        }
+    });
+}
+
+/// Undo every override, back to the plain theme from `set_theme`.
+pub fn clear_overrides() {
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        if !s.overrides.is_empty() {
+            s.overrides.clear();
+            s.rebuild();
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn overrides_survive_theme_switch_and_can_be_removed() {
+        let mut light = Theme::dark();
+        light.radius = 3.0;
+        light.background = Color::rgb(0xFFFFFF);
+
+        let square = override_theme(|t| t.radius = 0.0);
+        let big = override_theme(|t| t.font_size = 20.0);
+        assert_eq!(current().radius, 0.0);
+
+        set_theme(light.clone());
+        assert_eq!(current().radius, 0.0);
+        assert_eq!(current().font_size, 20.0);
+        assert_eq!(current().background, light.background);
+        assert_eq!(base().radius, 3.0);
+
+        remove_override(square);
+        assert_eq!(current().radius, 3.0);
+        assert_eq!(current().font_size, 20.0);
+
+        remove_override(big);
+        remove_override(big);
+        assert_eq!(*current(), light);
+
+        override_theme(|t| t.spacing = 1.0);
+        override_theme(|t| t.spacing = 2.0);
+        assert_eq!(current().spacing, 2.0);
+        clear_overrides();
+        assert_eq!(*current(), light);
+    }
 }
