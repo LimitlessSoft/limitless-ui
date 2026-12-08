@@ -17,6 +17,11 @@ use chart_pages::CHART_PAGES;
 use power_pages::*;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    run(main_window())
+}
+
+/// Build the demo's main window with all its content.
+fn main_window() -> Window {
     let window = Window::new("limitless-ui")
         .decorations(Decorations::Custom(TitleBar::new()))
         .icon(app_icon());
@@ -283,8 +288,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     layout.add(&right);
     window.add(&layout);
-
-    run(window)
+    window
 }
 
 /// How many one-second samples the resource charts keep.
