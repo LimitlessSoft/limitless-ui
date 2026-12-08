@@ -110,8 +110,8 @@ impl Gpu {
         Ok((gpu, ws))
     }
 
-    /// A GPU without a window, drawing into textures (for tests).
-    #[cfg(test)]
+    /// A GPU without a window, drawing into textures (for tests and
+    /// `Offscreen`).
     pub(crate) fn headless(backend: Backend) -> Result<Gpu, String> {
         let flags = backends(backend);
         if flags.is_empty() || (wgpu::Instance::enabled_backend_features() & flags).is_empty() {
@@ -430,8 +430,8 @@ impl Gpu {
         encoder
     }
 
-    /// Draw a frame offscreen and read it back as 0RGB pixels (for tests).
-    #[cfg(test)]
+    /// Draw a frame offscreen and read it back as 0RGB pixels (for tests
+    /// and `Offscreen`).
     pub(crate) fn render_offscreen(
         &mut self,
         width: u32,
