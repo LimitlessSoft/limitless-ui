@@ -7,7 +7,8 @@
 //! images) become one or a few `Inst`s each, in physical pixels. Paints
 //! other than a solid color (gradients, checkers, stripes) and polygon
 //! corners don't fit an instance: they go into `data`, a per-frame table
-//! of 16-byte rows the shader reads, and the instance holds where. What
+//! of four-float rows the shader reads as a texture (`DATA_TEX`), and the
+//! instance holds where. What
 //! the shader can't draw (closure-drawn icons) is rasterized once on the
 //! CPU into a small premultiplied RGBA texture, cached by a key that
 //! changes whenever the drawing would.
@@ -30,6 +31,10 @@ pub(crate) mod kind {
     pub const AREA: u32 = 8;
     pub const POLYGON: u32 = 9;
 }
+
+/// The texture key of the data table. Masks and images have odd keys,
+/// so this even one never collides.
+pub(crate) const DATA_TEX: TexKey = 2;
 
 /// Width of the data texture, in rows of `data` (16 bytes each).
 pub(crate) const DATA_WIDTH: u32 = 1024;
@@ -97,7 +102,7 @@ pub struct DisplayList {
     pub(crate) frame: u64,
     /// Paints and polygon corners for this frame's instances, which refer
     /// to them by index; see `Canvas::gpu_paint` and the shader.
-    pub(crate) data: Vec<[u32; 4]>,
+    pub(crate) data: Vec<[f32; 4]>,
 }
 
 impl DisplayList {
@@ -109,7 +114,7 @@ impl DisplayList {
 
     /// Append `rows` to `data` and return the index of the first, or
     /// `None` when the frame's table is full.
-    pub(crate) fn push_data(&mut self, rows: impl ExactSizeIterator<Item = [u32; 4]>) -> Option<u32> {
+    pub(crate) fn push_data(&mut self, rows: impl ExactSizeIterator<Item = [f32; 4]>) -> Option<u32> {
         let at = self.data.len();
         if at + rows.len() > DATA_MAX {
             return None;

@@ -9,13 +9,16 @@ struct Globals {
 };
 
 @group(0) @binding(0) var<uniform> globals: Globals;
-// Glyph coverage, one byte per pixel.
-@group(0) @binding(1) var atlas: texture_2d<f32>;
-// The instance's image or mask, premultiplied RGBA.
-@group(0) @binding(2) var image: texture_2d<f32>;
-// This frame's paints and polygon corners (`DisplayList::data`): rows of
-// four u32, DATA_WIDTH to a texture row.
-@group(1) @binding(0) var data: texture_2d<u32>;
+// The draw's one texture: the glyph atlas (one byte of coverage per pixel)
+// for glyphs and plain shapes, the image or mask (premultiplied RGBA), or
+// the frame's data table (`DisplayList::data`: paints and polygon corners,
+// four floats a row, DATA_WIDTH rows to a texture row) for shapes with a
+// paint other than a solid color, and polygons. No kind needs two.
+// One texture, not two: wgpu (31) on OpenGL contexts older than 4.2 that
+// offer compute shaders (NVIDIA's 3.3 context) binds every texture to unit
+// 0, so a second one would read the first. (It likewise binds every
+// uniform buffer to binding point 0: keep to one.)
+@group(0) @binding(1) var image: texture_2d<f32>;
 const DATA_WIDTH: u32 = 1024u;
 
 struct Inst {
@@ -249,32 +252,22 @@ fn area_cov(c: vec2<f32>, in: Varying) -> f32 {
     return sat(min(px + 1.0, in.q.w) - max(px, in.q.z)) * sat(min(py + 1.0, bottom) - max(py, top));
 }
 
-fn row(i: u32) -> vec4<u32> {
-    return textureLoad(data, vec2<i32>(i32(i % DATA_WIDTH), i32(i / DATA_WIDTH)), 0);
+fn row(i: u32) -> vec4<f32> {
+    return textureLoad(image, vec2<i32>(i32(i % DATA_WIDTH), i32(i / DATA_WIDTH)), 0);
 }
 
-// An RGBA8 color (red in the low byte) as 0..=255 floats.
-fn rgba8(c: u32) -> vec4<f32> {
-    return vec4<f32>(f32(c & 255u), f32((c >> 8u) & 255u), f32((c >> 16u) & 255u), f32(c >> 24u));
-}
-
-// `Stops::at`: `n` stops from row `at` on, two per row (t, color, t, color).
-// 0..=255, rounded like the CPU's 8-bit mix.
+// `Stops::at`: `n` stops from row `at` on, their positions four per row,
+// then one row per color (0..=255). Rounded like the CPU's 8-bit mix.
 fn stops_at(at: u32, n: u32, t: f32) -> vec4<f32> {
-    let first = row(at);
-    var pt = bitcast<f32>(first.x);
-    var pc = rgba8(first.y);
+    let colors = at + (n + 3u) / 4u;
+    var pt = row(at).x;
+    var pc = row(colors);
     if t <= pt {
         return pc;
     }
     for (var i = 1u; i < n; i++) {
-        let r = row(at + i / 2u);
-        var ti = bitcast<f32>(r.x);
-        var ci = rgba8(r.y);
-        if (i & 1u) == 1u {
-            ti = bitcast<f32>(r.z);
-            ci = rgba8(r.w);
-        }
+        let ti = row(at + i / 4u)[i % 4u];
+        let ci = row(colors + i);
         if t <= ti {
             var k = 1.0;
             if ti > pt {
@@ -290,37 +283,33 @@ fn stops_at(at: u32, n: u32, t: f32) -> vec4<f32> {
 
 // `Paint::at` for the paint at data row `at`, at physical pixel center `c`:
 // straight RGBA, 0..=1, quantized to 8 bits like the CPU's `Color`.
+// Rows: see `Canvas::gpu_paint`.
 fn paint_color(c: vec2<f32>, at: u32) -> vec4<f32> {
     let head = row(at);
-    let s = bitcast<f32>(head.z);
+    let s = head.z;
     let p = c / s;
     let a = row(at + 1u);
-    switch head.x {
+    switch u32(head.x) {
         case 1u: { // linear
-            let p0 = vec2(bitcast<f32>(a.x), bitcast<f32>(a.y));
-            let p1 = vec2(bitcast<f32>(a.z), bitcast<f32>(a.w));
-            let d = p1 - p0;
+            let d = a.zw - a.xy;
             let len2 = d.x * d.x + d.y * d.y;
             var t = 0.0;
             if len2 > 0.0 {
-                t = ((p.x - p0.x) * d.x + (p.y - p0.y) * d.y) / len2;
+                t = ((p.x - a.x) * d.x + (p.y - a.y) * d.y) / len2;
             }
-            return stops_at(at + 2u, head.y, t) / 255.0;
+            return stops_at(at + 2u, u32(head.y), t) / 255.0;
         }
         case 2u: { // checker
-            let origin = vec2(bitcast<f32>(a.x), bitcast<f32>(a.y));
-            let cell = bitcast<f32>(a.z);
-            let i = i32(floor((p.x - origin.x) / cell)) + i32(floor((p.y - origin.y) / cell));
-            let ab = row(at + 2u);
+            let cell = a.z;
+            let i = i32(floor((p.x - a.x) / cell)) + i32(floor((p.y - a.y) / cell));
             if (i & 1) == 0 {
-                return rgba8(ab.x) / 255.0;
+                return row(at + 2u) / 255.0;
             }
-            return rgba8(ab.y) / 255.0;
+            return row(at + 3u) / 255.0;
         }
         case 3u: { // stripes
-            let period = bitcast<f32>(a.x);
-            let offset = bitcast<f32>(a.y);
-            let x = p.x - p.y - offset;
+            let period = a.x;
+            let x = p.x - p.y - a.y;
             let t = x - period * floor(x / period);
             let half = period / 2.0;
             // Distance to the nearest stripe edge, along x - y; positive inside.
@@ -331,7 +320,7 @@ fn paint_color(c: vec2<f32>, at: u32) -> vec4<f32> {
                 d = -min(t - half, period - t);
             }
             let cov = sat(d * s / SQRT_2 + 0.5);
-            let col = rgba8(a.z);
+            let col = row(at + 2u);
             return vec4(col.rgb, floor(col.a * cov + 0.5)) / 255.0;
         }
         default: {
@@ -344,9 +333,9 @@ fn paint_color(c: vec2<f32>, at: u32) -> vec4<f32> {
 fn corner(at: u32, i: u32) -> vec2<f32> {
     let r = row(at + i / 2u);
     if (i & 1u) == 1u {
-        return vec2(bitcast<f32>(r.z), bitcast<f32>(r.w));
+        return r.zw;
     }
-    return vec2(bitcast<f32>(r.x), bitcast<f32>(r.y));
+    return r.xy;
 }
 
 // For sample row `y`: which of the sample columns `xs` have edge a -> b
@@ -432,7 +421,7 @@ fn fs(in: Varying) -> @location(0) vec4<f32> {
         }
         case 7u: { // GLYPH
             let t = vec2<i32>(in.p.xy) + vec2<i32>(floor(c - in.p.zw));
-            cov = textureLoad(atlas, t, 0).r;
+            cov = textureLoad(image, t, 0).r;
         }
         case 8u: { // AREA
             cov = area_cov(c, in);

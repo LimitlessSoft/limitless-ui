@@ -14,8 +14,13 @@ How the whole app picks, at startup, between the CPU rasterizer and a GPU render
   with the CPU's coverage math, so both match within 1-2 color levels (test in `gpu/mod.rs`).
 - Images are sampled in the shader like the CPU does (bilinear plus averaging when shrinking); no mipmaps.
 - Not done yet: switching a window to the CPU when the GPU device is lost at runtime; a GPU job in CI.
-- OpenGL could not be checked on the development machine (NVIDIA driver on Wayland): it fails there and the next
-  backend is used.
+- OpenGL on NVIDIA's driver (Wayland or X11): wgpu can't present to a window with it (it wants an EGL config that is
+  `EGL_NATIVE_RENDERABLE`, which that driver doesn't offer), so the next backend is used. Offscreen it works and
+  matches the CPU, after two workarounds in `gpu/mod.rs` for its GL 3.3 context: indirect-draw checks are off, and the
+  shader uses one texture per draw (wgpu binds every texture, and every uniform buffer, to slot 0 there).
+- `cargo run --release --example general -- --gpu-audit` draws every demo page (both themes, scales 1 and 1.5, some
+  open overlays) with the CPU and each GPU backend offscreen and reports the pixels that differ; see
+  `demos/general/gpu_audit.rs`.
 
 ## 1. Library: wgpu
 
