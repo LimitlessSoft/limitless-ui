@@ -70,6 +70,32 @@ impl Children {
         self.0.list.borrow_mut().push(widget.clone_box());
     }
 
+    /// Put a widget at `index` (clamped to the end), hidden children counted.
+    pub fn insert(&self, index: usize, widget: &dyn Widget) {
+        let me = Rc::downgrade(&self.0);
+        widget.base().set_parent(me.clone());
+        if let Some(container) = widget.as_container() {
+            *container.children().0.parent.borrow_mut() = me;
+        }
+        let mut list = self.0.list.borrow_mut();
+        let index = index.min(list.len());
+        list.insert(index, widget.clone_box());
+    }
+
+    /// Where `widget` is in the list, hidden children counted.
+    pub fn index_of(&self, widget: &dyn Widget) -> Option<usize> {
+        let target = id_of(widget);
+        self.0.list.borrow().iter().position(|c| id_of(c.as_ref()) == target)
+    }
+
+    /// Whether this list is `other` or sits inside it (through containers).
+    pub fn is_within(&self, other: &Children) -> bool {
+        if Rc::ptr_eq(&self.0, &other.0) {
+            return true;
+        }
+        Children::from_weak(&self.0.parent.borrow()).is_some_and(|p| p.is_within(other))
+    }
+
     /// Take `widget` out of the list. Returns false if it was not in it.
     pub fn remove(&self, widget: &dyn Widget) -> bool {
         let target = id_of(widget);
@@ -133,9 +159,15 @@ impl Children {
         }
     }
 
-    /// Paint every child.
+    /// Paint every child, then their badges, so a badge sticking out of
+    /// one child isn't covered by the next.
     pub fn paint(&self, canvas: &mut Canvas, input: &Input) {
         self.for_each(|child| child.paint(canvas, input));
+        self.for_each(|child| {
+            if let Some(badge) = child.base().badge() {
+                badge.paint_on(child.rect(), canvas, input);
+            }
+        });
     }
 
     /// Pass a click to every child.

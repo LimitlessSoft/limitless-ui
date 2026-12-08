@@ -8,22 +8,21 @@ use crate::render::text::Text;
 use crate::ui::theme;
 use crate::ui::widget::{Constraints, Input, Sizing, Widget, WidgetBase};
 
+use super::chart_kit::{
+    fill_area, format_value, marker, nice_range, paint_legend, paint_tip, palette, rect,
+    small_font, smooth, span, stroke_polyline, ticks, Floor, LINE_WIDTH, PAD,
+};
+
 /// Size used for `Sizing::Fit`, or when the parent offers unlimited room.
 const NATURAL: Size = Size::new(400.0, 240.0);
-/// Space inside the chart's edges.
-const PAD: f32 = 8.0;
 /// Gap between the y-axis labels and the plot.
 const AXIS_GAP: f32 = 8.0;
 /// Roughly how many pixels apart horizontal grid lines should be.
 const TICK_SPACING: f32 = 40.0;
-const LINE_WIDTH: f32 = 2.0;
-const SWATCH: f32 = 10.0;
 /// Share of a category's width taken by a group of bars / a candle body.
 const BAR_GROUP: f32 = 0.7;
 const CANDLE_BODY: f32 = 0.6;
 
-/// Series colors, in order, for series without their own color.
-const PALETTE: [u32; 6] = [0x4F7DF3, 0xF2A33A, 0x3FB68B, 0xE0457B, 0x9B6BF2, 0x2BB3C0];
 const CANDLE_UP: Color = Color::rgb(0x3FB68B);
 const CANDLE_DOWN: Color = Color::rgb(0xE0566B);
 
@@ -47,15 +46,46 @@ enum Data {
     Line(Vec<f32>),
     Bars(Vec<f32>),
     Stacked(Vec<f32>),
+    Area(Vec<f32>),
+    StackedArea(Vec<f32>),
     Candles(Vec<Candle>),
+}
+
+/// Series that pile up on each other: stacked bars, and (separately)
+/// stacked areas.
+#[derive(Clone, Copy, PartialEq)]
+enum Pile {
+    Bars,
+    Areas,
 }
 
 impl Data {
     fn len(&self) -> usize {
         match self {
-            Data::Line(v) | Data::Bars(v) | Data::Stacked(v) => v.len(),
             Data::Candles(c) => c.len(),
+            _ => self.values().map_or(0, |v| v.len()),
         }
+    }
+
+    /// The plain values, for every kind but candles.
+    fn values(&self) -> Option<&[f32]> {
+        match self {
+            Data::Line(v) | Data::Bars(v) | Data::Stacked(v) | Data::Area(v) | Data::StackedArea(v) => Some(v),
+            Data::Candles(_) => None,
+        }
+    }
+
+    fn pile(&self) -> Option<Pile> {
+        match self {
+            Data::Stacked(_) => Some(Pile::Bars),
+            Data::StackedArea(_) => Some(Pile::Areas),
+            _ => None,
+        }
+    }
+
+    /// Drawn as a line (with or without a fill under it).
+    fn is_line(&self) -> bool {
+        matches!(self, Data::Line(_) | Data::Area(_) | Data::StackedArea(_))
     }
 }
 
@@ -85,6 +115,17 @@ impl Series {
         Self::make(name, Data::Stacked(values.into()))
     }
 
+    /// A line with the area down to zero filled, fading towards zero.
+    pub fn area(name: impl Into<String>, values: impl Into<Vec<f32>>) -> Self {
+        Self::make(name, Data::Area(values.into()))
+    }
+
+    /// An area stacked on the other stacked areas of the chart, in the
+    /// order they were added. Gaps (`NAN`) count as zero.
+    pub fn stacked_area(name: impl Into<String>, values: impl Into<Vec<f32>>) -> Self {
+        Self::make(name, Data::StackedArea(values.into()))
+    }
+
     /// Candlesticks: green when the close is at or above the open, red below.
     pub fn candles(name: impl Into<String>, candles: impl Into<Vec<Candle>>) -> Self {
         Self::make(name, Data::Candles(candles.into()))
@@ -101,6 +142,19 @@ impl Series {
         &self.name
     }
 
+    /// The plain values, for every kind but candles.
+    pub(super) fn values(&self) -> Option<&[f32]> {
+        self.data.values()
+    }
+
+    pub(super) fn own_color(&self) -> Option<Color> {
+        self.color
+    }
+
+    pub(super) fn is_filled(&self) -> bool {
+        matches!(self.data, Data::Area(_) | Data::StackedArea(_))
+    }
+
     fn make(name: impl Into<String>, data: Data) -> Self {
         Series {
             name: name.into(),
@@ -110,8 +164,9 @@ impl Series {
     }
 }
 
-/// A chart of lines, bars, stacked bars and candlesticks, in any mix,
-/// sharing one value axis. Hovering shows the values under the pointer.
+/// A chart of lines, areas, bars, stacked bars or areas and candlesticks,
+/// in any mix, sharing one value axis. Hovering shows the values under the
+/// pointer.
 ///
 /// ```ignore
 /// let chart = Chart::new()
@@ -134,6 +189,7 @@ struct Inner {
     width: Cell<Sizing>,
     height: Cell<Sizing>,
     legend: Cell<bool>,
+    curved: Cell<bool>,
     candle_colors: Cell<(Color, Color)>,
 }
 
@@ -152,6 +208,7 @@ impl Chart {
             width: Cell::new(Sizing::Fill),
             height: Cell::new(Sizing::Fill),
             legend: Cell::new(true),
+            curved: Cell::new(false),
             candle_colors: Cell::new((CANDLE_UP, CANDLE_DOWN)),
         }))
     }
@@ -181,6 +238,13 @@ impl Chart {
     /// Show the series names above the plot (default true).
     pub fn legend(self, show: bool) -> Self {
         self.0.legend.set(show);
+        self
+    }
+
+    /// Draw lines and areas as smooth curves instead of straight segments
+    /// (default false). The curves never overshoot the values.
+    pub fn curved(self, curved: bool) -> Self {
+        self.0.curved.set(curved);
         self
     }
 
@@ -222,7 +286,7 @@ impl Chart {
         match (&series.data, series.color) {
             (Data::Candles(_), _) => self.0.candle_colors.get().0,
             (_, Some(c)) => c,
-            _ => Color::rgb(PALETTE[index % PALETTE.len()]),
+            _ => palette(index),
         }
     }
 
@@ -246,25 +310,28 @@ fn value_range(series: &[Series], count: usize) -> Option<(f32, f32)> {
             hi = hi.max(v);
         }
     };
-    let mut stacked = false;
+    let mut piles = Vec::new();
     for s in series {
         match &s.data {
             Data::Line(v) => v.iter().for_each(|&v| take(v)),
-            Data::Bars(v) => {
+            Data::Bars(v) | Data::Area(v) => {
                 take(0.0);
                 v.iter().for_each(|&v| take(v));
             }
-            Data::Stacked(_) => stacked = true,
+            Data::Stacked(_) | Data::StackedArea(_) => piles.extend(s.data.pile()),
             Data::Candles(c) => c.iter().for_each(|c| {
                 take(c.high);
                 take(c.low);
             }),
         }
     }
-    if stacked {
+    for pile in [Pile::Bars, Pile::Areas] {
+        if !piles.contains(&pile) {
+            continue;
+        }
         take(0.0);
         for i in 0..count {
-            let (pos, neg) = stack_totals(series, i, usize::MAX);
+            let (pos, neg) = stack_totals(series, i, usize::MAX, pile);
             take(pos);
             take(neg);
         }
@@ -272,12 +339,15 @@ fn value_range(series: &[Series], count: usize) -> Option<(f32, f32)> {
     lo.is_finite().then_some((lo, hi))
 }
 
-/// Sums of the positive and negative stacked values at category `i`, over
-/// the stacked series before series index `before`.
-fn stack_totals(series: &[Series], i: usize, before: usize) -> (f32, f32) {
+/// Sums of the positive and negative values at category `i` of the series
+/// in `pile`, over the series before series index `before`.
+fn stack_totals(series: &[Series], i: usize, before: usize, pile: Pile) -> (f32, f32) {
     let (mut pos, mut neg) = (0.0, 0.0);
     for s in series.iter().take(before) {
-        if let Data::Stacked(v) = &s.data {
+        if s.data.pile() != Some(pile) {
+            continue;
+        }
+        if let Some(v) = s.data.values() {
             match v.get(i).copied().filter(|v| v.is_finite()) {
                 Some(v) if v >= 0.0 => pos += v,
                 Some(v) => neg += v,
@@ -286,56 +356,6 @@ fn stack_totals(series: &[Series], i: usize, before: usize) -> (f32, f32) {
         }
     }
     (pos, neg)
-}
-
-/// A round step (1, 2, 2.5 or 5 times a power of ten) splitting `range`
-/// into about `ticks` parts.
-fn nice_step(range: f32, ticks: usize) -> f32 {
-    let raw = range / ticks.max(1) as f32;
-    let mag = 10f32.powf(raw.log10().floor());
-    let n = raw / mag;
-    let m = if n <= 1.0 {
-        1.0
-    } else if n <= 2.0 {
-        2.0
-    } else if n <= 2.5 {
-        2.5
-    } else if n <= 5.0 {
-        5.0
-    } else {
-        10.0
-    };
-    m * mag
-}
-
-/// Widen `(lo, hi)` to whole steps. Returns `(lo, hi, step)`.
-fn nice_range(lo: f32, hi: f32, ticks: usize) -> (f32, f32, f32) {
-    let (lo, hi) = if hi - lo < 1e-6 {
-        (lo - 1.0, hi + 1.0)
-    } else {
-        (lo, hi)
-    };
-    let step = nice_step(hi - lo, ticks);
-    ((lo / step).floor() * step, (hi / step).ceil() * step, step)
-}
-
-/// `v` with as many decimals as `step` needs, large values shortened.
-fn format_value(v: f32, step: f32) -> String {
-    let (v, step, suffix) = if step.abs() >= 1e6 {
-        (v / 1e6, step / 1e6, "M")
-    } else if step.abs() >= 1e3 {
-        (v / 1e3, step / 1e3, "k")
-    } else {
-        (v, step, "")
-    };
-    let decimals = (0..6)
-        .find(|&d| {
-            let scaled = step * 10f32.powi(d);
-            (scaled - scaled.round()).abs() < 1e-3
-        })
-        .unwrap_or(6) as usize;
-    let v = if v.abs() < step * 1e-3 { 0.0 } else { v }; // no "-0"
-    format!("{v:.decimals$}{suffix}")
 }
 
 /// Where everything goes, worked out from the rect at paint time.
@@ -368,23 +388,10 @@ impl Frame {
     }
 }
 
-fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
-    Rect::new(Point::new(x, y), Size::new(w.max(0.0), h.max(0.0)))
-}
-
-/// A rect between two y positions, whichever is higher.
-fn span(x: f32, w: f32, y0: f32, y1: f32) -> Rect {
-    rect(x, y0.min(y1), w, (y1 - y0).abs())
-}
-
 impl Chart {
-    fn small_font() -> f32 {
-        theme::current().font_size * 0.75
-    }
-
     fn frame(&self, text: &Text) -> Frame {
         let r = self.rect();
-        let font = Self::small_font();
+        let font = small_font();
         let lh = text.line_height(font);
         let series = self.0.series.borrow();
         let count = self.count();
@@ -394,17 +401,14 @@ impl Chart {
         let bottom = r.y + r.h - PAD - lh - 4.0; // room for x labels
         let plot_h = (bottom - top).max(1.0);
 
-        let ticks = (plot_h / TICK_SPACING).floor().max(2.0) as usize;
+        let tick_count = (plot_h / TICK_SPACING).floor().max(2.0) as usize;
         let (lo, hi) = value_range(&series, count).unwrap_or((0.0, 1.0));
-        let (lo, hi, step) = nice_range(lo, hi, ticks);
+        let (lo, hi, step) = nice_range(lo, hi, tick_count);
 
         // Widest y label decides where the plot starts.
-        let mut axis_w: f32 = 0.0;
-        let mut v = lo;
-        while v <= hi + step * 0.5 {
-            axis_w = axis_w.max(text.measure(&format_value(v, step), font).w);
-            v += step;
-        }
+        let axis_w = ticks(lo, hi, step)
+            .map(|v| text.measure(&format_value(v, step), font).w)
+            .fold(0.0, f32::max);
         let left = r.x + PAD + axis_w + AXIS_GAP;
         let right = r.x + r.w - PAD;
         Frame {
@@ -420,12 +424,11 @@ impl Chart {
     fn paint_axes(&self, canvas: &mut Canvas, f: &Frame) {
         let theme = theme::current();
         let text = canvas.text();
-        let font = Self::small_font();
+        let font = small_font();
         let lh = text.line_height(font);
         let grid = Color { a: 110, ..theme.border };
 
-        let mut v = f.lo;
-        while v <= f.hi + f.step * 0.5 {
+        for v in ticks(f.lo, f.hi, f.step) {
             let y = f.y(v).round();
             canvas.fill_rect(rect(f.plot.x, y, f.plot.w, 1.0), grid);
             let label = format_value(v, f.step);
@@ -436,7 +439,6 @@ impl Chart {
                 font,
                 theme.text_dim,
             );
-            v += f.step;
         }
         // Zero line, stronger, when zero is inside a mixed-sign range.
         if f.lo < 0.0 && f.hi > 0.0 {
@@ -496,7 +498,7 @@ impl Chart {
                     if !v.is_finite() || v == 0.0 {
                         continue;
                     }
-                    let (pos, neg) = stack_totals(&series, i, index);
+                    let (pos, neg) = stack_totals(&series, i, index, Pile::Bars);
                     let base = if v >= 0.0 { pos } else { neg };
                     let r = span(slot_x(i, slot), bar_w, f.y(base), f.y(base + v));
                     canvas.fill_rect(r, color);
@@ -524,46 +526,105 @@ impl Chart {
         }
     }
 
+    /// `points` as drawn: as they are, or smoothed with `curved`.
+    fn shape(&self, points: Vec<Point>) -> Vec<Point> {
+        if self.0.curved.get() {
+            smooth(&points)
+        } else {
+            points
+        }
+    }
+
+    /// The finite values of `values` as points, split where values are
+    /// missing.
+    fn runs(&self, f: &Frame, values: &[f32]) -> Vec<Vec<Point>> {
+        let mut runs = vec![Vec::new()];
+        for (i, &v) in values.iter().enumerate() {
+            if v.is_finite() {
+                runs.last_mut().unwrap().push(Point::new(f.center_x(i), f.y(v)));
+            } else if !runs.last().unwrap().is_empty() {
+                runs.push(Vec::new());
+            }
+        }
+        runs.retain(|r| !r.is_empty());
+        runs
+    }
+
+    /// The bottom and top edges of stacked area `index`, over every
+    /// category.
+    fn stacked_edges(&self, f: &Frame, series: &[Series], index: usize) -> (Vec<Point>, Vec<Point>) {
+        let values = series[index].data.values().unwrap_or(&[]);
+        let (mut bottom, mut top) = (Vec::new(), Vec::new());
+        for i in 0..f.count {
+            let v = values.get(i).copied().filter(|v| v.is_finite()).unwrap_or(0.0);
+            let (pos, neg) = stack_totals(series, i, index, Pile::Areas);
+            let base = if v >= 0.0 { pos } else { neg };
+            let x = f.center_x(i);
+            bottom.push(Point::new(x, f.y(base)));
+            top.push(Point::new(x, f.y(base + v)));
+        }
+        (self.shape(bottom), self.shape(top))
+    }
+
+    /// Fills of areas and stacked areas (their lines come with the lines).
+    fn paint_areas(&self, canvas: &mut Canvas, f: &Frame) {
+        let series = self.0.series.borrow();
+        let zero = f.y(0.0_f32.clamp(f.lo, f.hi));
+        for (index, s) in series.iter().enumerate() {
+            let color = self.color_of(index, s);
+            match &s.data {
+                Data::Area(values) => {
+                    for run in self.runs(f, values) {
+                        let line = self.shape(run);
+                        fill_area(canvas, &line, Floor::Level(zero), color, true);
+                    }
+                }
+                Data::StackedArea(_) => {
+                    let (bottom, top) = self.stacked_edges(f, &series, index);
+                    fill_area(canvas, &top, Floor::Line(&bottom), Color { a: 90, ..color }, false);
+                }
+                _ => {}
+            }
+        }
+    }
+
     fn paint_lines(&self, canvas: &mut Canvas, f: &Frame) {
         let dots = f.cell_w() >= 14.0;
-        for (index, s) in self.0.series.borrow().iter().enumerate() {
-            let Data::Line(values) = &s.data else { continue };
+        let series = self.0.series.borrow();
+        for (index, s) in series.iter().enumerate() {
             let color = self.color_of(index, s);
-            let point = |i: usize| {
-                let v = values[i];
-                v.is_finite().then(|| Point::new(f.center_x(i), f.y(v)))
-            };
-            for i in 1..values.len() {
-                if let (Some(a), Some(b)) = (point(i - 1), point(i)) {
-                    canvas.stroke_line(a, b, LINE_WIDTH, color);
+            match &s.data {
+                Data::Line(values) | Data::Area(values) => {
+                    let runs = self.runs(f, values);
+                    for run in &runs {
+                        stroke_polyline(canvas, &self.shape(run.clone()), LINE_WIDTH, color);
+                    }
+                    if dots && matches!(s.data, Data::Line(_)) {
+                        for p in runs.iter().flatten() {
+                            let r = rect(p.x - 3.0, p.y - 3.0, 6.0, 6.0);
+                            canvas.fill_rounded_rect(r, 3.0, color);
+                        }
+                    }
                 }
-            }
-            if dots {
-                for p in (0..values.len()).filter_map(point) {
-                    let r = rect(p.x - 3.0, p.y - 3.0, 6.0, 6.0);
-                    canvas.fill_rounded_rect(r, 3.0, color);
+                Data::StackedArea(_) => {
+                    let (_, top) = self.stacked_edges(f, &series, index);
+                    stroke_polyline(canvas, &top, LINE_WIDTH, color);
                 }
+                _ => {}
             }
         }
     }
 
     fn paint_legend(&self, canvas: &mut Canvas, f: &Frame) {
         let Some(y) = f.legend_y else { return };
-        let theme = theme::current();
-        let text = canvas.text();
-        let font = Self::small_font();
-        let lh = text.line_height(font);
-        let mut x = self.rect().x + PAD;
-        for (index, s) in self.0.series.borrow().iter().enumerate() {
-            if s.name.is_empty() {
-                continue;
-            }
-            let swatch = rect(x, y + (lh - SWATCH) / 2.0, SWATCH, SWATCH);
-            canvas.fill_rounded_rect(swatch, 2.0, self.color_of(index, s));
-            x += SWATCH + 6.0;
-            canvas.draw_text(&s.name, Point::new(x, y), font, theme.text);
-            x += text.measure(&s.name, font).w + 14.0;
-        }
+        let series = self.0.series.borrow();
+        let items: Vec<(Color, &str)> = series
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| !s.name.is_empty())
+            .map(|(index, s)| (self.color_of(index, s), s.name.as_str()))
+            .collect();
+        paint_legend(canvas, self.rect().x + PAD, y, &items);
     }
 
     /// Highlight of the category under the pointer, drawn under the series.
@@ -576,60 +637,46 @@ impl Chart {
         canvas.fill_rect(column, Color { a: 60, ..theme::current().hover });
     }
 
-    /// A box with every series' value at the pointer.
+    /// Markers on the lines at the category under the pointer, and a box
+    /// with every series' value there.
     fn paint_hover(&self, canvas: &mut Canvas, f: &Frame, mouse: Point) {
         if f.count == 0 || !f.plot.contains(mouse) {
             return;
         }
-        let theme = theme::current();
         let i = f.index_at(mouse);
+        let series = self.0.series.borrow();
+
+        for (index, s) in series.iter().enumerate() {
+            let Some(v) = s.data.values().and_then(|v| v.get(i)).filter(|v| v.is_finite()) else {
+                continue;
+            };
+            let y = match s.data {
+                Data::StackedArea(_) => {
+                    let (pos, neg) = stack_totals(&series, i, index, Pile::Areas);
+                    f.y(if *v >= 0.0 { pos } else { neg } + v)
+                }
+                _ if s.data.is_line() => f.y(*v),
+                _ => continue,
+            };
+            marker(canvas, Point::new(f.center_x(i), y), self.color_of(index, s));
+        }
 
         let fmt = |v: f32| format_value(v, f.step / 10.0);
         let mut rows: Vec<(Option<Color>, String)> = vec![(None, self.label(i))];
-        for (index, s) in self.0.series.borrow().iter().enumerate() {
+        for (index, s) in series.iter().enumerate() {
             let value = match &s.data {
-                Data::Line(v) | Data::Bars(v) | Data::Stacked(v) => {
-                    v.get(i).filter(|v| v.is_finite()).map(|&v| fmt(v))
-                }
                 Data::Candles(c) => c.get(i).map(|c| {
                     let (o, h, l, cl) = (fmt(c.open), fmt(c.high), fmt(c.low), fmt(c.close));
                     format!("O {o}  H {h}  L {l}  C {cl}")
                 }),
+                data => data.values().and_then(|v| v.get(i)).filter(|v| v.is_finite()).map(|&v| fmt(v)),
             };
             if let Some(value) = value {
                 let line = if s.name.is_empty() { value } else { format!("{}: {value}", s.name) };
                 rows.push((Some(self.color_of(index, s)), line));
             }
         }
-
-        let text = canvas.text();
-        let font = Self::small_font();
-        let lh = text.line_height(font);
-        let inner_w = rows
-            .iter()
-            .map(|(c, t)| text.measure(t, font).w + if c.is_some() { SWATCH + 6.0 } else { 0.0 })
-            .fold(0.0, f32::max);
-        let size = Size::new(inner_w + 2.0 * PAD, rows.len() as f32 * lh + 2.0 * PAD);
-        // Beside the pointer, flipped to the left near the right edge.
-        let r = self.rect();
-        let mut x = mouse.x + 14.0;
-        if x + size.w > r.x + r.w {
-            x = mouse.x - 14.0 - size.w;
-        }
-        let y = (mouse.y - size.h / 2.0).clamp(r.y, (r.y + r.h - size.h).max(r.y));
-        let tip = Rect::new(Point::new(x.max(r.x), y), size);
-        canvas.fill_rounded_rect(tip, theme.radius, theme.border);
-        canvas.fill_rounded_rect(tip.inset(1.0), (theme.radius - 1.0).max(0.0), theme.surface);
-        for (n, (color, line)) in rows.iter().enumerate() {
-            let mut at = Point::new(tip.x + PAD, tip.y + PAD + n as f32 * lh);
-            if let Some(color) = color {
-                let swatch = rect(at.x, at.y + (lh - SWATCH) / 2.0, SWATCH, SWATCH);
-                canvas.fill_rounded_rect(swatch, 2.0, *color);
-                at.x += SWATCH + 6.0;
-            }
-            let c = if color.is_some() { theme.text } else { theme.text_dim };
-            canvas.draw_text(line, at, font, c);
-        }
+        paint_tip(canvas, self.rect(), mouse, &rows);
     }
 }
 
@@ -639,14 +686,7 @@ impl Widget for Chart {
     }
 
     fn layout(&self, _text: &Text, origin: Point, constraints: Constraints) -> Size {
-        let pick = |sizing: Sizing, max: f32, natural: f32| match sizing {
-            Sizing::Fill if max.is_finite() => max,
-            Sizing::Fixed(v) => v,
-            _ => natural,
-        };
-        let w = pick(self.0.width.get(), constraints.max.w, NATURAL.w);
-        let h = pick(self.0.height.get(), constraints.max.h, NATURAL.h);
-        let size = constraints.constrain(Size::new(w, h));
+        let size = super::chart_kit::pick_size(self.0.width.get(), self.0.height.get(), constraints, NATURAL);
         self.0.base.set_rect(Rect::new(origin, size));
         size
     }
@@ -658,6 +698,7 @@ impl Widget for Chart {
             if let Some(mouse) = input.mouse {
                 self.paint_column(canvas, &f, mouse);
             }
+            self.paint_areas(canvas, &f);
             self.paint_bars(canvas, &f);
             self.paint_candles(canvas, &f);
             self.paint_lines(canvas, &f);
@@ -674,15 +715,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ranges_are_widened_to_round_steps() {
-        assert_eq!(nice_range(3.0, 97.0, 5), (0.0, 100.0, 20.0));
-        assert_eq!(nice_range(-12.0, 7.0, 4), (-15.0, 10.0, 5.0));
-        // A flat series still gets a range.
-        let (lo, hi, _) = nice_range(5.0, 5.0, 4);
-        assert!(lo < 5.0 && hi > 5.0);
-    }
-
-    #[test]
     fn stacked_bars_sum_each_sign_separately() {
         let series = [
             Series::stacked_bars("a", [3.0, -1.0]),
@@ -690,7 +722,21 @@ mod tests {
             Series::line("c", [1.0, 1.0]),
         ];
         assert_eq!(value_range(&series, 2), Some((-3.0, 7.0)));
-        assert_eq!(stack_totals(&series, 0, 1), (3.0, 0.0));
+        assert_eq!(stack_totals(&series, 0, 1, Pile::Bars), (3.0, 0.0));
+    }
+
+    #[test]
+    fn stacked_areas_pile_apart_from_stacked_bars() {
+        let series = [
+            Series::stacked_area("a", [3.0, 1.0]),
+            Series::stacked_area("b", [4.0, f32::NAN]),
+            Series::stacked_bars("c", [10.0, 10.0]),
+        ];
+        assert_eq!(value_range(&series, 2), Some((0.0, 10.0)));
+        assert_eq!(stack_totals(&series, 0, 2, Pile::Areas), (7.0, 0.0));
+        assert_eq!(stack_totals(&series, 1, 3, Pile::Areas), (1.0, 0.0));
+        // Areas reach down to zero.
+        assert_eq!(value_range(&[Series::area("d", [5.0, 8.0])], 2), Some((0.0, 8.0)));
     }
 
     #[test]
@@ -701,15 +747,6 @@ mod tests {
         ];
         assert_eq!(value_range(&series, 2), Some((0.0, 9.0)));
         assert_eq!(value_range(&[], 0), None);
-    }
-
-    #[test]
-    fn values_get_the_decimals_their_step_needs() {
-        assert_eq!(format_value(20.0, 10.0), "20");
-        assert_eq!(format_value(2.5, 2.5), "2.5");
-        assert_eq!(format_value(0.25, 0.05), "0.25");
-        assert_eq!(format_value(15000.0, 5000.0), "15k");
-        assert_eq!(format_value(-0.00001, 1.0), "0");
     }
 
     #[test]

@@ -29,6 +29,7 @@ use crate::platform::runtime;
 use crate::ui::chrome::Decorations;
 use crate::ui::container::Container;
 use crate::ui::modifiers;
+use crate::ui::theme;
 use crate::ui::widget::{self, ContextFn, Cursor, Key, Widget, WidgetBase, WidgetClone};
 use crate::ui::widgets::{Panel, ToastStack, TooltipLayer};
 
@@ -85,7 +86,8 @@ struct Inner {
     icon: RefCell<Option<WindowIcon>>,
     /// `set_icon` was called since the OS window last saw the icon.
     icon_changed: Cell<bool>,
-    decorations: RefCell<Decorations>,
+    /// `None`: follow the theme (`Theme::window.decorations`).
+    decorations: RefCell<Option<Decorations>>,
     resizable: Cell<bool>,
     /// Decorations or resizable changed since the OS window last saw them.
     chrome_changed: Cell<bool>,
@@ -155,7 +157,7 @@ impl Window {
             size: Cell::new(DEFAULT_SIZE),
             icon: RefCell::new(None),
             icon_changed: Cell::new(false),
-            decorations: RefCell::new(Decorations::System),
+            decorations: RefCell::new(None),
             resizable: Cell::new(true),
             chrome_changed: Cell::new(false),
             content: Panel::new(),
@@ -194,10 +196,11 @@ impl Window {
     }
 
     /// Who draws the title bar and border: the desktop environment
-    /// (`Decorations::System`, the default), us (`Decorations::Custom`), or
-    /// nobody (`Decorations::None`). Set before the window is shown.
+    /// (`Decorations::System`), us (`Decorations::Custom`), or nobody
+    /// (`Decorations::None`). Without this the window follows the theme
+    /// (`Theme::window.decorations`, by default our own title bar).
     pub fn decorations(self, decorations: Decorations) -> Self {
-        *self.0.decorations.borrow_mut() = decorations;
+        *self.0.decorations.borrow_mut() = Some(decorations);
         self
     }
 
@@ -210,7 +213,13 @@ impl Window {
 
     /// Change the decorations of a window that may already be open.
     pub fn set_decorations(&self, decorations: Decorations) {
-        *self.0.decorations.borrow_mut() = decorations;
+        *self.0.decorations.borrow_mut() = Some(decorations);
+        self.0.chrome_changed.set(true);
+    }
+
+    /// Drop decorations set on this window, so it follows the theme again.
+    pub fn follow_theme_decorations(&self) {
+        *self.0.decorations.borrow_mut() = None;
         self.0.chrome_changed.set(true);
     }
 
@@ -571,7 +580,7 @@ impl Window {
             let root = self.root_at(at)?;
             self.find_at(root.as_ref(), at, &|base| {
                 base.tooltip()
-                    .map(|text| (base as *const WidgetBase as usize, text))
+                    .map(|content| (base as *const WidgetBase as usize, content))
             })
         });
         self.0.tooltip.hover(target, at.unwrap_or_default());
@@ -600,6 +609,17 @@ impl Window {
         WindowRef(Rc::downgrade(&self.0))
     }
 
+    /// Whether both handles are to the same window.
+    pub(crate) fn same(&self, other: &Window) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+
+    /// Whether the widget was laid out in this window's last layout (and so
+    /// is on screen where its rect says, not on e.g. an inactive tab).
+    pub(crate) fn shows(&self, base: &WidgetBase) -> bool {
+        base.laid_out_since(self.0.layout_pass.get())
+    }
+
     /// Close this window. Closing the main window quits the app.
     pub fn close(&self) {
         self.0.close_requested.set(true);
@@ -618,8 +638,13 @@ impl Window {
         self.0.icon_changed.replace(false)
     }
 
-    pub(crate) fn decorations_ref(&self) -> std::cell::Ref<'_, Decorations> {
-        self.0.decorations.borrow()
+    /// The decorations in effect: the window's own, or the theme's.
+    pub(crate) fn decorations_now(&self) -> Decorations {
+        self.0
+            .decorations
+            .borrow()
+            .clone()
+            .unwrap_or_else(|| theme::current().window.decorations.clone())
     }
 
     /// True once after `set_decorations` / `set_resizable` was called.

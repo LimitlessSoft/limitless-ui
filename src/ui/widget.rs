@@ -5,6 +5,7 @@ use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
 use crate::ui::container::{self, Children, Container};
+use crate::ui::widgets::{Badge, TooltipContent};
 use crate::ui::window::Window;
 
 /// Pointer state the runtime tracks and hands to `paint`.
@@ -106,11 +107,42 @@ pub enum Key {
     PageDown,
     /// Ctrl+A (Command+A on macOS).
     SelectAll,
+    /// Ctrl+C (Command+C on macOS).
+    Copy,
+    /// Ctrl+X (Command+X on macOS).
+    Cut,
+    /// Ctrl+V (Command+V on macOS).
+    Paste,
+    /// Ctrl+Z (Command+Z on macOS).
+    Undo,
+    /// Ctrl+Y or Ctrl+Shift+Z (Command+Shift+Z on macOS).
+    Redo,
 }
 
 /// Follows the pointer during a drag: called with its position on every
 /// move until the mouse button is released.
 pub type DragFn = Box<dyn FnMut(Point)>;
+
+/// Run when the mouse button that ended a drag is released, with the
+/// pointer position (`None` if it left the window). Returns true if the
+/// press should still count as a click (the drag never really started).
+pub(crate) type ReleaseFn = Box<dyn FnOnce(Option<Point>) -> bool>;
+
+thread_local! {
+    /// Set by a widget whose `drag_start` returned a drag, to hear about
+    /// the release (`DragFn` only sees moves).
+    static DRAG_RELEASE: RefCell<Option<ReleaseFn>> = const { RefCell::new(None) };
+}
+
+/// Call from `drag_start`, along with returning the drag: `f` runs on
+/// release. Without it a drag always swallows the click.
+pub(crate) fn on_drag_release(f: impl FnOnce(Option<Point>) -> bool + 'static) {
+    DRAG_RELEASE.with(|r| *r.borrow_mut() = Some(Box::new(f)));
+}
+
+pub(crate) fn take_drag_release() -> Option<ReleaseFn> {
+    DRAG_RELEASE.with(|r| r.borrow_mut().take())
+}
 
 /// Mouse pointer shapes a widget can ask for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -155,10 +187,12 @@ pub struct WidgetBase {
     hidden: Cell<bool>,
     /// The layout pass `rect` was set in.
     laid_out: Cell<u64>,
-    /// Hover text (see `Tooltip`).
-    tooltip: RefCell<Option<Rc<str>>>,
+    /// Hover text or widget (see `Tooltip`).
+    tooltip: RefCell<Option<TooltipContent>>,
     /// Right-click handler (see `Menu::attach`).
     context: RefCell<Option<ContextFn>>,
+    /// Badge drawn over the top-right corner (see `Badge::attach`).
+    badge: RefCell<Option<Badge>>,
 }
 
 impl WidgetBase {
@@ -176,12 +210,14 @@ impl WidgetBase {
         self.laid_out.get() >= pass
     }
 
-    pub(crate) fn tooltip(&self) -> Option<Rc<str>> {
+    pub(crate) fn tooltip(&self) -> Option<TooltipContent> {
         self.tooltip.borrow().clone()
     }
 
-    pub(crate) fn set_tooltip(&self, text: Option<Rc<str>>) {
-        *self.tooltip.borrow_mut() = text;
+    pub(crate) fn set_tooltip(&self, content: Option<TooltipContent>) {
+        // Drop the old content after the borrow ends.
+        let old = self.tooltip.replace(content);
+        drop(old);
     }
 
     pub(crate) fn context(&self) -> Option<ContextFn> {
@@ -194,6 +230,15 @@ impl WidgetBase {
         drop(old);
     }
 
+    pub(crate) fn badge(&self) -> Option<Badge> {
+        self.badge.borrow().clone()
+    }
+
+    pub(crate) fn set_badge(&self, badge: Option<Badge>) {
+        let old = self.badge.replace(badge);
+        drop(old);
+    }
+
     /// False after `set_visible(false)`.
     pub fn is_visible(&self) -> bool {
         !self.hidden.get()
@@ -201,6 +246,15 @@ impl WidgetBase {
 
     pub(crate) fn set_parent(&self, parent: Weak<container::Inner>) {
         *self.parent.borrow_mut() = parent;
+    }
+}
+
+/// Paint `widget`, then the badge attached to it, if any. Containers use
+/// this for their children so any widget can carry a badge.
+pub(crate) fn paint_with_badge(widget: &dyn Widget, canvas: &mut Canvas, input: &Input) {
+    widget.paint(canvas, input);
+    if let Some(badge) = widget.base().badge() {
+        badge.paint_on(widget.rect(), canvas, input);
     }
 }
 

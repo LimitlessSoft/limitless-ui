@@ -13,6 +13,8 @@ pub struct Canvas<'a> {
     text: &'a Text,
     /// Physical pixels outside this box are not touched: (x0, y0, x1, y1), end exclusive.
     clip: (usize, usize, usize, usize),
+    /// Multiplies the alpha of everything drawn (0..=1).
+    opacity: f32,
 }
 
 impl<'a> Canvas<'a> {
@@ -31,6 +33,7 @@ impl<'a> Canvas<'a> {
             scale,
             text,
             clip: (0, 0, width, height),
+            opacity: 1.0,
         }
     }
 
@@ -53,6 +56,15 @@ impl<'a> Canvas<'a> {
         self.clip = old;
     }
 
+    /// Run `draw` with everything it draws faded by `opacity` (0..=1),
+    /// on top of any fade already active.
+    pub fn with_opacity(&mut self, opacity: f32, draw: impl FnOnce(&mut Self)) {
+        let old = self.opacity;
+        self.opacity = old * opacity.clamp(0.0, 1.0);
+        draw(self);
+        self.opacity = old;
+    }
+
     pub fn clear(&mut self, c: Color) {
         self.buf.fill(c.pack());
     }
@@ -63,7 +75,7 @@ impl<'a> Canvas<'a> {
         if x < x0 || x >= x1 || y < y0 || y >= y1 {
             return;
         }
-        let a = (c.a as f32 / 255.0) * coverage;
+        let a = (c.a as f32 / 255.0) * coverage * self.opacity;
         if a <= 0.0 {
             return;
         }
@@ -83,10 +95,11 @@ impl<'a> Canvas<'a> {
     /// coordinates), antialiased. Good for icons: circles, rings, crescents.
     pub fn fill_shape(&mut self, area: Rect, color: Color, inside: impl Fn(Point) -> bool) {
         let s = self.scale;
-        let x0 = (area.x * s).floor().max(0.0) as usize;
-        let y0 = (area.y * s).floor().max(0.0) as usize;
-        let x1 = (((area.x + area.w) * s).ceil().max(0.0) as usize).min(self.width);
-        let y1 = (((area.y + area.h) * s).ceil().max(0.0) as usize).min(self.height);
+        let (cx0, cy0, cx1, cy1) = self.clip;
+        let x0 = ((area.x * s).floor().max(0.0) as usize).max(cx0);
+        let y0 = ((area.y * s).floor().max(0.0) as usize).max(cy0);
+        let x1 = (((area.x + area.w) * s).ceil().max(0.0) as usize).min(cx1);
+        let y1 = (((area.y + area.h) * s).ceil().max(0.0) as usize).min(cy1);
         const N: usize = 4;
         for py in y0..y1 {
             for px in x0..x1 {
@@ -103,6 +116,39 @@ impl<'a> Canvas<'a> {
                 if hits > 0 {
                     self.blend(px, py, color, hits as f32 / (N * N) as f32);
                 }
+            }
+        }
+    }
+
+    /// Fill between two edges for every x in `x0..x1` (logical): `span(x)`
+    /// gives the edges' y at x, in either order, and `color(y)` the color
+    /// at a height. One pass per pixel column, so it stays cheap for big
+    /// areas like chart fills. Antialiased vertically along the edges and
+    /// horizontally at the ends.
+    pub fn fill_spans(
+        &mut self,
+        x0: f32,
+        x1: f32,
+        span: impl Fn(f32) -> (f32, f32),
+        color: impl Fn(f32) -> Color,
+    ) {
+        let s = self.scale;
+        let (cx0, cy0, cx1, cy1) = self.clip;
+        let (fx0, fx1) = (x0 * s, x1 * s);
+        let px0 = (fx0.floor().max(0.0) as usize).max(cx0);
+        let px1 = ((fx1.ceil().max(0.0)) as usize).min(cx1);
+        for px in px0..px1 {
+            let cov_x = ((px as f32 + 1.0).min(fx1) - (px as f32).max(fx0)).clamp(0.0, 1.0);
+            if cov_x <= 0.0 {
+                continue;
+            }
+            let (a, b) = span((px as f32 + 0.5) / s);
+            let (top, bottom) = (a.min(b) * s, a.max(b) * s);
+            let py0 = (top.floor().max(0.0) as usize).max(cy0);
+            let py1 = (bottom.ceil().max(0.0) as usize).min(cy1);
+            for py in py0..py1 {
+                let cov_y = ((py as f32 + 1.0).min(bottom) - (py as f32).max(top)).clamp(0.0, 1.0);
+                self.blend(px, py, color((py as f32 + 0.5) / s), cov_x * cov_y);
             }
         }
     }

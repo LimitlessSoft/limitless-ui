@@ -9,7 +9,7 @@
 //! Each theme is a small `Palette`; hover, pressed and contrast colors are
 //! derived from it, so a new theme is a handful of hex values.
 
-use limitless_ui::prelude::{Color, SyntaxColors, Theme};
+use limitless_ui::prelude::{Color, SyntaxColors, Theme, WindowStyle};
 
 /// The few colors a theme is built from.
 struct Palette {
@@ -34,7 +34,19 @@ fn luminance(c: Color) -> f32 {
     (0.2126 * c.r as f32 + 0.7152 * c.g as f32 + 0.0722 * c.b as f32) / 255.0
 }
 
-impl Palette {
+/// Anything a theme entry can be written as: a `Palette` (colors derived)
+/// or a full `Theme` (every color picked by hand).
+trait Build {
+    fn build(self) -> Theme;
+}
+
+impl Build for Theme {
+    fn build(self) -> Theme {
+        self
+    }
+}
+
+impl Build for Palette {
     fn build(self) -> Theme {
         let c = Color::rgb;
         let (bg, surface, border, accent, text) =
@@ -51,11 +63,12 @@ impl Palette {
         };
         let button = lift(border, 0.18);
         let [keyword, types, function, string, number, comment] = self.syntax.map(c);
+        let hover = lift(border, 0.12);
         Theme {
             background: bg,
             surface,
             border,
-            hover: lift(border, 0.12),
+            hover,
             accent,
             accent_hover,
             accent_pressed,
@@ -70,9 +83,15 @@ impl Palette {
             switch_on_hover: accent_hover,
             switch_knob_on: on_accent,
             syntax: SyntaxColors { keyword, types, function, string, number, comment },
+            window: WindowStyle::from_colors(surface, text, hover, border),
             ..Theme::dark()
         }
     }
+}
+
+/// Short for `Color::rgb`, for hand-written themes.
+const fn c(hex: u32) -> Color {
+    Color::rgb(hex)
 }
 
 macro_rules! themes {
@@ -197,4 +216,41 @@ themes! {
         background: 0xF2E6D4, surface: 0xFAF3E8, border: 0xE0CBAE, accent: 0xC0583A,
         text: 0x3A2A1C, text_dim: 0x8F7659,
         syntax: [0xA0402A, 0x3A7A70, 0x8A6A2A, 0x5A8A3A, 0x8A4A9A, 0xB09A7E] };
+    /// White with a different bright hue for every role: violet accent,
+    /// coral buttons, green switches, sky-blue edges.
+    colorful "Colorful" => Theme {
+        background: c(0xF7F5FF),
+        surface: c(0xFFFFFF),
+        border: c(0xB9DDF7),
+        hover: c(0x8CC8F2),
+        accent: c(0x7B3FF2),
+        accent_hover: c(0x9160F5),
+        accent_pressed: c(0x6128D6),
+        on_accent: c(0xFFFFFF),
+        button: c(0xFF6B4A),
+        button_hover: c(0xFF8566),
+        button_pressed: c(0xE04E2E),
+        on_button: c(0xFFFFFF),
+        text: c(0x2B2350),
+        text_dim: c(0x7A70A8),
+        switch_on: c(0x22B573),
+        switch_on_hover: c(0x3CC889),
+        switch_knob_on: c(0xFFFFFF),
+        syntax: SyntaxColors {
+            keyword: c(0xC0268A),
+            types: c(0x0E86B8),
+            function: c(0x7B3FF2),
+            string: c(0x1E9A5A),
+            number: c(0xE0631A),
+            comment: c(0xA49CC8),
+        },
+        // Violet title bar, like the accent.
+        window: WindowStyle {
+            title_bar: c(0x7B3FF2),
+            title_text: c(0xFFFFFF),
+            button_hover: c(0x9160F5),
+            ..WindowStyle::from_colors(c(0xFFFFFF), c(0x2B2350), c(0x8CC8F2), c(0x7B3FF2))
+        },
+        ..Theme::dark()
+    };
 }

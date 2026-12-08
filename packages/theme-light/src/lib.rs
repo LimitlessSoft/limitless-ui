@@ -4,7 +4,7 @@
 //! limitless_ui::set_theme(limitless_theme_light::theme());
 //! ```
 
-use limitless_ui::prelude::{Color, SyntaxColors, Theme};
+use limitless_ui::prelude::{Color, SyntaxColors, Theme, WindowStyle};
 
 /// The light theme. Same sizes as the default, light colors.
 pub fn theme() -> Theme {
@@ -27,6 +27,12 @@ pub fn theme() -> Theme {
         switch_on_hover: Color::rgb(0x3A3D46),
         switch_knob_on: Color::rgb(0xFFFFFF),
         syntax: SyntaxColors::light(),
+        window: WindowStyle::from_colors(
+            Color::rgb(0xFFFFFF),
+            Color::rgb(0x1E1F24),
+            Color::rgb(0xC9CDD5),
+            Color::rgb(0xDADDE3),
+        ),
         ..Theme::dark()
     }
 }

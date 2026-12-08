@@ -19,7 +19,7 @@ use crate::ui::widget::{Constraints, DragFn, Input, Key, Sizing};
 /// Space left and right of a row's text.
 pub(super) const PAD_X: f32 = 8.0;
 /// Space above and below a row's text.
-const PAD_Y: f32 = 4.0;
+pub(super) const PAD_Y: f32 = 4.0;
 /// Width of the frame drawn around the rows.
 pub(super) const BORDER: f32 = 1.0;
 /// Thickness of a scrollbar, and the shortest its thumb gets.
@@ -222,6 +222,12 @@ struct State {
     reveal: Cell<Option<usize>>,
     last_click: Cell<Option<(Instant, usize)>>,
     sel: Selection,
+    /// The first rows stay in place at the top while the rest scroll.
+    frozen: Cell<usize>,
+    /// Every other row gets a slightly different background.
+    striped: Cell<bool>,
+    /// Don't highlight the row under the pointer.
+    no_hover: Cell<bool>,
 }
 
 impl Rows {
@@ -255,6 +261,31 @@ impl Rows {
         self.0.scroll_y.get()
     }
 
+    /// Keep the first `n` rows in place at the top while the rest scroll.
+    pub fn set_frozen(&self, n: usize) {
+        self.0.frozen.set(n);
+    }
+
+    /// How many rows stay in place at the top (never more than there are).
+    pub fn frozen(&self) -> usize {
+        self.0.frozen.get().min(self.len())
+    }
+
+    /// Give every other row a slightly different background.
+    pub fn set_striped(&self, striped: bool) {
+        self.0.striped.set(striped);
+    }
+
+    /// Whether the row under the pointer is highlighted (default true).
+    pub fn set_hover(&self, hover: bool) {
+        self.0.no_hover.set(!hover);
+    }
+
+    /// Height of the frozen rows at the top of the view.
+    fn frozen_h(&self) -> f32 {
+        (self.frozen() as f32 * self.row_h()).min(self.view().h)
+    }
+
     /// Place the rows (and any scrollbars they need) in `area`.
     pub fn layout(&self, area: Rect, row_h: f32, len: usize, content_w: f32) {
         let s = &self.0;
@@ -271,8 +302,8 @@ impl Rows {
         let w = area.w - if vbar { BAR } else { 0.0 };
         let h = area.h - if hbar { BAR } else { 0.0 };
         s.view.set(rect(area.x, area.y, w, h));
-        if let Some(i) = s.reveal.take() {
-            let top = i as f32 * row_h;
+        if let Some(i) = s.reveal.take().filter(|&i| i >= self.frozen()) {
+            let top = (i - self.frozen()) as f32 * row_h;
             let view_h = self.view().h;
             let y = s.scroll_y.get();
             if top < y {
@@ -303,24 +334,46 @@ impl Rows {
         self.0.reveal.set(Some(i));
     }
 
+    /// Scroll sideways just enough to show content `left..right` (measured
+    /// from the content's left edge). Uses the last layout's view.
+    pub fn reveal_x(&self, left: f32, right: f32) {
+        let s = &self.0;
+        let w = self.view().w;
+        let x = s.scroll_x.get();
+        let x = if right - left > w || left < x {
+            left
+        } else if right > x + w {
+            right - w
+        } else {
+            x
+        };
+        s.scroll_x.set(x.clamp(0.0, self.max_x()));
+    }
+
     /// The row at `p`, if `p` is over one.
     pub fn row_at(&self, p: Point) -> Option<usize> {
         let view = self.view();
         if !view.contains(p) || self.row_h() <= 0.0 {
             return None;
         }
+        let frozen = self.frozen();
+        if p.y < view.y + self.frozen_h() {
+            let i = ((p.y - view.y) / self.row_h()) as usize;
+            return (i < frozen).then_some(i);
+        }
         let i = ((p.y - view.y + self.scroll_y()) / self.row_h()) as usize;
-        (i < self.len()).then_some(i)
+        (i >= frozen && i < self.len()).then_some(i)
     }
 
-    /// The rows at least partly in view: the only ones drawn.
+    /// The scrolling rows at least partly in view: the only ones drawn
+    /// (besides the frozen ones).
     pub fn visible(&self) -> Range<usize> {
         let h = self.row_h();
         if h <= 0.0 {
             return 0..0;
         }
         let y = self.scroll_y();
-        let first = (y / h) as usize;
+        let first = (y / h) as usize + self.frozen();
         let last = ((y + self.view().h) / h).ceil() as usize;
         first.min(self.len())..last.min(self.len())
     }
@@ -331,7 +384,8 @@ impl Rows {
         let view = self.view();
         let h = self.row_h();
         let w = self.0.content_w.get().max(view.w);
-        rect(view.x - self.scroll_x(), view.y + i as f32 * h - self.scroll_y(), w, h)
+        let scroll = if i < self.frozen() { 0.0 } else { self.scroll_y() };
+        rect(view.x - self.scroll_x(), view.y + i as f32 * h - scroll, w, h)
     }
 
     /// The wheel turned by `delta` (positive: up); Shift scrolls sideways.
@@ -456,7 +510,7 @@ impl Rows {
     }
 
     /// Rows PageUp/PageDown move: one view's worth, less one, at least one.
-    fn page(&self) -> usize {
+    pub fn page(&self) -> usize {
         let h = self.row_h();
         if h <= 0.0 {
             return 1;
@@ -478,8 +532,9 @@ impl Rows {
         canvas.fill_rounded_rect(outer.inset(BORDER), t.radius - BORDER, t.surface);
     }
 
-    /// Draw the rows in view: each one's background (selected, hovered),
-    /// then `draw(canvas, index, row rect, text color)` for its content.
+    /// Draw the rows in view: each one's background (selected, hovered,
+    /// striped), then `draw(canvas, index, row rect, text color)` for its
+    /// content. Frozen rows are drawn last, over the scrolling ones.
     pub fn paint(
         &self,
         canvas: &mut Canvas,
@@ -489,37 +544,43 @@ impl Rows {
     ) {
         let t = theme::current();
         let view = self.view();
-        let hover = input.mouse.and_then(|p| self.row_at(p));
+        let hover = input.mouse.and_then(|p| self.row_at(p)).filter(|_| !self.0.no_hover.get());
         let cursor = self.sel().cursor();
         let outline = focused && self.sel().multi();
-        canvas.with_clip(view, |canvas| {
-            for i in self.visible() {
-                let r = self.row_rect(i);
-                let selected = self.sel().contains(i);
-                let (bg, fg) = if selected && focused {
-                    (Some(t.accent), t.on_accent)
-                } else if selected {
-                    (Some(t.hover), t.text)
-                } else if hover == Some(i) {
-                    (Some(t.border), t.text)
-                } else {
-                    (None, t.text)
-                };
-                if let Some(bg) = bg {
-                    canvas.fill_rect(r, bg);
+        let stripe = self.0.striped.get().then(|| mix(t.surface, t.border, 0.45));
+        let frozen_h = self.frozen_h();
+        let scrolling = rect(view.x, view.y + frozen_h, view.w, view.h - frozen_h);
+        let bands = [(scrolling, self.visible()), (rect(view.x, view.y, view.w, frozen_h), 0..self.frozen())];
+        for (band, range) in bands {
+            canvas.with_clip(band, |canvas| {
+                for i in range {
+                    let r = self.row_rect(i);
+                    let selected = self.sel().contains(i);
+                    let (bg, fg) = if selected && focused {
+                        (Some(t.accent), t.on_accent)
+                    } else if selected {
+                        (Some(t.hover), t.text)
+                    } else if hover == Some(i) {
+                        (Some(t.border), t.text)
+                    } else {
+                        (stripe.filter(|_| i % 2 == 1), t.text)
+                    };
+                    if let Some(bg) = bg {
+                        canvas.fill_rect(r, bg);
+                    }
+                    if outline && cursor == Some(i) {
+                        // A thin frame shows where the keyboard is.
+                        let c = if selected { t.on_accent } else { t.accent };
+                        let line = |canvas: &mut Canvas, r: Rect| canvas.fill_rect(r, c);
+                        line(canvas, rect(view.x, r.y, view.w, 1.0));
+                        line(canvas, rect(view.x, r.y + r.h - 1.0, view.w, 1.0));
+                        line(canvas, rect(view.x, r.y, 1.0, r.h));
+                        line(canvas, rect(view.x + view.w - 1.0, r.y, 1.0, r.h));
+                    }
+                    draw(canvas, i, r, fg);
                 }
-                if outline && cursor == Some(i) {
-                    // A thin frame shows where the keyboard is.
-                    let c = if selected { t.on_accent } else { t.accent };
-                    let line = |canvas: &mut Canvas, r: Rect| canvas.fill_rect(r, c);
-                    line(canvas, rect(view.x, r.y, view.w, 1.0));
-                    line(canvas, rect(view.x, r.y + r.h - 1.0, view.w, 1.0));
-                    line(canvas, rect(view.x, r.y, 1.0, r.h));
-                    line(canvas, rect(view.x + view.w - 1.0, r.y, 1.0, r.h));
-                }
-                draw(canvas, i, r, fg);
-            }
-        });
+            });
+        }
         self.paint_scrollbars(canvas, input);
     }
 
@@ -539,6 +600,17 @@ impl Rows {
             let thumb = self.hthumb(bar);
             canvas.fill_rounded_rect(thumb, thumb.h / 2.0, c);
         }
+    }
+}
+
+/// `a` moved `k` (0 to 1) of the way toward `b`.
+pub(super) fn mix(a: Color, b: Color, k: f32) -> Color {
+    let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * k).round() as u8;
+    Color {
+        r: m(a.r, b.r),
+        g: m(a.g, b.g),
+        b: m(a.b, b.b),
+        a: m(a.a, b.a),
     }
 }
 
@@ -648,5 +720,27 @@ mod tests {
         assert_eq!(rows.key(&Key::SelectAll), Some(true));
         assert_eq!(rows.sel().indices().len(), 100);
         assert_eq!(rows.key(&Key::SelectAll), Some(false));
+    }
+
+    #[test]
+    fn frozen_rows_stay_at_the_top() {
+        let rows = Rows::default();
+        rows.set_frozen(2);
+        rows.layout(rect(0.0, 0.0, 100.0, 100.0), 10.0, 100, 0.0);
+        assert!(rows.wheel(-55.0));
+        // Frozen rows do not move; the rest scroll under them.
+        assert_eq!(rows.row_at(Point::new(5.0, 5.0)), Some(0));
+        assert_eq!(rows.row_at(Point::new(5.0, 15.0)), Some(1));
+        assert_eq!(rows.row_at(Point::new(5.0, 21.0)), Some(7));
+        assert_eq!(rows.row_rect(1).y, 10.0);
+        assert_eq!(rows.visible().start, 7);
+        // Revealing a frozen row does not scroll; a scrolled-away one does.
+        rows.reveal(0);
+        rows.layout(rect(0.0, 0.0, 100.0, 100.0), 10.0, 100, 0.0);
+        assert_eq!(rows.scroll_y(), 55.0);
+        rows.reveal(2);
+        rows.layout(rect(0.0, 0.0, 100.0, 100.0), 10.0, 100, 0.0);
+        assert_eq!(rows.scroll_y(), 0.0);
+        assert_eq!(rows.row_at(Point::new(5.0, 25.0)), Some(2));
     }
 }

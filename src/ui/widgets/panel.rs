@@ -75,14 +75,22 @@ impl Widget for Panel {
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {
         let max = constraints.max;
         self.0.positions.forget_removed(&self.0.children);
+        // How far the children reach, for an axis with unlimited room (as
+        // inside a ScrollView): the panel is then as big as its content.
+        let mut extent = Size::default();
         self.0.children.for_each(|child| {
             let p = self.position_of(child);
             let child_origin = Point::new(origin.x + p.x, origin.y + p.y);
             let room = Size::new((max.w - p.x).max(0.0), (max.h - p.y).max(0.0));
-            child.layout(text, child_origin, Constraints::loose(room));
+            let s = child.layout(text, child_origin, Constraints::loose(room));
+            extent = Size::new(extent.w.max(p.x + s.w), extent.h.max(p.y + s.h));
         });
-        self.0.base.set_rect(Rect::new(origin, max));
-        max
+        let size = Size::new(
+            if max.w.is_finite() { max.w } else { extent.w },
+            if max.h.is_finite() { max.h } else { extent.h },
+        );
+        self.0.base.set_rect(Rect::new(origin, size));
+        size
     }
 
     fn paint(&self, canvas: &mut Canvas, input: &Input) {

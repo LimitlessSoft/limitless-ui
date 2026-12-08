@@ -20,7 +20,7 @@ use crate::render::canvas::Canvas;
 use crate::render::text::Text;
 use crate::ui::chrome::{ChromeButton, Edge, Hit};
 use crate::ui::{scale, theme};
-use crate::ui::widget::{Action, Constraints, Cursor, DragFn, Input, Key, Widget, WidgetClone};
+use crate::ui::widget::{self, Action, Constraints, Cursor, DragFn, Input, Key, Widget, WidgetClone};
 use crate::ui::window::{take_queued, Layer, PressTarget, Window, WindowIcon};
 
 pub(crate) fn run(main: Window) -> Result<(), Box<dyn Error>> {
@@ -40,6 +40,8 @@ pub(crate) fn run(main: Window) -> Result<(), Box<dyn Error>> {
 /// Everything one OS window needs.
 struct WinState {
     window: Window,
+    /// Whether the OS window currently has OS decorations.
+    os_decorations: bool,
     os: Rc<OsWindow>,
     context: Context<Rc<OsWindow>>,
     surface: Surface<Rc<OsWindow>, Rc<OsWindow>>,
@@ -85,7 +87,7 @@ impl WinState {
 
     /// What part of the window (title bar, edge, content) `at` is over.
     fn hit(&self, at: Point) -> Hit {
-        self.window.decorations_ref().hit(
+        self.window.decorations_now().hit(
             at,
             self.logical_size(),
             self.os.is_maximized(),
@@ -119,7 +121,7 @@ impl Runtime {
         let ui_scale = scale::scale();
         let attrs = OsWindow::default_attributes()
             .with_title(window.title())
-            .with_decorations(window.decorations_ref().is_system())
+            .with_decorations(window.decorations_now().is_system())
             .with_resizable(window.is_resizable())
             .with_window_icon(window.icon_ref().as_ref().and_then(to_os_icon))
             .with_inner_size(LogicalSize::new(
@@ -130,10 +132,12 @@ impl Runtime {
         let context = Context::new(os.clone()).expect("failed to create softbuffer context");
         let surface = Surface::new(&context, os.clone()).expect("failed to create surface");
         let id = os.id();
+        let os_decorations = window.decorations_now().is_system();
         self.windows.insert(
             id,
             WinState {
                 window,
+                os_decorations,
                 os,
                 context,
                 surface,
@@ -222,10 +226,12 @@ impl Runtime {
                 .set_window_icon(win.window.icon_ref().as_ref().and_then(to_os_icon));
         }
 
-        // Apply `set_decorations` / `set_resizable` calls to the OS window.
-        if win.window.take_chrome_changed() {
-            win.os
-                .set_decorations(win.window.decorations_ref().is_system());
+        // Apply `set_decorations` / `set_resizable` calls to the OS window,
+        // and theme changes to windows that follow the theme's decorations.
+        let system = win.window.decorations_now().is_system();
+        if win.window.take_chrome_changed() || system != win.os_decorations {
+            win.os_decorations = system;
+            win.os.set_decorations(system);
             let resizable = win.window.is_resizable();
             win.os.set_resizable(resizable);
             if resizable {
@@ -241,7 +247,7 @@ impl Runtime {
         let scale = win.scale();
         let logical = win.logical_size();
         let maximized = win.os.is_maximized();
-        let decorations = win.window.decorations_ref();
+        let decorations = win.window.decorations_now();
         let area = decorations.content_rect(logical, maximized);
 
         win.window.begin_layout();
@@ -296,6 +302,8 @@ impl Runtime {
                 for overlay in &overlays {
                     overlay.paint(c, &win.input);
                 }
+                // A dragged accordion item follows the pointer above all.
+                crate::ui::widgets::paint_drag_ghost(&win.window, c);
             });
             decorations.paint(
                 &mut canvas,
@@ -307,7 +315,6 @@ impl Runtime {
                 win.chrome_pressed,
             );
         }
-        drop(decorations);
         buffer.present().expect("failed to present");
         // Something is animating: draw again as soon as possible.
         if crate::ui::animation::take_frame_request() {
@@ -451,6 +458,7 @@ impl ApplicationHandler for Runtime {
                 // Clicking anywhere drops focus; a text box under the
                 // pointer takes it back when the click completes.
                 win.window.drop_focus_for_press();
+                let _ = widget::take_drag_release(); // a leftover from an odd release
                 if let Some(at) = win.input.mouse {
                     win.drag = win.window.content().drag_start(at);
                 }
@@ -477,12 +485,19 @@ impl ApplicationHandler for Runtime {
                     win.os.request_redraw();
                     return;
                 }
-                // A finished drag is not also a click.
-                if win.drag.take().is_some() {
-                    win.input.pressed_at = None;
-                    win.window.settle_focus();
-                    win.os.request_redraw();
-                    return;
+                // A finished drag is not also a click, unless the widget
+                // that started it says it never really started.
+                if let Some(drag) = win.drag.take() {
+                    drop(drag);
+                    let release = widget::take_drag_release();
+                    let click = release.is_some_and(|f| f(win.input.mouse));
+                    if !click {
+                        win.input.pressed_at = None;
+                        win.press_layer = None;
+                        win.window.settle_focus();
+                        win.os.request_redraw();
+                        return;
+                    }
                 }
                 let mut actions: Vec<Action> = Vec::new();
                 if let (Some(press), Some(release)) = (win.input.pressed_at.take(), win.input.mouse)
@@ -605,7 +620,7 @@ fn to_os_icon(icon: &WindowIcon) -> Option<winit::window::Icon> {
 }
 
 /// Turn a winit key press into our `Key`. `None` for keys we ignore,
-/// including shortcuts (Ctrl/Alt/Super held) other than Ctrl+A.
+/// including shortcuts (Ctrl/Alt/Super held) other than Ctrl+A/C/X/V/Z/Y.
 fn to_key(event: &KeyEvent, modifiers: ModifiersState) -> Option<Key> {
     if let OsKey::Named(named) = &event.logical_key {
         let key = match named {
@@ -631,8 +646,18 @@ fn to_key(event: &KeyEvent, modifiers: ModifiersState) -> Option<Key> {
     let command = modifiers.control_key() || modifiers.super_key();
     if command && !modifiers.alt_key() {
         if let OsKey::Character(c) = &event.logical_key {
-            if c.eq_ignore_ascii_case("a") {
-                return Some(Key::SelectAll);
+            let shortcut = match c.to_ascii_lowercase().as_str() {
+                "a" => Some(Key::SelectAll),
+                "c" => Some(Key::Copy),
+                "x" => Some(Key::Cut),
+                "v" => Some(Key::Paste),
+                "z" if modifiers.shift_key() => Some(Key::Redo),
+                "z" => Some(Key::Undo),
+                "y" => Some(Key::Redo),
+                _ => None,
+            };
+            if shortcut.is_some() {
+                return shortcut;
             }
         }
     }

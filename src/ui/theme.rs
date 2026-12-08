@@ -9,6 +9,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::base::color::Color;
+use crate::ui::chrome::{Decorations, TitleBar};
 use crate::ui::syntax::SyntaxColors;
 
 /// A complete look. Start from `Theme::dark()` (the default) and change what
@@ -45,6 +46,8 @@ pub struct Theme {
     pub switch_knob_on: Color,
     /// Code colors for `TextArea::syntax`.
     pub syntax: SyntaxColors,
+    /// Who draws windows' title bars by default, and how ours look.
+    pub window: WindowStyle,
 
     pub font_size: f32,
     /// Corner radius of buttons, panels, text boxes...
@@ -77,10 +80,68 @@ impl Theme {
             switch_on_hover: Color::rgb(0xFFFFFF),
             switch_knob_on: Color::rgb(0x1E1F24),
             syntax: SyntaxColors::dark(),
+            window: WindowStyle::from_colors(
+                Color::rgb(0x2A2C33),
+                Color::rgb(0xECEDEF),
+                Color::rgb(0x474B56),
+                Color::rgb(0x3A3D46),
+            ),
             font_size: 16.0,
             radius: 8.0,
             spacing: 8.0,
             padding: 12.0,
+        }
+    }
+}
+
+/// Who draws windows' title bars, and how windows drawn by us
+/// (`Decorations::Custom`) look: the title bar and the border around the
+/// window. A window's own `decorations` and `TitleBar` settings win over
+/// these.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WindowStyle {
+    /// Decorations of every window that does not set its own
+    /// (`Window::decorations`). Default: our own title bar,
+    /// `Decorations::Custom(TitleBar::new())`.
+    pub decorations: Decorations,
+    /// Title bar height in logical pixels.
+    pub title_bar_height: f32,
+    /// Title bar background.
+    pub title_bar: Color,
+    /// Title text and the minimize/maximize/close glyphs.
+    pub title_text: Color,
+    /// Center the title instead of putting it at the left.
+    pub center_title: bool,
+    /// Width of each title bar button.
+    pub button_width: f32,
+    /// Background of the minimize/maximize buttons under the pointer.
+    pub button_hover: Color,
+    /// Background of the close button under the pointer.
+    pub close_hover: Color,
+    /// The close glyph while the close button is under the pointer.
+    pub on_close_hover: Color,
+    /// Width of the border around the window; 0 for none. Hidden while
+    /// the window is maximized.
+    pub border_width: f32,
+    pub border: Color,
+}
+
+impl WindowStyle {
+    /// The usual look built from a theme's colors: a `surface` title bar,
+    /// `text` title, `hover` buttons, a 1px `border`, red close button.
+    pub fn from_colors(surface: Color, text: Color, hover: Color, border: Color) -> Self {
+        WindowStyle {
+            decorations: Decorations::Custom(TitleBar::new()),
+            title_bar_height: 32.0,
+            title_bar: surface,
+            title_text: text,
+            center_title: false,
+            button_width: 46.0,
+            button_hover: hover,
+            close_hover: Color::rgb(0xE81123),
+            on_close_hover: Color::rgb(0xFFFFFF),
+            border_width: 1.0,
+            border,
         }
     }
 }

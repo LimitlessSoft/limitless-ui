@@ -50,15 +50,57 @@ impl ToastKind {
     }
 }
 
-/// A short notification in the window's bottom-right corner. It fades out
-/// on its own after a few seconds, or when clicked. Newer toasts stack
-/// above older ones.
+/// Where in the window a toast shows up.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ToastPosition {
+    TopLeft,
+    TopCenter,
+    TopRight,
+    BottomLeft,
+    BottomCenter,
+    #[default]
+    BottomRight,
+}
+
+impl ToastPosition {
+    const ALL: [ToastPosition; 6] = [
+        ToastPosition::TopLeft,
+        ToastPosition::TopCenter,
+        ToastPosition::TopRight,
+        ToastPosition::BottomLeft,
+        ToastPosition::BottomCenter,
+        ToastPosition::BottomRight,
+    ];
+
+    fn is_top(self) -> bool {
+        matches!(self, ToastPosition::TopLeft | ToastPosition::TopCenter | ToastPosition::TopRight)
+    }
+
+    /// The direction (x, y) a toast slides in along: from the nearest side
+    /// edge, or from the top/bottom edge for the centered ones.
+    fn slide(self) -> (f32, f32) {
+        match self {
+            ToastPosition::TopLeft | ToastPosition::BottomLeft => (-1.0, 0.0),
+            ToastPosition::TopRight | ToastPosition::BottomRight => (1.0, 0.0),
+            ToastPosition::TopCenter => (0.0, -1.0),
+            ToastPosition::BottomCenter => (0.0, 1.0),
+        }
+    }
+}
+
+/// A short notification in a corner (bottom-right by default) or at the
+/// top/bottom center of the window. It fades out
+/// on its own after a few seconds, or when clicked. Newer toasts sit nearest
+/// the window's edge and push older ones inward. `scale` makes one toast
+/// bigger or smaller (on top of the UI scale).
 ///
 /// ```ignore
 /// Toast::new("File saved").kind(ToastKind::Success).show(&window);
 /// Toast::new("Connection lost").kind(ToastKind::Error)
 ///     .duration(Duration::from_secs(8))
 ///     .show(&button.window());
+/// Toast::new("Update available").position(ToastPosition::TopCenter).scale(1.5)
+///     .show(&window);
 /// ```
 ///
 /// Cloning gives another handle to the same toast, not a copy.
@@ -69,6 +111,8 @@ struct Inner {
     text: String,
     kind: Cell<ToastKind>,
     duration: Cell<Duration>,
+    position: Cell<ToastPosition>,
+    scale: Cell<f32>,
     shown_at: Cell<Option<Instant>>,
     /// When it started fading out early (clicked, or `dismiss`).
     dismissed_at: Cell<Option<Instant>>,
@@ -76,6 +120,8 @@ struct Inner {
     /// Its text, wrapped to lines, and their height.
     lines: RefCell<Vec<String>>,
     line_height: Cell<f32>,
+    /// The font size it was laid out with.
+    font_size: Cell<f32>,
 }
 
 impl Toast {
@@ -84,11 +130,14 @@ impl Toast {
             text: text.into(),
             kind: Cell::new(ToastKind::Info),
             duration: Cell::new(DEFAULT_DURATION),
+            position: Cell::new(ToastPosition::default()),
+            scale: Cell::new(1.0),
             shown_at: Cell::new(None),
             dismissed_at: Cell::new(None),
             rect: Cell::new(Rect::default()),
             lines: RefCell::new(Vec::new()),
             line_height: Cell::new(0.0),
+            font_size: Cell::new(0.0),
         }))
     }
 
@@ -101,6 +150,20 @@ impl Toast {
     /// How long it stays before fading out (default 4 seconds).
     pub fn duration(self, duration: Duration) -> Self {
         self.0.duration.set(duration);
+        self
+    }
+
+    /// Where it shows up (default bottom-right).
+    pub fn position(self, position: ToastPosition) -> Self {
+        self.0.position.set(position);
+        self
+    }
+
+    /// Size multiplier for its text, padding and width (default 1.0,
+    /// clamped to 0.25..=5). Applies on top of the UI scale.
+    pub fn scale(self, factor: f32) -> Self {
+        let factor = if factor.is_finite() { factor.clamp(0.25, 5.0) } else { 1.0 };
+        self.0.scale.set(factor);
         self
     }
 
@@ -204,29 +267,52 @@ impl Widget for ToastStack {
             .toasts
             .borrow_mut()
             .retain(|t| t.opacity(now).is_some());
-        let font = theme::current().font_size;
-        let line_h = text.line_height(font);
+        let base_font = theme::current().font_size;
         let area = Rect::new(origin, constraints.max);
-        let max_text = MAX_TEXT_W.min(area.w - 2.0 * MARGIN - 2.0 * PAD_X - STRIPE).max(40.0);
-        let mut bottom = area.y + area.h - MARGIN;
         let mut bounds: Option<Rect> = None;
-        for toast in self.0.toasts.borrow().iter().rev() {
-            let lines = wrap(text, &toast.0.text, font, max_text);
-            let text_w = lines.iter().map(|l| text.measure(l, font).w).fold(0.0, f32::max);
-            let size = Size::new(
-                text_w + 2.0 * PAD_X + STRIPE,
-                lines.len().max(1) as f32 * line_h + 2.0 * PAD_Y,
-            );
-            let x = (area.x + area.w - MARGIN - size.w).max(area.x);
-            let rect = Rect::new(Point::new(x, bottom - size.h), size);
-            toast.0.rect.set(rect);
-            toast.0.line_height.set(line_h);
-            *toast.0.lines.borrow_mut() = lines;
-            bottom = rect.y - GAP;
-            bounds = Some(match bounds {
-                None => rect,
-                Some(b) => union(b, rect),
-            });
+        let toasts = self.0.toasts.borrow();
+        for position in ToastPosition::ALL {
+            // Distance from the window's top (or bottom) edge to the next toast.
+            let mut offset = MARGIN;
+            for toast in toasts.iter().rev().filter(|t| t.0.position.get() == position) {
+                let k = toast.0.scale.get();
+                let font = base_font * k;
+                let line_h = text.line_height(font);
+                let (pad_x, pad_y, stripe) = (PAD_X * k, PAD_Y * k, STRIPE * k);
+                let max_text =
+                    (MAX_TEXT_W * k).min(area.w - 2.0 * MARGIN - 2.0 * pad_x - stripe).max(40.0);
+                let lines = wrap(text, &toast.0.text, font, max_text);
+                let text_w = lines.iter().map(|l| text.measure(l, font).w).fold(0.0, f32::max);
+                let size = Size::new(
+                    text_w + 2.0 * pad_x + stripe,
+                    lines.len().max(1) as f32 * line_h + 2.0 * pad_y,
+                );
+                let x = match position {
+                    ToastPosition::TopLeft | ToastPosition::BottomLeft => area.x + MARGIN,
+                    ToastPosition::TopCenter | ToastPosition::BottomCenter => {
+                        area.x + (area.w - size.w) / 2.0
+                    }
+                    ToastPosition::TopRight | ToastPosition::BottomRight => {
+                        area.x + area.w - MARGIN - size.w
+                    }
+                }
+                .max(area.x);
+                let y = if position.is_top() {
+                    area.y + offset
+                } else {
+                    area.y + area.h - offset - size.h
+                };
+                let rect = Rect::new(Point::new(x, y), size);
+                toast.0.rect.set(rect);
+                toast.0.line_height.set(line_h);
+                toast.0.font_size.set(font);
+                *toast.0.lines.borrow_mut() = lines;
+                offset += size.h + GAP;
+                bounds = Some(match bounds {
+                    None => rect,
+                    Some(b) => union(b, rect),
+                });
+            }
         }
         let bounds = bounds.unwrap_or_default();
         self.0.base.set_rect(bounds);
@@ -247,26 +333,36 @@ impl Widget for ToastStack {
                 a: (c.a as f32 * k) as u8,
                 ..c
             };
+            let scale = toast.0.scale.get();
+            let radius = t.radius * scale;
+            let stripe_w = STRIPE * scale;
+            let (dx, dy) = toast.0.position.get().slide();
+            let slide = SLIDE * scale * (1.0 - ease_out(k));
             let mut rect = toast.0.rect.get();
-            rect.x += SLIDE * (1.0 - ease_out(k));
+            rect.x += dx * slide;
+            rect.y += dy * slide;
             canvas.fill_rounded_rect(
-                Rect::new(Point::new(rect.x, rect.y + 2.0), Size::new(rect.w, rect.h)),
-                t.radius,
+                Rect::new(Point::new(rect.x, rect.y + 2.0 * scale), Size::new(rect.w, rect.h)),
+                radius,
                 fade(Color::rgba(0x000000, 60)),
             );
-            canvas.fill_rounded_rect(rect, t.radius, fade(t.border));
-            canvas.fill_rounded_rect(rect.inset(1.0), t.radius - 1.0, fade(t.surface));
+            canvas.fill_rounded_rect(rect, radius, fade(t.border));
+            canvas.fill_rounded_rect(rect.inset(1.0), radius - 1.0, fade(t.surface));
             let stripe = Rect::new(
                 Point::new(rect.x + 1.0, rect.y + 1.0),
-                Size::new(STRIPE, rect.h - 2.0),
+                Size::new(stripe_w, rect.h - 2.0),
             );
             canvas.with_clip(stripe, |c| {
-                c.fill_rounded_rect(rect.inset(1.0), t.radius - 1.0, fade(toast.0.kind.get().color()));
+                c.fill_rounded_rect(rect.inset(1.0), radius - 1.0, fade(toast.0.kind.get().color()));
             });
             let line_h = toast.0.line_height.get();
+            let font = toast.0.font_size.get();
             for (i, line) in toast.0.lines.borrow().iter().enumerate() {
-                let at = Point::new(rect.x + STRIPE + PAD_X, rect.y + PAD_Y + i as f32 * line_h);
-                canvas.draw_text(line, at, t.font_size, fade(t.text));
+                let at = Point::new(
+                    rect.x + stripe_w + PAD_X * scale,
+                    rect.y + PAD_Y * scale + i as f32 * line_h,
+                );
+                canvas.draw_text(line, at, font, fade(t.text));
             }
         }
     }
@@ -282,7 +378,7 @@ fn union(a: Rect, b: Rect) -> Rect {
 
 /// Break `s` into lines no wider than `max` (a word longer than that gets a
 /// line of its own). `\n` always breaks.
-fn wrap(text: &Text, s: &str, font: f32, max: f32) -> Vec<String> {
+pub(crate) fn wrap(text: &Text, s: &str, font: f32, max: f32) -> Vec<String> {
     let mut lines = Vec::new();
     for para in s.split('\n') {
         let mut line = String::new();
@@ -342,6 +438,45 @@ mod tests {
         assert!(!stack.press(Point::new(1.0, 1.0)));
         assert!(stack.press(Point::new(a.x + 5.0, a.y + 5.0)));
         assert!(first.0.dismissed_at.get().is_some());
+    }
+
+    #[test]
+    fn positions_stack_from_their_edge() {
+        let Ok(text) = Text::load_default() else { return };
+        let window = Window::new("test");
+        let tl1 = Toast::new("a").position(ToastPosition::TopLeft).show(&window);
+        let tl2 = Toast::new("b").position(ToastPosition::TopLeft).show(&window);
+        let tc = Toast::new("c").position(ToastPosition::TopCenter).show(&window);
+        let bc = Toast::new("d").position(ToastPosition::BottomCenter).show(&window);
+        let br = Toast::new("e").show(&window);
+        let (w, h) = (600.0, 400.0);
+        window.toasts().layout(&text, Point::ZERO, Constraints::loose(Size::new(w, h)));
+        let (a, b) = (tl1.0.rect.get(), tl2.0.rect.get());
+        // Newest nearest the top edge.
+        assert!((b.y - MARGIN).abs() < 0.01 && (b.x - MARGIN).abs() < 0.01);
+        assert!(b.y + b.h <= a.y);
+        let c = tc.0.rect.get();
+        assert!((c.x + c.w / 2.0 - w / 2.0).abs() < 0.01 && (c.y - MARGIN).abs() < 0.01);
+        let d = bc.0.rect.get();
+        assert!((d.x + d.w / 2.0 - w / 2.0).abs() < 0.01);
+        assert!((d.y + d.h - (h - MARGIN)).abs() < 0.01);
+        // Each corner has its own stack.
+        let e = br.0.rect.get();
+        assert!((e.y + e.h - (h - MARGIN)).abs() < 0.01);
+        assert!((e.x + e.w - (w - MARGIN)).abs() < 0.01);
+    }
+
+    #[test]
+    fn scale_makes_it_bigger() {
+        let Ok(text) = Text::load_default() else { return };
+        let window = Window::new("test");
+        let small = Toast::new("Same text").position(ToastPosition::TopLeft).show(&window);
+        let big = Toast::new("Same text").scale(2.0).show(&window);
+        window.toasts().layout(&text, Point::ZERO, Constraints::loose(Size::new(800.0, 600.0)));
+        let (s, b) = (small.0.rect.get(), big.0.rect.get());
+        assert!(b.w > s.w * 1.8 && b.h > s.h * 1.8);
+        assert_eq!(big.0.font_size.get(), small.0.font_size.get() * 2.0);
+        assert_eq!(Toast::new("x").scale(f32::NAN).0.scale.get(), 1.0);
     }
 
     #[test]

@@ -1,8 +1,10 @@
 pub mod animation;
 pub mod chrome;
+pub mod clipboard;
 pub mod container;
 pub mod icons;
 pub mod modifiers;
+pub mod power_window;
 pub mod scale;
 pub mod syntax;
 pub mod theme;

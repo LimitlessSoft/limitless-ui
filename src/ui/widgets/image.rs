@@ -62,6 +62,7 @@ struct Inner {
     radius: Cell<f32>,
     opacity: Cell<f32>,
     smooth: Cell<bool>,
+    border: Cell<(f32, Color)>,
 }
 
 impl Image {
@@ -87,6 +88,7 @@ impl Image {
             radius: Cell::new(0.0),
             opacity: Cell::new(1.0),
             smooth: Cell::new(true),
+            border: Cell::new((0.0, Color::rgb(0))),
         }))
     }
 
@@ -128,6 +130,19 @@ impl Image {
     /// Round the corners of what is drawn by `radius` logical pixels.
     pub fn radius(self, radius: f32) -> Self {
         self.0.radius.set(radius);
+        self
+    }
+
+    /// Round fully: a circle when the widget is square, a pill otherwise.
+    /// Handy for avatars (with `.fit(ImageFit::Cover)`).
+    pub fn circle(self) -> Self {
+        self.radius(f32::MAX)
+    }
+
+    /// A `width`-pixel ring of `color` drawn inside the edge of the visible
+    /// picture, following its rounded corners (default none).
+    pub fn border(self, width: f32, color: Color) -> Self {
+        self.0.border.set((width.max(0.0), color));
         self
     }
 
@@ -248,15 +263,25 @@ impl Widget for Image {
             return;
         }
         let visible = Rect::new(Point::new(x0, y0), Size::new(x1 - x0, y1 - y0));
+        let opacity = self.0.opacity.get();
+        let mut radius = self.0.radius.get();
+        let mut clip = visible;
+        let (border, color) = self.0.border.get();
+        if border > 0.0 && opacity > 0.0 {
+            let ring = Color { a: (color.a as f32 * opacity).round() as u8, ..color };
+            canvas.fill_rounded_rect(visible, radius, ring);
+            // The picture sits inside the ring, its corners concentric with it.
+            let b = border.min(visible.w / 2.0).min(visible.h / 2.0);
+            radius = (radius.min(visible.w / 2.0).min(visible.h / 2.0) - b).max(0.0);
+            clip = Rect::new(
+                Point::new(visible.x + b, visible.y + b),
+                Size::new(visible.w - 2.0 * b, visible.h - 2.0 * b),
+            );
+        }
         canvas.draw_image(
             &bitmap,
             dest,
-            ImageStyle {
-                opacity: self.0.opacity.get(),
-                smooth: self.0.smooth.get(),
-                clip: Some(visible),
-                radius: self.0.radius.get(),
-            },
+            ImageStyle { opacity, smooth: self.0.smooth.get(), clip: Some(clip), radius },
         );
     }
 }
@@ -407,5 +432,22 @@ mod tests {
         assert_eq!(buf[6 * 12 + 6], 0xFF0000);
         assert_eq!(buf[12 + 1], 0xFFFFFF);
         assert_eq!(buf[6 * 12 + 11], 0xFFFFFF);
+    }
+
+    #[test]
+    fn border_ring_inside_edge() {
+        let img = Image::from_fn(10, 10, |_, _| Color::rgb(0xFF0000))
+            .width(Sizing::Fixed(10.0))
+            .border(2.0, Color::rgb(0x0000FF));
+        let Some(buf) = render(10, 10, 1.0, |c| {
+            img.layout(c.text(), Point::ZERO, Constraints::loose(Size::new(10.0, 10.0)));
+            img.paint(c, &Input::default());
+        }) else {
+            return;
+        };
+        assert_eq!(buf[5 * 10], 0x0000FF);
+        assert_eq!(buf[5 * 10 + 1], 0x0000FF);
+        assert_eq!(buf[5 * 10 + 2], 0xFF0000);
+        assert_eq!(buf[5 * 10 + 5], 0xFF0000);
     }
 }
