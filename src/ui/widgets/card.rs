@@ -25,8 +25,7 @@ enum Slot {
 }
 
 /// A raised box with an optional header (a title, a dimmer description and
-/// an action widget at its right), a body and a footer, like the cards of
-/// shadcn or Material:
+/// an action widget at its right), a body and a footer:
 ///
 /// ```ignore
 /// let card = Card::new()
