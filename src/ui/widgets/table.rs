@@ -13,6 +13,7 @@ use crate::ui::widget::{
 use crate::ui::widgets::rows::{self, rect, Rows, SelectionMode, BORDER, PAD_X};
 use crate::ui::widgets::table_cells::CellState;
 use crate::ui::widgets::table_columns::ColumnState;
+use crate::ui::widgets::table_data::{self, Line};
 use crate::ui::widgets::table_rows::RowFeatures;
 
 pub use crate::ui::widgets::table_columns::TableLayout;
@@ -100,6 +101,8 @@ pub(super) struct Inner {
     pub(super) row_features: RowFeatures,
     /// Cell cursor, editing, undo, renderers: see `table_cells`.
     pub(super) cells: CellState,
+    /// Filtering, grouping, trees, details, paging, sources: see `table_data`.
+    pub(super) data_state: table_data::State,
 }
 
 impl Table {
@@ -128,6 +131,7 @@ impl Table {
             on_activate: RefCell::new(None),
             row_features: RowFeatures::default(),
             cells: CellState::default(),
+            data_state: table_data::State::default(),
         }));
         table.install_header_menu();
         table
@@ -186,17 +190,19 @@ impl Table {
         self.0.columns.borrow().len()
     }
 
+    /// How many data rows there are (from the source, if it has one).
     pub fn row_count(&self) -> usize {
-        self.0.data.borrow().len()
+        self.0.data_state.row_count(&self.0.data.borrow())
     }
 
     /// Row `row`'s cells, in data order.
     pub fn row(&self, row: usize) -> Option<Vec<String>> {
-        self.0.data.borrow().get(row).cloned()
+        self.0.data_state.row(&self.0.data.borrow(), row, self.column_count())
     }
 
     pub fn cell(&self, row: usize, col: usize) -> Option<String> {
-        self.0.data.borrow().get(row)?.get(col).cloned()
+        let data = self.0.data.borrow();
+        self.0.data_state.cell(&data, row, col).map(|c| c.into_owned())
     }
 
     /// Replace all rows; clears the selection. The current sort is applied.
@@ -245,29 +251,31 @@ impl Table {
         self.set_sort_keys([]);
     }
 
-    /// The data rows in the order shown.
+    /// The data rows in the order shown (on this page, not inside closed
+    /// groups or tree rows; group headers and detail text left out).
     pub fn display_order(&self) -> Vec<usize> {
-        self.0.order.borrow().clone()
+        self.0.data_state.display_rows(&self.0.order.borrow())
     }
 
     /// The selected data rows, in display order.
     pub fn selected_rows(&self) -> Vec<usize> {
         let order = self.0.order.borrow();
-        self.0.rows.sel().indices().iter().map(|&i| order[i]).collect()
+        let indices = self.0.rows.sel().indices();
+        indices.iter().filter_map(|&i| self.0.data_state.row_of(i, &order)).collect()
     }
 
     /// The data row last clicked or moved to, if it is selected.
     pub fn current_row(&self) -> Option<usize> {
         let sel = self.0.rows.sel();
         let i = sel.cursor().filter(|&i| sel.contains(i))?;
-        self.0.order.borrow().get(i).copied()
+        self.0.data_state.row_of(i, &self.0.order.borrow())
     }
 
     /// Select these data rows and scroll the first shown into view. Does
     /// not call `on_select`.
     pub fn set_selected_rows(&self, rows: impl IntoIterator<Item = usize>) {
         let inverse = self.inverse();
-        let positions: Vec<usize> = rows.into_iter().filter_map(|r| inverse.get(r).copied()).collect();
+        let positions: Vec<usize> = rows.into_iter().filter_map(|r| inverse.get(r).copied().flatten()).collect();
         self.0.rows.sel().select(positions);
         if let Some(i) = self.0.rows.sel().cursor() {
             self.0.rows.reveal(i);
@@ -288,25 +296,54 @@ impl Table {
         *self.0.on_activate.borrow_mut() = Some(Box::new(f));
     }
 
-    /// Data row -> display position.
-    pub(super) fn inverse(&self) -> Vec<usize> {
-        let order = self.0.order.borrow();
-        let mut inv = vec![0; order.len()];
-        for (pos, &row) in order.iter().enumerate() {
-            inv[row] = pos;
-        }
-        inv
+    /// Data row -> display position (`None` if not shown).
+    pub(super) fn inverse(&self) -> Vec<Option<usize>> {
+        self.0.data_state.positions(&self.0.order.borrow(), self.row_count())
     }
 
-    /// Reorder rows for the current sort, keeping the same data rows selected.
+    /// The data row at display position `pos` (`None` for group headers
+    /// and detail text).
+    pub(super) fn row_at_pos(&self, pos: usize) -> Option<usize> {
+        self.0.data_state.row_of(pos, &self.0.order.borrow())
+    }
+
+    /// The display position of data row `row`, if shown.
+    pub(super) fn pos_of_row(&self, row: usize) -> Option<usize> {
+        let order = self.0.order.borrow();
+        let ds = &self.0.data_state;
+        if ds.is_plain() {
+            return order.iter().position(|&r| r == row);
+        }
+        (0..order.len()).find(|&p| ds.row_of(p, &order) == Some(row))
+    }
+
+    /// Reorder rows for the current sort keys (then filter, group, page:
+    /// see `table_data`; pinned rows first), keeping the same data rows
+    /// selected.
     pub(super) fn apply_sort(&self) {
-        let old = self.0.order.borrow().clone();
-        let mut order: Vec<usize> = (0..self.row_count()).collect();
-        self.sort_rows(&mut order);
-        self.pin_to_front(&mut order);
-        *self.0.order.borrow_mut() = order;
-        let inverse = self.inverse();
-        self.0.rows.sel().remap(|pos| old.get(pos).map(|&row| inverse[row]));
+        let i = &self.0;
+        let first = self.sort_keys().first().copied();
+        let arrange = |order: &mut Vec<usize>| {
+            self.sort_rows(order);
+            self.pin_to_front(order);
+        };
+        i.data_state.rebuild(&i.data.borrow(), &arrange, first, &i.order, &i.rows);
+        self.update_frozen();
+        self.page_changed();
+    }
+
+    /// The parts `table_data` works with.
+    pub(super) fn parts(&self) -> table_data::Parts<'_> {
+        table_data::Parts {
+            order: &self.0.order,
+            rows: &self.0.rows,
+            state: &self.0.data_state,
+        }
+    }
+
+    /// Where row chevrons (tree, details) start: the first shown column.
+    pub(super) fn lead_x(&self) -> f32 {
+        self.spans().first().map_or(self.0.rows.view().x, |s| s.x)
     }
 
     pub(super) fn fire_select(&self) {
@@ -314,7 +351,7 @@ impl Table {
     }
 
     pub(super) fn fire_activate(&self, pos: usize) {
-        let Some(row) = self.0.order.borrow().get(pos).copied() else {
+        let Some(row) = self.row_at_pos(pos) else {
             return;
         };
         rows::fire(&self.0.on_activate, |f| f(self, row));
@@ -370,16 +407,16 @@ impl Widget for Table {
         self.measure_gutter(text);
         {
             let data = self.0.data.borrow();
+            let ds = &self.0.data_state;
+            let sample = ds.row_count(&data).min(MEASURE_LIMIT);
             for (i, col) in self.0.columns.borrow_mut().iter_mut().enumerate() {
                 if col.width.is_some() {
                     continue;
                 }
                 let title = text.measure(&col.title, font).w + ARROW_ROOM;
-                let cells = data
-                    .iter()
-                    .take(MEASURE_LIMIT)
-                    .filter_map(|r| r.get(i))
-                    .map(|s| text.measure(s, font).w)
+                let cells = (0..sample)
+                    .filter_map(|r| ds.cell(&data, r, i))
+                    .map(|s| text.measure(&s, font).w)
                     .fold(title, f32::max);
                 col.auto = (cells + 2.0 * PAD_X).clamp(AUTO_MIN, AUTO_MAX);
             }
@@ -387,25 +424,30 @@ impl Widget for Table {
         // Column hooks: fit requested columns, extra header row for groups.
         self.apply_fits(text);
         let header_h = head_h * self.header_rows() as f32;
+        let filter_h = self.0.data_state.filter_height(row_h);
         let content_w = self.content_width() + self.gutter_w();
         let natural = Size::new(
             content_w + 2.0 * BORDER + rows::SCROLLBAR,
-            rows::natural_height(row_h, header_h + foot_h),
+            rows::natural_height(row_h, header_h + filter_h + foot_h),
         );
         let size = rows::size(constraints, self.0.width.get(), self.0.height.get(), natural);
         let r = Rect::new(origin, size);
         self.0.base.set_rect(r);
         let inner = r.inset(BORDER);
-        let body = rect(inner.x, inner.y + header_h, inner.w, inner.h - header_h - foot_h);
-        self.0.rows.layout(body, row_h, self.row_count(), content_w);
+        let top = header_h + filter_h;
+        let body = rect(inner.x, inner.y + top, inner.w, inner.h - top - foot_h);
+        let lines = self.0.order.borrow().len();
+        self.0.rows.layout(body, row_h, lines, content_w);
         // Column hook: stretch columns share the room left in the view.
         let stretched = self.stretch(content_w, self.0.rows.view().w);
         if stretched != content_w {
-            self.0.rows.layout(body, row_h, self.row_count(), stretched);
+            self.0.rows.layout(body, row_h, lines, stretched);
         }
         let view = self.0.rows.view();
         let title_y = inner.y + header_h - head_h;
         self.0.header.set(rect(inner.x, title_y, view.w, head_h.min(inner.h)));
+        let filter = rect(inner.x, inner.y + header_h, view.w, filter_h.min((inner.h - header_h).max(0.0)));
+        self.0.data_state.set_filter_rect(filter);
         self.place_footer(inner, view.w, foot_h);
         self.layout_cells(text);
         size
@@ -421,16 +463,29 @@ impl Widget for Table {
         let data = self.0.data.borrow();
         let order = self.0.order.borrow();
         let cells = self.cell_paint(focused);
+        let ds = &self.0.data_state;
+        let view = rows.view();
+        let lead_x = self.lead_x();
+        let first_col = self.spans().first().map(|s| s.col);
         self.begin_row_paint();
         // While loading, a message shows instead of the rows.
         if !self.is_loading() {
             rows.paint(canvas, input, focused, |canvas, pos, r, color| {
-                let row = &data[order[pos]];
+                // Group headers and detail text are drawn by `table_data`;
+                // data rows may start with chevrons (details, tree).
+                let (row, lead) = match ds.line(pos, &order) {
+                    Line::Row { row, depth } => {
+                        let at = rect(lead_x, r.y, r.w, r.h);
+                        (row, ds.paint_lead(canvas, row, depth, at, color))
+                    }
+                    line => return ds.paint_line(canvas, line, r, view, color),
+                };
                 for s in &shown {
-                    let Some(cell) = row.get(s.col) else { continue };
-                    let full = rect(s.x, r.y, s.w, r.h);
+                    let Some(cell) = ds.cell(&data, row, s.col) else { continue };
+                    let lead = if Some(s.col) == first_col { lead } else { 0.0 };
+                    let full = rect(s.x + lead, r.y, s.w - lead, r.h);
                     canvas.with_clip(s.clip(r.y, r.h), |canvas| {
-                        if self.paint_cell(&cells, canvas, (pos, order[pos], s.col), cell, full, s.align, color) {
+                        if self.paint_cell(&cells, canvas, (pos, row, s.col), &cell, full, s.align, color) {
                             self.note_truncated(pos, s.col);
                         }
                     });
@@ -441,6 +496,7 @@ impl Widget for Table {
         drop((data, order));
         self.paint_editor(canvas);
         self.paint_body_extras(canvas, &shown);
+        ds.paint_filter_row(canvas, &shown, focused);
 
         // The header, on top of the rows (column hook).
         self.paint_header(canvas, input, &shown);
@@ -456,13 +512,20 @@ impl Widget for Table {
         let row = rows.row_at(press).filter(|&i| rows.row_at(release) == Some(i));
         let row = row.filter(|_| !self.is_loading());
         let col = self.column_at(press).filter(|&c| self.column_at(release) == Some(c));
+        let spans = self.spans_in_view();
+        let ds = &self.0.data_state;
+        let filter = ds.filter_column_at(press, &spans).filter(|&c| ds.filter_column_at(release, &spans) == Some(c));
         let this = self.clone();
         out.push(Box::new(move || {
             this.focus();
+            this.focus_filter(filter);
             if let Some(c) = header {
                 this.press_header(c);
             } else if let Some(i) = row {
-                this.press_row(i, col, release);
+                // Group headers, detail text and chevrons: see `table_data`.
+                if !this.press_data(i, release) {
+                    this.press_row(i, col, release);
+                }
             }
         }));
     }
@@ -488,6 +551,10 @@ impl Widget for Table {
     }
 
     fn key(&self, key: &Key) -> bool {
+        // The filter row, groups, trees, details and pages: see `table_data`.
+        if let Some(handled) = self.data_key(key) {
+            return handled;
+        }
         if let Some(used) = self.cells_key(key) {
             return used;
         }
@@ -513,6 +580,7 @@ impl Widget for Table {
 
     fn blur(&self) {
         self.commit_edit();
+        self.0.data_state.blur();
     }
 
     fn focusable(&self) -> bool {

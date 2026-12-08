@@ -287,12 +287,11 @@ impl Table {
     /// The selected cells as (data row, column), row by row in display
     /// order. In row mode: every cell of the selected rows.
     pub fn selected_cells(&self) -> Vec<(usize, usize)> {
-        let order = self.0.order.borrow();
         let (positions, cols) = self.selected_block();
         positions
             .into_iter()
-            .flat_map(|p| cols.iter().map(move |&c| (p, c)))
-            .map(|(p, c)| (order[p], c))
+            .filter_map(|p| self.row_at_pos(p))
+            .flat_map(|r| cols.iter().map(move |&c| (r, c)))
             .collect()
     }
 
@@ -300,7 +299,7 @@ impl Table {
     /// the current row and the column last clicked or moved to.
     pub fn current_cell(&self) -> Option<(usize, usize)> {
         let (pos, col) = self.cursor_pos()?;
-        Some((self.0.order.borrow()[pos], col))
+        Some((self.row_at_pos(pos)?, col))
     }
 
     /// Move the cursor to (data row, column) and select that cell (that row
@@ -399,15 +398,13 @@ impl Table {
     /// order), cells separated by tabs. Tabs and newlines inside cells
     /// become spaces. What Ctrl+C passes to `on_copy`.
     pub fn copy_selection(&self) -> String {
-        let data = self.0.data.borrow();
-        let order = self.0.order.borrow();
         let (positions, cols) = self.selected_block();
         positions
             .iter()
-            .map(|&p| {
-                let row = &data[order[p]];
+            .filter_map(|&p| self.row_at_pos(p))
+            .map(|row| {
                 cols.iter()
-                    .map(|&c| tsv_field(row.get(c).map_or("", String::as_str)))
+                    .map(|&c| tsv_field(&self.cell(row, c).unwrap_or_default()))
                     .collect::<Vec<_>>()
                     .join("\t")
             })
@@ -438,7 +435,8 @@ impl Table {
         if p0 >= len {
             return false;
         }
-        let order = self.0.order.borrow().clone();
+        // Display position -> data row (None for group headers, details).
+        let order: Vec<Option<usize>> = (0..len).map(|p| self.row_at_pos(p)).collect();
         let mut edits = Vec::new();
         let mut end = (p0, i0);
         for (i, line) in text.lines().enumerate() {
@@ -451,14 +449,16 @@ impl Table {
                     break;
                 };
                 end = (end.0.max(p), end.1.max(i0 + j));
-                if let Some(v) = self.accept(c, value) {
-                    edits.push((order[p], c, v));
+                if let (Some(row), Some(v)) = (order[p], self.accept(c, value)) {
+                    edits.push((row, c, v));
                 }
             }
         }
         if self.cell_mode() {
-            self.0.cells.anchor.set(Some((order[p0], c0)));
-            self.0.cells.cursor.set(Some((order[end.0], shown[end.1])));
+            if let (Some(a), Some(b)) = (order[p0], order[end.0]) {
+                self.0.cells.anchor.set(Some((a, c0)));
+                self.0.cells.cursor.set(Some((b, shown[end.1])));
+            }
         }
         self.apply(edits)
     }
@@ -547,7 +547,7 @@ impl Table {
     /// it completes a double-click. Returns true if handled here (the
     /// table then skips its row selection and `on_activate`).
     pub(super) fn press_cell(&self, pos: usize, col: Option<usize>, at: Point, double: bool) -> bool {
-        let row = self.0.order.borrow().get(pos).copied();
+        let row = self.row_at_pos(pos);
         let editing = self.0.cells.edit.borrow().as_ref().map(|e| (e.row, e.col));
         if let Some(e) = editing {
             if row.zip(col) == Some(e) {
@@ -713,7 +713,7 @@ impl Table {
 
     /// Display position of data row `row`, if shown.
     fn pos_of(&self, row: usize) -> Option<usize> {
-        self.0.order.borrow().iter().position(|&r| r == row)
+        self.pos_of_row(row)
     }
 
     fn kind_of(&self, col: usize) -> CellKind {
@@ -813,7 +813,7 @@ impl Table {
     /// changed.
     fn move_cell(&self, pos: usize, col: usize, extend: bool) -> bool {
         let s = &self.0.cells;
-        let Some(row) = self.0.order.borrow().get(pos).copied() else {
+        let Some(row) = self.row_at_pos(pos) else {
             return false;
         };
         let before = (s.cursor.get(), s.anchor.get());
@@ -875,12 +875,14 @@ impl Table {
             }
             Key::SelectAll => {
                 let s = &self.0.cells;
-                let order = self.0.order.borrow();
+                let rows = self.display_order();
+                let (Some(&top), Some(&bottom)) = (rows.first(), rows.last()) else {
+                    return Some(true);
+                };
                 let before = (s.cursor.get(), s.anchor.get());
-                s.anchor.set(Some((order[0], first)));
-                s.cursor.set(Some((order[len - 1], last)));
+                s.anchor.set(Some((top, first)));
+                s.cursor.set(Some((bottom, last)));
                 let changed = before != (s.cursor.get(), s.anchor.get());
-                drop(order);
                 if changed {
                     self.fire_select();
                 }
@@ -912,7 +914,7 @@ impl Table {
         if !self.is_editable() || col >= self.column_count() {
             return false;
         }
-        let Some(row) = self.0.order.borrow().get(pos).copied() else {
+        let Some(row) = self.row_at_pos(pos) else {
             return false;
         };
         let old = self.cell(row, col).unwrap_or_default();
@@ -1111,12 +1113,13 @@ impl Table {
         };
         // The shown columns, in display order.
         let shown = self.shown_order();
-        let columns = self.0.columns.borrow();
-        let data = self.0.data.borrow();
-        let mut out = line(shown.iter().map(|&c| field(&columns[c].title)).collect());
-        for &r in self.0.order.borrow().iter() {
-            let row = &data[r];
-            out += &line(shown.iter().map(|&c| field(row.get(c).map_or("", String::as_str))).collect());
+        let titles: Vec<String> = {
+            let columns = self.0.columns.borrow();
+            shown.iter().map(|&c| field(&columns[c].title)).collect()
+        };
+        let mut out = line(titles);
+        for r in self.display_order() {
+            out += &line(shown.iter().map(|&c| field(&self.cell(r, c).unwrap_or_default())).collect());
         }
         out
     }

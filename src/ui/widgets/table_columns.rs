@@ -17,7 +17,7 @@ use crate::ui::theme;
 use crate::ui::widget::{Align, DragFn, Input, Widget};
 use crate::ui::widgets::menu::{Menu, MenuItem};
 use crate::ui::widgets::rows::{rect, BORDER, PAD_X};
-use crate::ui::widgets::table::{compare, SortOrder, Table, ARROW, ARROW_ROOM, MIN_COLUMN};
+use crate::ui::widgets::table::{SortOrder, Table, ARROW, ARROW_ROOM, MIN_COLUMN};
 use crate::ui::window::Window;
 
 /// How close to a header edge the pointer must be to resize the column.
@@ -613,7 +613,7 @@ impl Table {
                 let cell = |r: usize| data[r].get(col).map_or("", String::as_str);
                 let o = match f {
                     Some(f) => f(cell(a), cell(b)),
-                    None => compare(cell(a), cell(b)),
+                    None => self.0.data_state.column_type(col).compare(cell(a), cell(b)),
                 };
                 let o = if dir == SortOrder::Descending { o.reverse() } else { o };
                 if o != Ordering::Equal {

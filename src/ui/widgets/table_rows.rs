@@ -232,12 +232,9 @@ impl Table {
     pub fn footer_text(&self, col: usize) -> Option<String> {
         let footer = self.rf().footer.borrow();
         let f = footer.as_ref()?;
-        let data = self.0.data.borrow();
-        let order = self.0.order.borrow();
-        let values: Vec<&str> = order
-            .iter()
-            .map(|&r| data[r].get(col).map_or("", String::as_str))
-            .collect();
+        let cells: Vec<String> =
+            self.display_order().into_iter().map(|r| self.cell(r, col).unwrap_or_default()).collect();
+        let values: Vec<&str> = cells.iter().map(String::as_str).collect();
         f(col, &values)
     }
 
@@ -331,7 +328,7 @@ impl Table {
         if !sel.contains(pos) && sel.click(pos, Modifiers::default()) {
             self.fire_select();
         }
-        let Some(row) = self.0.order.borrow().get(pos).copied() else {
+        let Some(row) = self.row_at_pos(pos) else {
             return;
         };
         rows::fire(&self.rf().on_context, |f| f(self, row, at));
@@ -347,7 +344,18 @@ impl Table {
             order.retain(|r| !pins.contains(r));
             order.splice(0..0, shown.iter().copied());
         }
-        self.0.rows.set_frozen(shown.len());
+    }
+
+    /// After a rebuild: the pinned rows leading the display stay put while
+    /// scrolling. Only with plain rows (no groups, tree rows or details).
+    pub(super) fn update_frozen(&self) {
+        let pins = self.rf().pinned.borrow();
+        let n = if pins.is_empty() || !self.0.data_state.is_plain() {
+            0
+        } else {
+            self.0.order.borrow().iter().take_while(|r| pins.contains(r)).count()
+        };
+        self.0.rows.set_frozen(n);
     }
 
     pub(super) fn clear_pins(&self) {
@@ -515,7 +523,7 @@ impl Table {
             .cell_at(at)
             .filter(|cell| self.rf().truncated.borrow().contains(cell))
             .and_then(|(pos, col)| {
-                let row = *self.0.order.borrow().get(pos)?;
+                let row = self.row_at_pos(pos)?;
                 self.cell(row, col)
             });
         let base = &self.0.base;
@@ -540,7 +548,8 @@ impl Table {
     /// would (a drag is not also a click).
     pub(super) fn reorder_drag_start(&self, at: Point) -> Option<DragFn> {
         let m = modifiers::current();
-        if !self.rf().reorder.get() || !self.sort_keys().is_empty() || self.is_loading() || m.shift || m.command() {
+        // Not while sorted, or with groups, tree rows or details showing.
+        if !self.rf().reorder.get() || !self.sort_keys().is_empty() || !self.0.data_state.is_plain() || self.is_loading() || m.shift || m.command() {
             return None;
         }
         let rows = self.0.rows.clone();
@@ -571,9 +580,8 @@ impl Table {
     /// Move the row shown at `from` to where `to` is shown.
     fn move_display(&self, from: usize, to: usize) {
         let (a, b) = {
-            let order = self.0.order.borrow();
-            match (order.get(from), order.get(to)) {
-                (Some(&a), Some(&b)) => (a, b),
+            match (self.row_at_pos(from), self.row_at_pos(to)) {
+                (Some(a), Some(b)) => (a, b),
                 _ => return,
             }
         };
@@ -612,16 +620,11 @@ impl Table {
         let cursor = self.0.rows.sel().cursor().map_or(len - 1, |c| c.min(len - 1));
         let start = if self.0.rows.sel().cursor().is_none() { 0 } else { (cursor + skip) % len };
         let col = self.jump_column();
-        let found = {
-            let data = self.0.data.borrow();
-            let order = self.0.order.borrow();
-            (0..len).map(|k| (start + k) % len).find(|&pos| {
-                order
-                    .get(pos)
-                    .and_then(|&r| data[r].get(col))
-                    .is_some_and(|cell| cell.to_lowercase().starts_with(&needle))
-            })
-        };
+        let found = (0..len).map(|k| (start + k) % len).find(|&pos| {
+            self.row_at_pos(pos)
+                .and_then(|r| self.cell(r, col))
+                .is_some_and(|cell| cell.to_lowercase().starts_with(&needle))
+        });
         if let Some(pos) = found {
             self.0.rows.reveal(pos);
             if self.0.rows.sel().move_to(pos, false) {
