@@ -653,3 +653,112 @@ mod tests {
         assert_eq!(activated.get(), Some(2));
     }
 }
+
+/// Features from different table modules working together.
+#[cfg(test)]
+mod combined_tests {
+    use crate::prelude::*;
+
+    fn table() -> Table {
+        Table::new(["Name", "Team", "Score"]).rows([
+            ["ana", "red", "10"],
+            ["bo", "blue", "9"],
+            ["cy", "red", "100"],
+            ["di", "blue", "1.5"],
+        ])
+    }
+
+    fn lay_out_and_paint(t: &Table, text: &Text) {
+        let mut buf = vec![0u32; 500 * 300];
+        t.layout(text, Point::ZERO, Constraints::loose(Size::new(500.0, 300.0)));
+        let mut canvas = Canvas::new(&mut buf, 500, 300, 1.0, text);
+        t.paint(&mut canvas, &Input::default());
+    }
+
+    #[test]
+    fn sort_keys_column_types_filter_and_pins() {
+        let t = table().column_type(2, ColumnType::Number);
+        t.set_sort_keys([(1, SortOrder::Ascending), (2, SortOrder::Descending)]);
+        assert_eq!(t.display_order(), vec![1, 3, 2, 0]);
+        t.pin_row(0, true);
+        assert_eq!(t.display_order(), vec![0, 1, 3, 2]);
+        t.set_search("blue");
+        assert_eq!(t.display_order(), vec![1, 3]);
+    }
+
+    #[test]
+    fn copy_and_export_follow_hidden_and_moved_columns() {
+        let t = table();
+        t.set_column_visible(1, false);
+        t.set_column_order([2, 0, 1]);
+        t.set_selected_rows([0]);
+        assert_eq!(t.copy_selection(), "10\tana");
+        assert!(t.to_csv().starts_with("Score,Name\n10,ana\n"));
+    }
+
+    #[test]
+    fn cell_navigation_walks_shown_columns() {
+        let t = table().selection_unit(SelectionUnit::Cell);
+        t.set_column_order([2, 0, 1]);
+        t.set_column_visible(0, false);
+        t.set_current_cell(0, 2);
+        t.key(&Key::Right);
+        assert_eq!(t.current_cell(), Some((0, 1)));
+        t.key(&Key::Home);
+        assert_eq!(t.current_cell(), Some((0, 2)));
+    }
+
+    #[test]
+    fn grouping_with_cells_footer_and_paint() {
+        let Ok(text) = Text::load_default() else { return };
+        let t = table()
+            .group_by(Some(1))
+            .editable(true)
+            .row_numbers(true)
+            .striped(true)
+            .grid_lines(GridLines::Both)
+            .frozen_columns(1)
+            .footer(|col, values| (col == 2).then(|| Table::sum(col, values)).flatten());
+        lay_out_and_paint(&t, &text);
+        // Group headers are not data rows.
+        assert_eq!(t.display_order().len(), 4);
+        assert_eq!(t.footer_text(2).as_deref(), Some("120.5"));
+        assert!(t.edit_cell(0, 0));
+        t.key(&Key::Text("x".into()));
+        t.key(&Key::Enter);
+        assert_eq!(t.cell(0, 0).as_deref(), Some("anax"));
+        lay_out_and_paint(&t, &text);
+    }
+
+    #[test]
+    fn moving_rows_keeps_cell_state_on_the_same_rows() {
+        let t = table().editable(true);
+        assert!(t.edit_cell(2, 0));
+        t.key(&Key::Text("z".into()));
+        t.key(&Key::Enter);
+        t.move_row(2, 0);
+        assert_eq!(t.cell(0, 0).as_deref(), Some("cyz"));
+        assert!(t.undo());
+        assert_eq!(t.cell(0, 0).as_deref(), Some("cy"));
+    }
+
+    struct Big;
+    impl TableSource for Big {
+        fn row_count(&self) -> usize {
+            1_000_000
+        }
+        fn cell(&self, row: usize, col: usize) -> String {
+            format!("{row}:{col}")
+        }
+    }
+
+    #[test]
+    fn source_tables_paint_with_column_and_row_features() {
+        let Ok(text) = Text::load_default() else { return };
+        let t = Table::with_source(["A", "B"], Big).row_numbers(true).frozen_columns(1).striped(true);
+        t.set_column_order([1, 0]);
+        lay_out_and_paint(&t, &text);
+        t.set_selected_rows([5]);
+        assert_eq!(t.copy_selection(), "5:1\t5:0");
+    }
+}
