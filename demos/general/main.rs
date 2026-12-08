@@ -1,5 +1,6 @@
 use limitless_ui::prelude::*;
 
+mod apps_pages;
 mod buttons_pages;
 mod chart_pages;
 mod overlay_pages;
@@ -226,6 +227,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     windows.add(&example_button("Power Window", POWER_WINDOWS, &preview, &code, &picked).with_icon(Icon::Layout));
     menu.add_section("Windows", &windows);
     menu.set_icon(&windows, Some(Icon::Window));
+    let apps = Stack::vertical().content_width(Sizing::Fill);
+    apps.add(&example_button("Calculator", apps_pages::CALCULATOR, &preview, &code, &picked).with_icon(Icon::Hash));
+    menu.add_section("Full Apps", &apps);
+    menu.set_icon(&apps, Some(Icon::Star));
 
     // Bottom bar (docked first, so it spans the full width): UI scale,
     // at its right end.
