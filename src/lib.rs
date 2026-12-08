@@ -38,11 +38,13 @@ pub mod prelude {
     };
     pub use crate::ui::modifiers::{self, Modifiers};
     pub use crate::ui::widgets::{
-        Accordion, Alert, AlertKind, AutoComplete, Axis, Badge, BadgeKind, Button, Calendar, Candle, Chart, CheckBox, ComboBox, Dialog, Dock, DockPanel, Flow,
-        Grid, IconPosition, Image, ImageFit, Label, ListView, Loader, LoaderKind, Menu, MenuItem, NumberBox, Panel,
-        ProgressBar, RadioGroup, Rating, ScrollView, SelectionMode, Separator, Series, Slider, SortOrder,
-        Stack, Switch, SwitchSide, TabPanel, Table, TextArea, TextBox, Toast, ToastKind, ToastPosition, Tooltip,
-        TreeId, TreeItem, TreeView, Date, DatePicker, Weekday,
+        Accordion, Alert, AlertKind, AutoComplete, Axis, Badge, BadgeKind, Button, Calendar, Candle,
+        CellKind, CellStyle, Chart, CheckBox, ColumnType, ComboBox, Dialog, Dock, DockPanel, Flow,
+        GridLines, Grid, IconPosition, Image, ImageFit, Label, ListView, Loader, LoaderKind, Menu,
+        MenuItem, NumberBox, Panel, ProgressBar, RadioGroup, Rating, ScrollView, SelectionMode,
+        SelectionUnit, Separator, Series, Slider, SortOrder, Stack, Switch, SwitchSide, TabPanel,
+        Table, TableLayout, TableSource, TextArea, TextBox, Toast, ToastKind, ToastPosition,
+        Tooltip, TreeId, TreeItem, TreeView, Date, DatePicker, Weekday,
     };
     pub use crate::ui::power_window::{LeftMenu, PowerWindow};
     pub use crate::ui::window::{run, show, Window, WindowIcon, WindowRef};

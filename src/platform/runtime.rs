@@ -605,7 +605,7 @@ fn to_os_icon(icon: &WindowIcon) -> Option<winit::window::Icon> {
 }
 
 /// Turn a winit key press into our `Key`. `None` for keys we ignore,
-/// including shortcuts (Ctrl/Alt/Super held) other than Ctrl+A.
+/// including shortcuts (Ctrl/Alt/Super held) other than Ctrl+A/C.
 fn to_key(event: &KeyEvent, modifiers: ModifiersState) -> Option<Key> {
     if let OsKey::Named(named) = &event.logical_key {
         let key = match named {
@@ -631,8 +631,13 @@ fn to_key(event: &KeyEvent, modifiers: ModifiersState) -> Option<Key> {
     let command = modifiers.control_key() || modifiers.super_key();
     if command && !modifiers.alt_key() {
         if let OsKey::Character(c) = &event.logical_key {
-            if c.eq_ignore_ascii_case("a") {
-                return Some(Key::SelectAll);
+            let shortcut = match c.to_ascii_lowercase().as_str() {
+                "a" => Some(Key::SelectAll),
+                "c" => Some(Key::Copy),
+                _ => None,
+            };
+            if shortcut.is_some() {
+                return shortcut;
             }
         }
     }

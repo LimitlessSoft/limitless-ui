@@ -12,18 +12,22 @@ use crate::ui::widget::{
 };
 use crate::ui::widgets::editor::Editor;
 use crate::ui::widgets::rows::{self, rect, Rows, SelectionMode, BORDER, PAD_X, PAD_Y};
+use crate::ui::widgets::table_cells::CellState;
+use crate::ui::widgets::table_columns::ColumnState;
+use crate::ui::widgets::table_data::{self, Line};
+use crate::ui::widgets::table_rows::RowFeatures;
 
-/// How close to a header edge the pointer must be to resize the column.
-const EDGE_GRAB: f32 = 4.0;
-const MIN_COLUMN: f32 = 24.0;
+pub use crate::ui::widgets::table_columns::TableLayout;
+
+pub(super) const MIN_COLUMN: f32 = 24.0;
 /// Bounds for a column's automatic width.
 const AUTO_MIN: f32 = 60.0;
 const AUTO_MAX: f32 = 400.0;
 /// Rows measured for automatic column widths.
 const MEASURE_LIMIT: usize = 200;
 /// Size of the sort arrow, and the room it takes beside the title.
-const ARROW: f32 = 8.0;
-const ARROW_ROOM: f32 = ARROW + 6.0;
+pub(super) const ARROW: f32 = 8.0;
+pub(super) const ARROW_ROOM: f32 = ARROW + 6.0;
 
 type SelectFn = Box<dyn FnMut(&Table)>;
 type ActivateFn = Box<dyn FnMut(&Table, usize)>;
@@ -48,14 +52,18 @@ pub enum SortOrder {
 /// ```
 ///
 /// Click a header to sort by that column (again to reverse); numbers sort
-/// as numbers. Drag a header's right edge to resize the column. Rows are
+/// as numbers. Shift+click adds further sort keys. Drag a header's right
+/// edge to resize the column (double-click it to fit the content), drag a
+/// header to move the column, right-click the header to show or hide
+/// columns. Rows are
 /// selected like in a `ListView` (Ctrl/Shift with
 /// `SelectionMode::Multiple`, arrows, Enter or double-click to activate).
 /// Shift+wheel or the bottom scrollbar scrolls sideways when the columns
 /// are wider than the table.
 ///
 /// Row indices in the API (`selected_rows`, `on_activate`, ...) are
-/// positions in the data as added, whatever the current sort.
+/// positions in the data as added, whatever the current sort. Likewise
+/// column indices are data columns, whatever order they are shown in.
 ///
 /// With `editable(true)` cells can be changed in place:
 ///
@@ -79,50 +87,58 @@ pub enum SortOrder {
 ///
 /// Cloning gives another handle to the same table, not a copy.
 #[derive(Clone)]
-pub struct Table(Rc<Inner>);
+pub struct Table(pub(super) Rc<Inner>);
 
-struct Column {
-    title: String,
+pub(super) struct Column {
+    pub(super) title: String,
     /// Whether its cells can be edited when the table is editable.
     editable: bool,
     /// Set by the user or by dragging; otherwise `auto` is used.
-    width: Option<f32>,
+    pub(super) width: Option<f32>,
     auto: f32,
 }
 
 impl Column {
-    fn width(&self) -> f32 {
+    pub(super) fn width(&self) -> f32 {
         self.width.unwrap_or(self.auto)
     }
 }
 
-struct Inner {
-    base: WidgetBase,
-    columns: RefCell<Vec<Column>>,
-    data: RefCell<Vec<Vec<String>>>,
+pub(super) struct Inner {
+    pub(super) base: WidgetBase,
+    pub(super) columns: RefCell<Vec<Column>>,
+    pub(super) data: RefCell<Vec<Vec<String>>>,
     /// Display position -> data row.
-    order: RefCell<Vec<usize>>,
-    sort: Cell<Option<(usize, SortOrder)>>,
-    sortable: Cell<bool>,
+    pub(super) order: RefCell<Vec<usize>>,
+    pub(super) sortable: Cell<bool>,
     /// Selection positions are display positions.
-    rows: Rows,
-    header: Cell<Rect>,
+    pub(super) rows: Rows,
+    /// The column titles row.
+    pub(super) header: Cell<Rect>,
+    /// Column visibility, order, sort keys, ... (see `table_columns`).
+    pub(super) colx: ColumnState,
     width: Cell<Sizing>,
     height: Cell<Sizing>,
     on_select: RefCell<Option<SelectFn>>,
     on_activate: RefCell<Option<ActivateFn>>,
+    /// Stripes, grid lines, pinned rows, footer... (see `table_rows`).
+    pub(super) row_features: RowFeatures,
+    /// Cell cursor and selection, copying, renderers: see `table_cells`.
+    pub(super) cells: CellState,
     editable: Cell<bool>,
-    /// The current column: where Enter or typing starts editing.
+    /// The current column in row mode: where Enter or typing starts editing.
     col: Cell<usize>,
     /// The cell being edited: (data row, column).
-    editing: Cell<Option<(usize, usize)>>,
+    pub(super) editing: Cell<Option<(usize, usize)>>,
     editor: Editor,
     on_edit: RefCell<Option<EditFn>>,
+    /// Filtering, grouping, trees, details, paging, sources: see `table_data`.
+    pub(super) data_state: table_data::State,
 }
 
 impl Table {
     pub fn new<S: Into<String>>(columns: impl IntoIterator<Item = S>) -> Self {
-        let columns = columns
+        let columns: Vec<Column> = columns
             .into_iter()
             .map(|s| Column {
                 title: s.into(),
@@ -131,19 +147,22 @@ impl Table {
                 auto: AUTO_MIN,
             })
             .collect();
-        Table(Rc::new(Inner {
+        let colx = ColumnState::new(columns.len());
+        let table = Table(Rc::new(Inner {
             base: WidgetBase::default(),
             columns: RefCell::new(columns),
             data: RefCell::new(Vec::new()),
             order: RefCell::new(Vec::new()),
-            sort: Cell::new(None),
             sortable: Cell::new(true),
             rows: Rows::default(),
             header: Cell::new(Rect::default()),
+            colx,
             width: Cell::new(Sizing::Fill),
             height: Cell::new(Sizing::Fill),
             on_select: RefCell::new(None),
             on_activate: RefCell::new(None),
+            row_features: RowFeatures::default(),
+            cells: CellState::default(),
             editable: Cell::new(false),
             col: Cell::new(0),
             editing: Cell::new(None),
@@ -153,7 +172,10 @@ impl Table {
                 editor
             },
             on_edit: RefCell::new(None),
-        }))
+            data_state: table_data::State::default(),
+        }));
+        table.install_header_menu();
+        table
     }
 
     /// Start with these rows (see `set_rows`).
@@ -215,26 +237,28 @@ impl Table {
         }
     }
 
-    /// Each column's current width.
+    /// Each data column's current width (hidden ones too).
     pub fn column_widths(&self) -> Vec<f32> {
-        self.0.columns.borrow().iter().map(Column::width).collect()
+        (0..self.column_count()).map(|c| self.width_of(c)).collect()
     }
 
     pub fn column_count(&self) -> usize {
         self.0.columns.borrow().len()
     }
 
+    /// How many data rows there are (from the source, if it has one).
     pub fn row_count(&self) -> usize {
-        self.0.data.borrow().len()
+        self.0.data_state.row_count(&self.0.data.borrow())
     }
 
     /// Row `row`'s cells, in data order.
     pub fn row(&self, row: usize) -> Option<Vec<String>> {
-        self.0.data.borrow().get(row).cloned()
+        self.0.data_state.row(&self.0.data.borrow(), row, self.column_count())
     }
 
     pub fn cell(&self, row: usize, col: usize) -> Option<String> {
-        self.0.data.borrow().get(row)?.get(col).cloned()
+        let data = self.0.data.borrow();
+        self.0.data_state.cell(&data, row, col).map(|c| c.into_owned())
     }
 
     /// Turn cell editing on or off. Turning it off keeps an edit in progress.
@@ -249,8 +273,9 @@ impl Table {
         self.0.editable.get()
     }
 
-    /// Change one cell's text (re-sorting if sorted by its column). Does
-    /// not call `on_edit`. Adds blank cells if the row is short.
+    /// Change one cell's text (re-sorting and re-filtering). Does not call
+    /// `on_edit`. Adds blank cells if the row is short. Does nothing for a
+    /// table made `with_source`.
     pub fn set_cell(&self, row: usize, col: usize, text: impl Into<String>) {
         {
             let mut data = self.0.data.borrow_mut();
@@ -260,21 +285,19 @@ impl Table {
             }
             cells[col] = text.into();
         }
-        if matches!(self.0.sort.get(), Some((c, _)) if c == col) {
-            self.apply_sort();
-        }
+        self.apply_sort();
     }
 
     /// Start editing a cell, as if the user had double-clicked it. Does
-    /// nothing if the table or column is not editable. The table must have
-    /// focus for typing to reach it (see `focus`).
+    /// nothing if the table or column is not editable, or the row is not
+    /// shown. The table must have focus for typing to reach it (see `focus`).
     pub fn edit_cell(&self, row: usize, col: usize) {
         self.commit_edit();
         if !self.can_edit(col) || row >= self.row_count() {
             return;
         }
+        let Some(pos) = self.pos_of_row(row) else { return };
         self.0.col.set(col);
-        let pos = self.inverse()[row];
         self.0.rows.reveal(pos);
         self.0.editor.set_text(self.cell(row, col).unwrap_or_default());
         self.0.editor.caret_to_end();
@@ -322,10 +345,12 @@ impl Table {
             .into_iter()
             .map(|r| r.into_iter().map(Into::into).collect())
             .collect();
-        self.0.editing.set(None);
         *self.0.order.borrow_mut() = (0..self.row_count()).collect();
+        self.clear_pins();
         self.0.rows.sel().clear();
         self.0.rows.set_len(self.row_count());
+        self.reset_cells();
+        self.0.editing.set(None);
         self.apply_sort();
     }
 
@@ -339,48 +364,48 @@ impl Table {
         self.apply_sort();
     }
 
-    /// Sort by column `col`.
+    /// Sort by column `col` alone.
     pub fn sort_by(&self, col: usize, order: SortOrder) {
         if col < self.column_count() {
-            self.0.sort.set(Some((col, order)));
-            self.apply_sort();
+            self.set_sort_keys([(col, order)]);
         }
     }
 
-    /// The column sorted by and its order, if any.
+    /// The column sorted by first and its order, if any (see `sort_keys`).
     pub fn sort_order(&self) -> Option<(usize, SortOrder)> {
-        self.0.sort.get()
+        self.sort_keys().first().copied()
     }
 
     /// Back to the order rows were added in.
     pub fn clear_sort(&self) {
-        self.0.sort.set(None);
-        self.apply_sort();
+        self.set_sort_keys([]);
     }
 
-    /// The data rows in the order shown.
+    /// The data rows in the order shown (on this page, not inside closed
+    /// groups or tree rows; group headers and detail text left out).
     pub fn display_order(&self) -> Vec<usize> {
-        self.0.order.borrow().clone()
+        self.0.data_state.display_rows(&self.0.order.borrow())
     }
 
     /// The selected data rows, in display order.
     pub fn selected_rows(&self) -> Vec<usize> {
         let order = self.0.order.borrow();
-        self.0.rows.sel().indices().iter().map(|&i| order[i]).collect()
+        let indices = self.0.rows.sel().indices();
+        indices.iter().filter_map(|&i| self.0.data_state.row_of(i, &order)).collect()
     }
 
     /// The data row last clicked or moved to, if it is selected.
     pub fn current_row(&self) -> Option<usize> {
         let sel = self.0.rows.sel();
         let i = sel.cursor().filter(|&i| sel.contains(i))?;
-        self.0.order.borrow().get(i).copied()
+        self.0.data_state.row_of(i, &self.0.order.borrow())
     }
 
     /// Select these data rows and scroll the first shown into view. Does
     /// not call `on_select`.
     pub fn set_selected_rows(&self, rows: impl IntoIterator<Item = usize>) {
         let inverse = self.inverse();
-        let positions: Vec<usize> = rows.into_iter().filter_map(|r| inverse.get(r).copied()).collect();
+        let positions: Vec<usize> = rows.into_iter().filter_map(|r| inverse.get(r).copied().flatten()).collect();
         self.0.rows.sel().select(positions);
         if let Some(i) = self.0.rows.sel().cursor() {
             self.0.rows.reveal(i);
@@ -401,51 +426,74 @@ impl Table {
         *self.0.on_activate.borrow_mut() = Some(Box::new(f));
     }
 
-    /// Data row -> display position.
-    fn inverse(&self) -> Vec<usize> {
+    /// Data row -> display position (`None` if not shown).
+    pub(super) fn inverse(&self) -> Vec<Option<usize>> {
+        self.0.data_state.positions(&self.0.order.borrow(), self.row_count())
+    }
+
+    /// The data row at display position `pos` (`None` for group headers
+    /// and detail text).
+    pub(super) fn row_at_pos(&self, pos: usize) -> Option<usize> {
+        self.0.data_state.row_of(pos, &self.0.order.borrow())
+    }
+
+    /// The display position of data row `row`, if shown.
+    pub(super) fn pos_of_row(&self, row: usize) -> Option<usize> {
         let order = self.0.order.borrow();
-        let mut inv = vec![0; order.len()];
-        for (pos, &row) in order.iter().enumerate() {
-            inv[row] = pos;
+        let ds = &self.0.data_state;
+        if ds.is_plain() {
+            return order.iter().position(|&r| r == row);
         }
-        inv
+        (0..order.len()).find(|&p| ds.row_of(p, &order) == Some(row))
     }
 
-    /// Reorder rows for the current sort, keeping the same data rows selected.
-    fn apply_sort(&self) {
-        let old = self.0.order.borrow().clone();
-        let mut order: Vec<usize> = (0..self.row_count()).collect();
-        if let Some((col, dir)) = self.0.sort.get() {
-            let data = self.0.data.borrow();
-            let cell = |r: usize| data[r].get(col).map_or("", String::as_str);
-            order.sort_by(|&a, &b| {
-                let o = compare(cell(a), cell(b));
-                if dir == SortOrder::Descending {
-                    o.reverse()
-                } else {
-                    o
-                }
-            });
-        }
-        *self.0.order.borrow_mut() = order;
-        let inverse = self.inverse();
-        self.0.rows.sel().remap(|pos| old.get(pos).map(|&row| inverse[row]));
+    /// Reorder rows for the current sort keys (then filter, group, page:
+    /// see `table_data`; pinned rows first), keeping the same data rows
+    /// selected.
+    pub(super) fn apply_sort(&self) {
+        let i = &self.0;
+        let first = self.sort_keys().first().copied();
+        let arrange = |order: &mut Vec<usize>| {
+            self.sort_rows(order);
+            self.pin_to_front(order);
+        };
+        i.data_state.rebuild(&i.data.borrow(), &arrange, first, &i.order, &i.rows);
+        self.update_frozen();
+        self.page_changed();
     }
 
-    fn fire_select(&self) {
+    /// The parts `table_data` works with.
+    pub(super) fn parts(&self) -> table_data::Parts<'_> {
+        table_data::Parts {
+            order: &self.0.order,
+            rows: &self.0.rows,
+            state: &self.0.data_state,
+        }
+    }
+
+    /// Where row chevrons (tree, details) start: the first shown column.
+    pub(super) fn lead_x(&self) -> f32 {
+        self.spans().first().map_or(self.0.rows.view().x, |s| s.x)
+    }
+
+    pub(super) fn fire_select(&self) {
         rows::fire(&self.0.on_select, |f| f(self));
     }
 
-    fn fire_activate(&self, pos: usize) {
-        let Some(row) = self.0.order.borrow().get(pos).copied() else {
+    pub(super) fn fire_activate(&self, pos: usize) {
+        let Some(row) = self.row_at_pos(pos) else {
             return;
         };
         rows::fire(&self.0.on_activate, |f| f(self, row));
     }
 
-    fn press_row(&self, pos: usize, col: Option<usize>) {
+    pub(super) fn press_row(&self, pos: usize, col: Option<usize>) {
         let rows = &self.0.rows;
         let double = rows.double_click(pos);
+        // Cell mode: see `table_cells`.
+        if self.press_cell(pos, col, double) {
+            return;
+        }
         if let Some(c) = col {
             self.0.col.set(c);
         }
@@ -453,46 +501,43 @@ impl Table {
             self.fire_select();
         }
         if double {
-            match col.filter(|&c| self.can_edit(c)) {
-                Some(c) => self.edit_cell(self.0.order.borrow()[pos], c),
+            match col.filter(|&c| self.can_edit(c)).zip(self.row_at_pos(pos)) {
+                Some((c, row)) => self.edit_cell(row, c),
                 None => self.fire_activate(pos),
             }
         }
     }
 
-    fn can_edit(&self, col: usize) -> bool {
+    pub(super) fn can_edit(&self, col: usize) -> bool {
         self.0.editable.get() && self.0.columns.borrow().get(col).is_some_and(|c| c.editable)
     }
 
     /// The next (`dir` 1) or previous (-1) editable cell after `(pos, col)`,
-    /// in display order, moving across then down. Returns (position, column).
+    /// in display order, moving across the shown columns then down (over
+    /// data rows only). Returns (position, column).
     fn next_editable(&self, pos: usize, col: usize, dir: isize) -> Option<(usize, usize)> {
-        let cols = self.column_count() as isize;
-        let total = self.row_count() as isize * cols;
-        let mut at = pos as isize * cols + col as isize;
+        let shown = self.shown_order();
+        let cols = shown.len() as isize;
+        let i = shown.iter().position(|&c| c == col)? as isize;
+        let total = self.0.order.borrow().len() as isize * cols;
+        let mut at = pos as isize * cols + i;
         loop {
             at += dir;
             if at < 0 || at >= total {
                 return None;
             }
-            let c = (at % cols) as usize;
-            if self.can_edit(c) {
-                return Some(((at / cols) as usize, c));
+            let (p, c) = ((at / cols) as usize, shown[(at % cols) as usize]);
+            if self.can_edit(c) && self.row_at_pos(p).is_some() {
+                return Some((p, c));
             }
         }
     }
 
-    /// Where the cell at display position `pos`, column `col` is drawn.
-    fn cell_rect(&self, pos: usize, col: usize) -> Option<Rect> {
-        let edges = self.edges();
-        let r = self.0.rows.row_rect(pos);
-        Some(rect(edges[col], r.y, edges.get(col + 1)? - edges[col], r.h))
-    }
-
-    /// The column under `x`, in the rows.
-    fn column_at(&self, x: f32) -> Option<usize> {
-        let edges = self.edges();
-        (0..edges.len() - 1).find(|&i| x >= edges[i] && x < edges[i + 1])
+    /// The current column in row mode, among the shown ones.
+    fn current_col(&self) -> Option<usize> {
+        let shown = self.shown_order();
+        let col = self.0.col.get();
+        shown.contains(&col).then_some(col).or(shown.first().copied())
     }
 
     /// Keys while a cell is being edited.
@@ -503,13 +548,17 @@ impl Table {
             Key::Tab => {
                 let Some((row, col)) = self.0.editing.get() else { return false };
                 self.commit_edit();
-                let pos = self.inverse()[row];
+                let Some(pos) = self.pos_of_row(row) else { return true };
                 let dir = if modifiers::current().shift { -1 } else { 1 };
                 if let Some((p, c)) = self.next_editable(pos, col, dir) {
-                    if self.0.rows.sel().move_to(p, false) {
+                    if self.cell_mode() {
+                        self.set_current_cell(self.row_at_pos(p).unwrap_or(row), c);
+                    } else if self.0.rows.sel().move_to(p, false) {
                         self.fire_select();
                     }
-                    self.edit_cell(self.0.order.borrow()[p], c);
+                    if let Some(r) = self.row_at_pos(p) {
+                        self.edit_cell(r, c);
+                    }
                 }
             }
             Key::Up | Key::Down | Key::PageUp | Key::PageDown => {
@@ -524,16 +573,31 @@ impl Table {
     }
 
     /// Keys for an editable table that is not editing yet: Left/Right pick
-    /// the column, Enter or typing starts editing. `None` if not one of those.
+    /// the column (row mode), Enter or typing starts editing. `None` if not
+    /// one of those.
     fn cell_key(&self, key: &Key) -> Option<bool> {
-        let cols = self.column_count();
-        let col = self.0.col.get().min(cols.saturating_sub(1));
+        // The cell keys would edit: the current cell (cell mode), or the
+        // current row's current column.
+        let target = || {
+            if self.cell_mode() {
+                self.current_cell()
+            } else {
+                Some((self.current_row()?, self.current_col()?))
+            }
+        };
         match key {
-            Key::Left => self.0.col.set(col.saturating_sub(1)),
-            Key::Right => self.0.col.set((col + 1).min(cols.saturating_sub(1))),
-            Key::Enter if self.can_edit(col) => self.edit_cell(self.current_row()?, col),
-            Key::Text(_) if self.can_edit(col) => {
-                let row = self.current_row()?;
+            Key::Left | Key::Right if !self.cell_mode() => {
+                let shown = self.shown_order();
+                let i = shown.iter().position(|&c| Some(c) == self.current_col())?;
+                let i = if matches!(key, Key::Left) { i.saturating_sub(1) } else { (i + 1).min(shown.len() - 1) };
+                self.0.col.set(shown[i]);
+            }
+            Key::Enter => {
+                let (row, col) = target().filter(|&(_, c)| self.can_edit(c))?;
+                self.edit_cell(row, col);
+            }
+            Key::Text(_) => {
+                let (row, col) = target().filter(|&(_, c)| self.can_edit(c))?;
                 self.edit_cell(row, col);
                 self.0.editor.set_text(String::new());
                 self.0.editor.key(key);
@@ -544,52 +608,22 @@ impl Table {
     }
 
     /// The header was clicked on column `col`: sort by it, or reverse.
-    fn press_header(&self, col: usize) {
+    /// With Shift, add it as a further sort key.
+    pub(super) fn press_header(&self, col: usize) {
         if !self.0.sortable.get() {
             return;
         }
-        let order = match self.0.sort.get() {
-            Some((c, SortOrder::Ascending)) if c == col => SortOrder::Descending,
-            _ => SortOrder::Ascending,
-        };
-        self.sort_by(col, order);
+        self.sort_click(col, modifiers::current().shift);
     }
 
-    /// Left edge of each column on screen, plus the right edge of the last.
-    fn edges(&self) -> Vec<f32> {
-        let mut x = self.0.header.get().x - self.0.rows.scroll_x();
-        let mut edges = vec![x];
-        for c in self.0.columns.borrow().iter() {
-            x += c.width();
-            edges.push(x);
-        }
-        edges
-    }
-
-    /// The column whose right edge is under `at` in the header.
-    fn edge_at(&self, at: Point) -> Option<usize> {
-        if !self.0.header.get().contains(at) {
-            return None;
-        }
-        let edges = self.edges();
-        (1..edges.len())
-            .rev()
-            .find(|&i| (at.x - edges[i]).abs() <= EDGE_GRAB)
-            .map(|i| i - 1)
-    }
-
-    /// The column under `at` in the header.
-    fn header_column_at(&self, at: Point) -> Option<usize> {
-        if !self.0.header.get().contains(at) {
-            return None;
-        }
-        let edges = self.edges();
-        (0..edges.len() - 1).find(|&i| at.x >= edges[i] && at.x < edges[i + 1])
+    /// The data column under `at` in the rows (by x only).
+    pub(super) fn column_at(&self, at: Point) -> Option<usize> {
+        self.spans_in_view().into_iter().find(|s| at.x >= s.left && at.x < s.x + s.w).map(|s| s.col)
     }
 }
 
 /// Numbers compare as numbers, anything else as case-insensitive text.
-fn compare(a: &str, b: &str) -> Ordering {
+pub(super) fn compare(a: &str, b: &str) -> Ordering {
     match (a.trim().parse::<f64>(), b.trim().parse::<f64>()) {
         (Ok(x), Ok(y)) => x.partial_cmp(&y).unwrap_or(Ordering::Equal),
         _ => a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| a.cmp(b)),
@@ -603,39 +637,59 @@ impl Widget for Table {
 
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {
         let font = theme::current().font_size;
-        let row_h = rows::row_height(text);
+        let head_h = rows::row_height(text);
+        let row_h = self.body_row_height(head_h);
+        let foot_h = self.footer_height(row_h);
+        self.measure_gutter(text);
         {
             let data = self.0.data.borrow();
+            let ds = &self.0.data_state;
+            let sample = ds.row_count(&data).min(MEASURE_LIMIT);
             for (i, col) in self.0.columns.borrow_mut().iter_mut().enumerate() {
                 if col.width.is_some() {
                     continue;
                 }
                 let title = text.measure(&col.title, font).w + ARROW_ROOM;
-                let cells = data
-                    .iter()
-                    .take(MEASURE_LIMIT)
-                    .filter_map(|r| r.get(i))
-                    .map(|s| text.measure(s, font).w)
+                let cells = (0..sample)
+                    .filter_map(|r| ds.cell(&data, r, i))
+                    .map(|s| text.measure(&s, font).w)
                     .fold(title, f32::max);
                 col.auto = (cells + 2.0 * PAD_X).clamp(AUTO_MIN, AUTO_MAX);
             }
         }
-        let content_w: f32 = self.column_widths().iter().sum();
+        // Column hooks: fit requested columns, extra header row for groups.
+        self.apply_fits(text);
+        let header_h = head_h * self.header_rows() as f32;
+        let filter_h = self.0.data_state.filter_height(row_h);
+        let content_w = self.content_width() + self.gutter_w();
         let natural = Size::new(
             content_w + 2.0 * BORDER + rows::SCROLLBAR,
-            rows::natural_height(row_h, row_h),
+            rows::natural_height(row_h, header_h + filter_h + foot_h),
         );
         let size = rows::size(constraints, self.0.width.get(), self.0.height.get(), natural);
         let r = Rect::new(origin, size);
         self.0.base.set_rect(r);
         let inner = r.inset(BORDER);
-        let body = rect(inner.x, inner.y + row_h, inner.w, inner.h - row_h);
-        self.0.rows.layout(body, row_h, self.row_count(), content_w);
+        let top = header_h + filter_h;
+        let body = rect(inner.x, inner.y + top, inner.w, inner.h - top - foot_h);
+        let lines = self.0.order.borrow().len();
+        self.0.rows.layout(body, row_h, lines, content_w);
+        // Column hook: stretch columns share the room left in the view.
+        let stretched = self.stretch(content_w, self.0.rows.view().w);
+        if stretched != content_w {
+            self.0.rows.layout(body, row_h, lines, stretched);
+        }
         let view = self.0.rows.view();
-        self.0.header.set(rect(inner.x, inner.y, view.w, row_h.min(inner.h)));
+        let title_y = inner.y + header_h - head_h;
+        self.0.header.set(rect(inner.x, title_y, view.w, head_h.min(inner.h)));
+        let filter = rect(inner.x, inner.y + header_h, view.w, filter_h.min((inner.h - header_h).max(0.0)));
+        self.0.data_state.set_filter_rect(filter);
+        self.place_footer(inner, view.w, foot_h);
+        self.layout_cells();
+        // The editor over the cell being edited.
         if let Some((row, col)) = self.0.editing.get() {
-            let pos = self.inverse().get(row).copied();
-            match pos.and_then(|p| self.cell_rect(p, col)) {
+            let cell = self.pos_of_row(row).map(|p| self.cell_rect(p, col)).filter(|c| c.w > 0.0);
+            match cell {
                 Some(cell) => {
                     self.0.editor.set_width(cell.w);
                     self.0.editor.layout(text, cell.origin(), Constraints::tight(Size::new(cell.w, cell.h)));
@@ -647,42 +701,55 @@ impl Widget for Table {
     }
 
     fn paint(&self, canvas: &mut Canvas, input: &Input) {
-        let t = theme::current();
         let focused = self.has_focus();
         let rows = &self.0.rows;
-        rows.paint_frame(canvas, self.rect(), focused);
-        let columns = self.0.columns.borrow();
-        let edges = self.edges();
-        let view = rows.view();
-        let line_h = canvas.text().line_height(t.font_size);
+        self.paint_frame(canvas, focused);
 
-        // Columns at least partly in view.
-        let shown: Vec<usize> = (0..columns.len())
-            .filter(|&c| edges[c + 1] > view.x && edges[c] < view.x + view.w)
-            .collect();
+        // Shown columns at least partly in view (column hook).
+        let shown = self.spans_in_view();
         let data = self.0.data.borrow();
         let order = self.0.order.borrow();
-        rows.paint(canvas, input, focused, |canvas, pos, r, color| {
-            let row = &data[order[pos]];
-            let y = r.y + (r.h - line_h) / 2.0;
-            for &c in &shown {
-                let Some(cell) = row.get(c) else { continue };
-                let cell_rect = rect(edges[c] + PAD_X, r.y, edges[c + 1] - edges[c] - 2.0 * PAD_X, r.h);
-                canvas.with_clip(cell_rect, |canvas| {
-                    canvas.draw_text(cell, Point::new(cell_rect.x, y), t.font_size, color);
-                });
-            }
-        });
+        let cells = self.cell_paint(focused);
+        let ds = &self.0.data_state;
+        let view = rows.view();
+        let lead_x = self.lead_x();
+        let first_col = self.spans().first().map(|s| s.col);
+        self.begin_row_paint();
+        // While loading, a message shows instead of the rows.
+        if !self.is_loading() {
+            rows.paint(canvas, input, focused, |canvas, pos, r, color| {
+                // Group headers and detail text are drawn by `table_data`;
+                // data rows may start with chevrons (details, tree).
+                let (row, lead) = match ds.line(pos, &order) {
+                    Line::Row { row, depth } => {
+                        let at = rect(lead_x, r.y, r.w, r.h);
+                        (row, ds.paint_lead(canvas, row, depth, at, color))
+                    }
+                    line => return ds.paint_line(canvas, line, r, view, color),
+                };
+                for s in &shown {
+                    let Some(cell) = ds.cell(&data, row, s.col) else { continue };
+                    let lead = if Some(s.col) == first_col { lead } else { 0.0 };
+                    let full = rect(s.x + lead, r.y, s.w - lead, r.h);
+                    canvas.with_clip(s.clip(r.y, r.h), |canvas| {
+                        if self.paint_cell(&cells, canvas, (pos, row, s.col), &cell, full, s.align, color) {
+                            self.note_truncated(pos, s.col);
+                        }
+                    });
+                }
+                self.paint_row_extras(canvas, pos, r, color);
+            });
+        }
         drop((data, order));
-
-        // The current cell, or the editor over the cell being edited.
+        // The current cell (row mode), or the editor over the cell being edited.
         if self.0.editable.get() {
+            let t = theme::current();
             canvas.with_clip(view, |canvas| {
                 if self.0.editing.get().is_some() {
                     self.0.editor.paint(canvas, true);
-                } else if let Some(pos) = rows.sel().cursor().filter(|_| focused) {
-                    let col = self.0.col.get();
-                    if let Some(c) = self.cell_rect(pos, col).filter(|_| self.can_edit(col)) {
+                } else if let Some(pos) = rows.sel().cursor().filter(|_| focused && !self.cell_mode()) {
+                    let col = self.current_col().filter(|&c| self.can_edit(c));
+                    if let Some(c) = col.map(|col| self.cell_rect(pos, col)).filter(|c| c.w > 0.0) {
                         let line = t.on_accent;
                         canvas.fill_rect(rect(c.x, c.y, c.w, 1.0), line);
                         canvas.fill_rect(rect(c.x, c.y + c.h - 1.0, c.w, 1.0), line);
@@ -692,50 +759,11 @@ impl Widget for Table {
                 }
             });
         }
+        self.paint_body_extras(canvas, &shown);
+        ds.paint_filter_row(canvas, &shown, focused);
 
-        // The header, on top of the rows.
-        let header = self.0.header.get();
-        // Spans the scrollbar too; rounded at the top like the frame.
-        let inner = self.rect().inset(BORDER);
-        let bar = rect(inner.x, header.y, inner.w, header.h);
-        canvas.fill_rounded_rect(bar, t.radius - BORDER, t.border);
-        canvas.fill_rect(rect(bar.x, bar.y + bar.h / 2.0, bar.w, bar.h / 2.0), t.border);
-        canvas.with_clip(header, |canvas| {
-            let hover = input.mouse.and_then(|p| self.header_column_at(p));
-            let resizing = input.mouse.and_then(|p| self.edge_at(p));
-            let sort = self.0.sort.get();
-            for &c in &shown {
-                let cell = rect(edges[c], header.y, edges[c + 1] - edges[c], header.h);
-                if hover == Some(c) && resizing.is_none() && self.0.sortable.get() {
-                    canvas.fill_rect(cell, t.hover);
-                }
-                // The divider at the right edge.
-                let divider = if resizing == Some(c) { t.accent } else { t.surface };
-                canvas.fill_rect(rect(cell.x + cell.w - 1.0, cell.y + 4.0, 1.0, cell.h - 8.0), divider);
-                let arrow = matches!(sort, Some((s, _)) if s == c);
-                let room = if arrow { ARROW_ROOM } else { 0.0 };
-                let title = rect(cell.x + PAD_X, cell.y, cell.w - 2.0 * PAD_X - room, cell.h);
-                canvas.with_clip(title, |canvas| {
-                    let at = Point::new(title.x, cell.y + (cell.h - line_h) / 2.0);
-                    canvas.draw_text(&columns[c].title, at, t.font_size, t.text);
-                });
-                if let Some((_, dir)) = sort.filter(|_| arrow) {
-                    let cx = cell.x + cell.w - PAD_X - ARROW / 2.0;
-                    let cy = cell.y + cell.h / 2.0;
-                    let (h, w) = (ARROW * 0.3, ARROW / 2.0);
-                    let (tip, base) = match dir {
-                        SortOrder::Ascending => (cy - h, cy + h),
-                        SortOrder::Descending => (cy + h, cy - h),
-                    };
-                    canvas.fill_triangle(
-                        Point::new(cx, tip),
-                        Point::new(cx - w, base),
-                        Point::new(cx + w, base),
-                        t.text_dim,
-                    );
-                }
-            }
-        });
+        // The header, on top of the rows (column hook).
+        self.paint_header(canvas, input, &shown);
     }
 
     fn click(&self, press: Point, release: Point, out: &mut Vec<Action>) {
@@ -746,7 +774,11 @@ impl Widget for Table {
         let rows = &self.0.rows;
         let header = self.header_column_at(press).filter(|&c| self.header_column_at(release) == Some(c));
         let row = rows.row_at(press).filter(|&i| rows.row_at(release) == Some(i));
-        let col = self.column_at(release.x);
+        let row = row.filter(|_| !self.is_loading());
+        let col = self.column_at(press).filter(|&c| self.column_at(release) == Some(c));
+        let spans = self.spans_in_view();
+        let ds = &self.0.data_state;
+        let filter = ds.filter_column_at(press, &spans).filter(|&c| ds.filter_column_at(release, &spans) == Some(c));
         let in_editor = self.0.editing.get().is_some() && self.0.editor.base.rect().contains(release);
         let this = self.clone();
         out.push(Box::new(move || {
@@ -756,21 +788,25 @@ impl Widget for Table {
                 return;
             }
             this.commit_edit();
+            this.focus_filter(filter);
             if let Some(c) = header {
                 this.press_header(c);
             } else if let Some(i) = row {
-                this.press_row(i, col);
+                // Group headers, detail text and chevrons: see `table_data`.
+                if !this.press_data(i, release) {
+                    this.press_row(i, col);
+                }
             }
         }));
     }
 
     fn drag_start(&self, at: Point) -> Option<DragFn> {
-        if let Some(col) = self.edge_at(at) {
-            let start = self.column_widths()[col];
-            let this = self.clone();
-            return Some(Box::new(move |p: Point| {
-                this.set_column_width(col, start + p.x - at.x);
-            }));
+        // Column hook: resize, fit or move columns from the header.
+        if let Some(drag) = self.header_drag(at) {
+            return Some(drag);
+        }
+        if let Some(drag) = self.reorder_drag_start(at) {
+            return Some(drag);
         }
         self.0.rows.drag_start(at)
     }
@@ -779,6 +815,7 @@ impl Widget for Table {
         if self.0.editing.get().is_some() && self.0.editor.base.rect().contains(at) {
             return Some(Cursor::Text);
         }
+        self.update_cell_tip(at);
         self.edge_at(at).map(|_| Cursor::ResizeColumn)
     }
 
@@ -787,15 +824,24 @@ impl Widget for Table {
     }
 
     fn key(&self, key: &Key) -> bool {
+        // The filter row, groups, trees, details and pages: see `table_data`.
         if self.0.editing.get().is_some() {
             return self.edit_key(key);
+        }
+        if let Some(handled) = self.data_key(key) {
+            return handled;
         }
         if self.0.editable.get() {
             if let Some(used) = self.cell_key(key) {
                 return used;
             }
         }
+        // Copying and cell mode: see `table_cells`.
+        if let Some(used) = self.cells_key(key) {
+            return used;
+        }
         match key {
+            Key::Text(typed) => return self.type_to_jump(typed),
             Key::Enter => {
                 let sel = self.0.rows.sel();
                 if let Some(pos) = sel.cursor().filter(|&i| sel.contains(i)) {
@@ -816,6 +862,7 @@ impl Widget for Table {
 
     fn blur(&self) {
         self.commit_edit();
+        self.0.data_state.blur();
     }
 
     fn focusable(&self) -> bool {
@@ -939,5 +986,139 @@ mod tests {
         t.set_editable(false);
         t.key(&Key::Text("9".into()));
         assert_eq!(t.editing_cell(), None);
+    }
+}
+
+/// Features from different table modules working together.
+#[cfg(test)]
+mod combined_tests {
+    use crate::prelude::*;
+
+    fn table() -> Table {
+        Table::new(["Name", "Team", "Score"]).rows([
+            ["ana", "red", "10"],
+            ["bo", "blue", "9"],
+            ["cy", "red", "100"],
+            ["di", "blue", "1.5"],
+        ])
+    }
+
+    fn lay_out_and_paint(t: &Table, text: &Text) {
+        let mut buf = vec![0u32; 500 * 300];
+        t.layout(text, Point::ZERO, Constraints::loose(Size::new(500.0, 300.0)));
+        let mut canvas = Canvas::new(&mut buf, 500, 300, 1.0, text);
+        t.paint(&mut canvas, &Input::default());
+    }
+
+    #[test]
+    fn sort_keys_column_types_filter_and_pins() {
+        let t = table().column_type(2, ColumnType::Number);
+        t.set_sort_keys([(1, SortOrder::Ascending), (2, SortOrder::Descending)]);
+        assert_eq!(t.display_order(), vec![1, 3, 2, 0]);
+        t.pin_row(0, true);
+        assert_eq!(t.display_order(), vec![0, 1, 3, 2]);
+        t.set_search("blue");
+        assert_eq!(t.display_order(), vec![1, 3]);
+    }
+
+    #[test]
+    fn copy_and_export_follow_hidden_and_moved_columns() {
+        let t = table();
+        t.set_column_visible(1, false);
+        t.set_column_order([2, 0, 1]);
+        t.set_selected_rows([0]);
+        assert_eq!(t.copy_selection(), "10\tana");
+        assert!(t.to_csv().starts_with("Score,Name\n10,ana\n"));
+    }
+
+    #[test]
+    fn cell_navigation_walks_shown_columns() {
+        let t = table().selection_unit(SelectionUnit::Cell);
+        t.set_column_order([2, 0, 1]);
+        t.set_column_visible(0, false);
+        t.set_current_cell(0, 2);
+        t.key(&Key::Right);
+        assert_eq!(t.current_cell(), Some((0, 1)));
+        t.key(&Key::Home);
+        assert_eq!(t.current_cell(), Some((0, 2)));
+    }
+
+    #[test]
+    fn grouping_with_editing_footer_and_paint() {
+        let Ok(text) = Text::load_default() else { return };
+        let t = table()
+            .group_by(Some(1))
+            .editable(true)
+            .row_numbers(true)
+            .striped(true)
+            .grid_lines(GridLines::Both)
+            .frozen_columns(1)
+            .footer(|col, values| (col == 2).then(|| Table::sum(col, values)).flatten());
+        lay_out_and_paint(&t, &text);
+        // Group headers are not data rows.
+        assert_eq!(t.display_order().len(), 4);
+        assert_eq!(t.footer_text(2).as_deref(), Some("120.5"));
+        t.edit_cell(0, 0);
+        assert_eq!(t.editing_cell(), Some((0, 0)));
+        lay_out_and_paint(&t, &text);
+        t.key(&Key::Text("x".into()));
+        t.key(&Key::Enter);
+        assert_eq!(t.cell(0, 0).as_deref(), Some("anax"));
+        lay_out_and_paint(&t, &text);
+    }
+
+    #[test]
+    fn editing_follows_shown_columns_and_cell_mode() {
+        let t = table().editable(true).column_editable(0, false);
+        t.set_column_order([2, 0, 1]);
+        t.set_selected_rows([0]);
+        // Row mode: Right from the first shown column (2) goes to 0, then 1.
+        t.key(&Key::Right);
+        t.key(&Key::Right);
+        t.key(&Key::Text("g".into()));
+        t.key(&Key::Enter);
+        assert_eq!(t.cell(0, 1).as_deref(), Some("g"));
+        // Tab skips the read-only column 0 and moves on in shown order.
+        t.edit_cell(0, 2);
+        t.key(&Key::Tab);
+        assert_eq!(t.editing_cell(), Some((0, 1)));
+        t.cancel_edit();
+        // Cell mode: typing edits the current cell.
+        let t = table().editable(true).selection_unit(SelectionUnit::Cell);
+        t.set_current_cell(1, 2);
+        t.key(&Key::Text("7".into()));
+        t.key(&Key::Enter);
+        assert_eq!(t.cell(1, 2).as_deref(), Some("7"));
+    }
+
+    #[test]
+    fn moving_rows_keeps_the_edit_on_the_same_row() {
+        let t = table().editable(true);
+        t.edit_cell(2, 0);
+        t.move_row(2, 0);
+        assert_eq!(t.editing_cell(), Some((0, 0)));
+        t.key(&Key::Text("z".into()));
+        t.key(&Key::Enter);
+        assert_eq!(t.cell(0, 0).as_deref(), Some("cyz"));
+    }
+
+    struct Big;
+    impl TableSource for Big {
+        fn row_count(&self) -> usize {
+            1_000_000
+        }
+        fn cell(&self, row: usize, col: usize) -> String {
+            format!("{row}:{col}")
+        }
+    }
+
+    #[test]
+    fn source_tables_paint_with_column_and_row_features() {
+        let Ok(text) = Text::load_default() else { return };
+        let t = Table::with_source(["A", "B"], Big).row_numbers(true).frozen_columns(1).striped(true);
+        t.set_column_order([1, 0]);
+        lay_out_and_paint(&t, &text);
+        t.set_selected_rows([5]);
+        assert_eq!(t.copy_selection(), "5:1\t5:0");
     }
 }

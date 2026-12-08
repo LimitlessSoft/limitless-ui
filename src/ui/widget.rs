@@ -107,6 +107,8 @@ pub enum Key {
     PageDown,
     /// Ctrl+A (Command+A on macOS).
     SelectAll,
+    /// Ctrl+C (Command+C on macOS).
+    Copy,
 }
 
 /// Follows the pointer during a drag: called with its position on every
