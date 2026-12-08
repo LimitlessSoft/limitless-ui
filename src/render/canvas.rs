@@ -404,8 +404,11 @@ impl<'a> Canvas<'a> {
         if x0 >= x1 || y0 >= y1 || x1 <= cx0 || x0 >= cx1 || y1 <= cy0 || y0 >= cy1 {
             return;
         }
+        // Opacity is drawn into the mask, as the CPU applies it: to each
+        // shape, not to the group (overlapping shapes show through).
+        let opacity = self.opacity;
         let mut h = FxHasher::default();
-        (key, x0, y0, x1, y1, self.scale.to_bits()).hash(&mut h);
+        (key, x0, y0, x1, y1, self.scale.to_bits(), opacity.to_bits()).hash(&mut h);
         let key = h.finish() | 1; // never 0, which means "no texture"
         let (scale, text) = (self.scale, self.text);
         let Some(list) = &mut self.list else { return };
@@ -415,8 +418,11 @@ impl<'a> Canvas<'a> {
             // both the coverage and the (premultiplied) color.
             let mut black = vec![0u32; w * h];
             let mut white = vec![0xFF_FFFFu32; w * h];
-            draw(&mut Canvas::region(&mut black, x0, y0, w, h, scale, text));
-            draw(&mut Canvas::region(&mut white, x0, y0, w, h, scale, text));
+            for buf in [&mut black, &mut white] {
+                let mut c = Canvas::region(buf, x0, y0, w, h, scale, text);
+                c.opacity = opacity;
+                draw(&mut c);
+            }
             let mut rgba = Vec::with_capacity(w * h * 4);
             for (&b, &wh) in black.iter().zip(&white) {
                 let ch = |v: u32, sh: u32| ((v >> sh) & 0xFF) as i32;
@@ -428,7 +434,7 @@ impl<'a> Canvas<'a> {
         let (x0, y0, x1, y1) = (x0 as f32, y0 as f32, x1 as f32, y1 as f32);
         let inst = Inst {
             rect: [x0, y0, x1, y1],
-            color: [1.0, 1.0, 1.0, self.opacity],
+            color: [1.0, 1.0, 1.0, 1.0],
             p: [x0, y0, 0.0, 0.0],
             k: [kind::MASK, 0, 0, 0],
             ..Inst::default()
@@ -777,7 +783,14 @@ impl<'a> Canvas<'a> {
         }
         if self.list.is_some() {
             let s = self.scale;
-            let rect = [area.x * s - 1.0, area.y * s - 1.0, (area.x + area.w) * s + 1.0, (area.y + area.h) * s + 1.0];
+            // Exactly the pixels the CPU visits (`px_box`): near a sharp
+            // corner, coverage reaches past the triangle's bounds.
+            let rect = [
+                (area.x * s).floor(),
+                (area.y * s).floor(),
+                ((area.x + area.w) * s).ceil(),
+                ((area.y + area.h) * s).ceil(),
+            ];
             let inst = Inst {
                 rect,
                 color: self.rgba(color),

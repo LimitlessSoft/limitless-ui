@@ -682,6 +682,24 @@ mod tests {
             c.stroke_line(Point::new(10.0, 200.0), Point::new(150.0, 20.0), 1.0, Color::rgb(0x00FF00));
             c.fill_triangle(Point::new(200.0, 30.0), Point::new(300.0, 120.0), Point::new(180.0, 150.0), Color::rgb(0xFF00FF));
         });
+        check("thin triangles", g, |c| {
+            bg(c);
+            // Lines as two triangles each, like the title bar's close
+            // button: coverage near the sharp corners reaches past the
+            // triangles' bounds, where the CPU doesn't draw.
+            for i in 0..12 {
+                let (x, y) = (10.0 + i as f32 * 25.3, 20.0 + (i % 3) as f32 * 0.37);
+                for (a, b) in [((x, y), (x + 10.0, y + 10.0)), ((x + 10.0, y), (x, y + 10.0))] {
+                    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+                    let len = (dx * dx + dy * dy).sqrt();
+                    let (nx, ny) = (-dy / len * 0.5, dx / len * 0.5);
+                    let p = |x: f32, y: f32| Point::new(x, y);
+                    let color = Color::rgb(0xFFFFFF);
+                    c.fill_triangle(p(a.0 + nx, a.1 + ny), p(a.0 - nx, a.1 - ny), p(b.0 - nx, b.1 - ny), color);
+                    c.fill_triangle(p(a.0 + nx, a.1 + ny), p(b.0 - nx, b.1 - ny), p(b.0 + nx, b.1 + ny), color);
+                }
+            }
+        });
         check("text", g, |c| {
             bg(c);
             c.draw_text("Hello, GPU! gjpqy 0123", Point::new(10.0, 10.0), 16.0, Color::rgb(0xFFFFFF));
@@ -696,6 +714,17 @@ mod tests {
             c.fill_area(&top, &[Point::new(150.0, 220.0), Point::new(300.0, 220.0)], Color::rgba(0x88FF88, 160));
             c.keyed(r(220.0, 20.0, 40.0, 40.0), 7u8, |c| {
                 c.fill_shape(r(220.0, 20.0, 40.0, 40.0), Color::rgb(0xFFFFFF), |p| (p.x - 240.0).hypot(p.y - 40.0) < 15.0)
+            });
+            // Opacity applies to each shape, also inside a mask: where
+            // these strokes overlap they show through each other.
+            c.with_opacity(0.5, |c| {
+                c.keyed(r(220.0, 70.0, 80.0, 40.0), 8u8, |c| {
+                    for i in 0..4 {
+                        let x = 225.0 + i as f32 * 18.0;
+                        c.stroke_line(Point::new(x, 75.0), Point::new(x + 10.0, 105.0), 4.0, Color::rgb(0xFFFFFF));
+                        c.stroke_line(Point::new(x + 10.0, 105.0), Point::new(x + 18.0, 75.0), 4.0, Color::rgb(0xFFFFFF));
+                    }
+                })
             });
         });
         check("areas", g, |c| {
