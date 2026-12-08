@@ -1,0 +1,116 @@
+name: Tests
+
+on:
+  pull_request:
+    branches: [develop, master]
+  workflow_dispatch:
+
+concurrency:
+  group: tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  # Number of runners the unit tests are split across. Keep in sync with
+  # the `shard` list in the `test` job.
+  SHARDS: 4
+
+jobs:
+  # Compile the tests once and package them, so the shards don't each rebuild.
+  build:
+    name: Build tests
+    runs-on: limitless-runners
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@nextest
+      - run: cargo nextest archive --workspace --archive-file nextest.tar.zst
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nextest-archive
+          path: nextest.tar.zst
+          retention-days: 1
+
+  # Each shard runs its slice of the prebuilt tests.
+  test:
+    name: Tests (shard ${{ matrix.shard }}/4)
+    needs: build
+    runs-on: limitless-runners
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@nextest
+      - uses: actions/download-artifact@v4
+        with:
+          name: nextest-archive
+      - run: >
+          cargo nextest run
+          --archive-file nextest.tar.zst
+          --workspace-remap .
+          --partition count:${{ matrix.shard }}/${{ env.SHARDS }}
+          --no-tests=pass
+
+  # nextest can't run doc examples, so they get their own job.
+  doctest:
+    name: Doc tests
+    runs-on: limitless-runners
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --workspace --doc
+
+  features:
+    name: Tests (feature png)
+    runs-on: limitless-runners
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --features png --lib
+
+  demos:
+    name: Build demos and benchmarks
+    runs-on: limitless-runners
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --examples --benches
+
+  # Not required yet: the code isn't rustfmt-clean and has clippy errors.
+  # Move these into `needs` of `ci-ok` once fixed.
+  fmt:
+    name: Format (advisory)
+    runs-on: limitless-runners
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --all --check
+
+  clippy:
+    name: Clippy (advisory)
+    runs-on: limitless-runners
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+
+  # Single required status check for branch protection.
+  ci-ok:
+    name: CI OK
+    if: always()
+    needs: [test, doctest, features, demos]
+    runs-on: limitless-runners
+    steps:
+      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped')
+        run: exit 1
+      - run: echo "All required checks passed."

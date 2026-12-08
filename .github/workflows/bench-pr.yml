@@ -1,0 +1,62 @@
+name: Bench PR
+
+# Compares a PR against its base branch. Both are measured in the same job,
+# on the same runner, so the comparison is fair even on shared machines.
+# Advisory only: results go to the job summary and never fail the PR.
+
+on:
+  pull_request:
+    branches: [develop, master]
+  workflow_dispatch:
+
+concurrency:
+  group: bench-pr-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Both checkouts share one target dir, so criterion keeps both baselines
+  # side by side and dependencies build once.
+  CARGO_TARGET_DIR: ${{ github.workspace }}/target
+
+jobs:
+  compare:
+    name: Compare ${{ matrix.suite }}
+    runs-on: limitless-runners
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [rendering, text, layout, widgets]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: pr
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.base_ref || 'master' }}
+          path: base
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      # The base may not have this benchmark yet (or any benchmarks); then
+      # there is nothing to compare against and the PR numbers stand alone.
+      - name: Bench base
+        continue-on-error: true
+        working-directory: base
+        run: cargo bench --bench ${{ matrix.suite }} -- --save-baseline base --noplot
+
+      - name: Bench PR
+        working-directory: pr
+        run: cargo bench --bench ${{ matrix.suite }} -- --save-baseline pr --noplot
+
+      - name: Compare
+        run: |
+          python3 pr/tools/bench/compare.py \
+            --criterion-dir "$CARGO_TARGET_DIR/criterion" \
+            --title "Benchmarks: ${{ matrix.suite }}" \
+            >> "$GITHUB_STEP_SUMMARY"

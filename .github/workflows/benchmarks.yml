@@ -1,0 +1,104 @@
+name: Benchmarks
+
+on:
+  schedule:
+    # Nightly on the default branch (master). Results are a trend, not a
+    # per-commit gate; PRs get their own comparison in bench-pr.yml.
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: benchmarks
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # One runner per benchmark file (Cargo.toml [[bench]] entries).
+  bench:
+    name: Bench ${{ matrix.suite }}
+    runs-on: limitless-runners
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [rendering, text, layout, widgets]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Run
+        run: |
+          set -o pipefail
+          echo "Runner: $RUNNER_NAME, CPU: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | xargs)"
+          cargo bench --bench ${{ matrix.suite }} -- --output-format bencher \
+            | tee raw.txt
+          # Prefix names with the suite so they stay unique across files
+          # (layout and widgets both have a "table" group).
+          grep '^test ' raw.txt | sed 's/^test /test ${{ matrix.suite }}::/' > bench-${{ matrix.suite }}.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bench-${{ matrix.suite }}
+          path: bench-${{ matrix.suite }}.txt
+          retention-days: 7
+
+  store:
+    name: Store results
+    needs: bench
+    runs-on: limitless-runners
+    permissions:
+      contents: write
+      # comment-on-alert writes a commit comment.
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: bench-*
+          merge-multiple: true
+
+      - name: Merge
+        run: cat bench-*.txt > bench.txt && cat bench.txt
+
+      # History goes to dev/bench/ on the orphan branch bench-data, with
+      # interactive charts at dev/bench/index.html.
+      - name: Store benchmark results
+        uses: benchmark-action/github-action-benchmark@v1
+        with:
+          tool: cargo
+          output-file-path: bench.txt
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          auto-push: true
+          gh-pages-branch: bench-data
+          benchmark-data-dir-path: dev/bench
+          alert-threshold: '150%'
+          comment-on-alert: true
+          # Shared runners are noisy; alert, but don't fail the run.
+          fail-on-alert: false
+          summary-always: true
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Update bench-data README and charts
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          pip install -q matplotlib
+          git clone --branch bench-data --depth 1 \
+            "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
+            bench-data-clone
+          python3 tools/bench/update_readme.py --root bench-data-clone
+          cd bench-data-clone
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add charts/ README.md
+          git diff --cached --quiet || git commit -m "ci: update README and charts"
+          git push

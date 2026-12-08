@@ -96,6 +96,39 @@ and return `Some(self)` from `Widget::as_container()`.
 ## CI
 
 CI runs on our own **ci-runners** host machines (self-hosted runners), not GitHub-hosted runners.
+Jobs use `runs-on: limitless-runners`.
+
+**Tests** (`.github/workflows/tests.yml`) run on every PR into `develop` or `master`:
+
+- **Build tests**: compiles the tests once with `cargo nextest archive`.
+- **Tests (shard 1–4)**: four runners each run a quarter of the prebuilt tests
+  (`--partition count:N/4`). To change the count, edit `SHARDS` and the `shard` list.
+- **Doc tests**, **Tests (feature png)**, **Build demos and benchmarks**: run in parallel.
+- **Format** / **Clippy**: advisory only for now; they don't block the PR.
+- **CI OK**: passes only if all required jobs pass. Make this the required check
+  in branch protection.
+
+**Benchmarks** are criterion benchmarks in `benches/`, one file per area: `rendering`,
+`text`, `layout`, `widgets`. Run them locally with `cargo bench` (or `cargo bench --bench text`).
+They use the font committed in `tests/fonts/`, so every machine measures the same glyphs.
+
+- `.github/workflows/benchmarks.yml`: nightly on `master` (and on demand). Each benchmark
+  file runs on its own runner; the results go to `dev/bench/` on the orphan branch
+  **`bench-data`**, which has interactive charts (`dev/bench/index.html`) and a README with
+  charts per area (`tools/bench/update_readme.py`). A run slower than 150% of the previous
+  one posts an alert but doesn't fail.
+- `.github/workflows/bench-pr.yml`: on every PR into `develop` or `master`, measures the base
+  branch and the PR on the same runner and shows the difference in the job summary
+  (`tools/bench/compare.py`). Advisory only; it never fails the PR.
+
+To add a benchmark file: add `benches/<name>.rs` with a `[[bench]]` entry in `Cargo.toml`,
+then add `<name>` to the `suite` list in both workflows.
+
+## Branches
+
+- `develop` — day-to-day development. Work goes here.
+- `master` — stable. Only merged into from `develop` when it's stable.
+- `release/*` — releases (e.g. `release/0.1.0`), cut from `master`.
 
 ## Roadmap
 
@@ -110,3 +143,15 @@ CI runs on our own **ci-runners** host machines (self-hosted runners), not GitHu
 - [ ] Shaping (HarfBuzz/rustybuzz) for complex scripts
 - [ ] Accessibility tree (AccessKit)
 - [ ] The DSL
+- [ ] After first release: an MCP server and AI-facing docs (e.g. `llms.txt`), so people can use AI tools to build with the library
+
+## License
+
+[LimitlessSoft Small Business License 1.0.0](LICENSE.md), based on PolyForm
+Small Business 1.0.0. Free to use, modify and build products with (including
+products you sell) if your company has **fewer than 10** people (employees +
+contractors) **and under USD 100,000** revenue in the prior tax year.
+Individuals and solo developers fall under this.
+
+Anyone above either limit needs a commercial license from
+[LimitlessSoft](https://limitlesssoft.com).
