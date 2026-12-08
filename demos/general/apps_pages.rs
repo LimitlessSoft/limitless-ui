@@ -5,11 +5,7 @@ use std::rc::Rc;
 
 use limitless_ui::prelude::*;
 
-use super::Variant;
-
 // ---------------------------------------------------------------- Calculator
-
-pub const CALCULATOR: &[Variant] = &[("", calculator)];
 
 /// The keypad, row by row.
 const KEYS: [[&str; 4]; 5] = [
@@ -20,7 +16,8 @@ const KEYS: [[&str; 4]; 5] = [
     ["±", "0", ".", "="],
 ];
 
-fn calculator(panel: &Panel) -> &'static str {
+/// Opens the calculator in a window of its own.
+pub fn open_calculator() {
     let calc = Rc::new(RefCell::new(Calc::default()));
 
     // The pending calculation above, the current number below it.
@@ -55,53 +52,18 @@ fn calculator(panel: &Panel) -> &'static str {
     let screen = Stack::vertical().spacing(4.0).content_width(Sizing::Fill);
     screen.add(&history);
     screen.add(&display);
-    let body = Stack::vertical().spacing(16.0).content_width(Sizing::Fill);
+    let body = Stack::vertical().spacing(16.0).padding(16.0).content_width(Sizing::Fill);
     body.add(&screen);
     body.add(&keypad);
-    let card = Card::new().title("Calculator");
-    card.add(&body);
-    panel.add_at(&card, 16.0, 16.0);
-
-    r#"// The keypad's buttons feed a small state machine (`Calc`, below);
-// after each press the two labels show its state.
-let calc = Rc::new(RefCell::new(Calc::default()));
-let history = Label::new(" ").muted(true).align(Align::End);
-let display = Label::new("0").size(36.0).bold(true).align(Align::End);
-
-let keypad = Grid::new(4)
-    .spacing(8.0)
-    .default_column(GridTrack::Fixed(64.0))
-    .default_row(GridTrack::Fixed(52.0))
-    .fill_cells(true);
-for row in KEYS {
-    for key in row {
-        let variant = match key {
-            "=" => ButtonVariant::Primary,
-            "÷" | "×" | "−" | "+" => ButtonVariant::Secondary,
-            "C" | "CE" | "%" | "±" => ButtonVariant::Outline,
-            _ => ButtonVariant::Default,
-        };
-        let button = Button::new(key).variant(variant).size(ControlSize::Large);
-        let (calc, history, display) = (calc.clone(), history.clone(), display.clone());
-        button.on_click(move |_| {
-            let mut calc = calc.borrow_mut();
-            calc.press(key);
-            display.set_text(calc.display.clone());
-            history.set_text(calc.history.clone());
-        });
-        keypad.add(&button);
-    }
-}
-
-let screen = Stack::vertical().spacing(4.0).content_width(Sizing::Fill);
-screen.add(&history);
-screen.add(&display);
-let body = Stack::vertical().spacing(16.0).content_width(Sizing::Fill);
-body.add(&screen);
-body.add(&keypad);
-let card = Card::new().title("Calculator");
-card.add(&body);
-panel.add_at(&card, 16.0, 16.0);"#
+    // Sized to fit exactly (the size includes the title bar), and fixed:
+    // the keypad doesn't stretch, so resizing would only add empty space.
+    let bar = TitleBar::new().maximize(false);
+    let window = Window::new("Calculator")
+        .size(336.0, 472.0)
+        .decorations(Decorations::Custom(bar))
+        .resizable(false);
+    window.add(&body);
+    show(window);
 }
 
 /// A four-function calculator that works like a pocket one: operators

@@ -282,7 +282,10 @@ fn main_window() -> Window {
     menu.add_section("Windows", &windows);
     menu.set_icon(&windows, Some(Icon::Window));
     let apps = Stack::vertical().content_width(Sizing::Fill);
-    apps.add(&example_button("Calculator", apps_pages::CALCULATOR, &preview, &code, &picked).with_icon(Icon::Hash));
+    // Full apps open in windows of their own: no preview, no code.
+    let calculator = Button::new("Calculator").content_align(Align::Start).with_icon(Icon::Hash);
+    calculator.on_click(|_| apps_pages::open_calculator());
+    apps.add(&calculator);
     menu.add_section("Full Apps", &apps);
     menu.set_icon(&apps, Some(Icon::Star));
 
