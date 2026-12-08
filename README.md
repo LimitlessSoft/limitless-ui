@@ -96,7 +96,9 @@ and return `Some(self)` from `Widget::as_container()`.
 ## CI
 
 CI runs on our own **ci-runners** host machines (self-hosted runners), not GitHub-hosted runners.
-Jobs use `runs-on: limitless-runners`.
+Jobs use `runs-on: limitless-public`: the repo is public, and only the org's "Public" runner
+group accepts public repos (the `limitless-runners` group does not), so it has one runner and
+jobs run one at a time.
 
 Builds are cached with `Swatinem/rust-cache`. A PR's cache is reused by later pushes to the
 same PR, so its first run builds from scratch. Benchmarks share one cache
