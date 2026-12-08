@@ -467,7 +467,7 @@ impl Table {
     }
 
     /// Shown data columns, in display order.
-    fn shown_order(&self) -> Vec<usize> {
+    pub(super) fn shown_order(&self) -> Vec<usize> {
         let extras = self.0.colx.extras.borrow();
         let order = self.0.colx.order.borrow();
         order.iter().copied().filter(|&c| extras.get(c).is_some_and(|e| e.visible)).collect()
@@ -524,7 +524,7 @@ impl Table {
     fn frozen_edge(&self) -> f32 {
         let view = self.0.rows.view();
         let n = self.0.colx.frozen.get();
-        view.x + self.shown_order().into_iter().take(n).map(|c| self.width_of(c)).sum::<f32>()
+        view.x + self.gutter_w() + self.shown_order().into_iter().take(n).map(|c| self.width_of(c)).sum::<f32>()
     }
 
     /// Every shown column's place on screen, in display order.
@@ -533,7 +533,8 @@ impl Table {
         let scroll = self.0.rows.scroll_x();
         let frozen_n = self.0.colx.frozen.get();
         let edge = self.frozen_edge();
-        let mut x = 0.0;
+        // The row number gutter (if any) stays at the left, like a frozen column.
+        let mut x = self.gutter_w();
         let mut spans = Vec::new();
         for (i, col) in self.shown_order().into_iter().enumerate() {
             let w = self.width_of(col);
