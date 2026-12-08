@@ -116,7 +116,9 @@ and return `Some(self)` from `Widget::as_container()`.
 ## CI
 
 CI runs on our own **ci-runners** host machines (self-hosted runners), not GitHub-hosted runners.
-Jobs use `runs-on: limitless-runners`.
+Jobs use `runs-on: limitless-public`: the repo is public, and only the org's "Public" runner
+group accepts public repos (the `limitless-runners` group does not), so it has one runner and
+jobs run one at a time.
 
 Builds are cached with `Swatinem/rust-cache`. A PR's cache is reused by later pushes to the
 same PR, so its first run builds from scratch. Benchmarks share one cache
@@ -153,6 +155,11 @@ then add `<name>` to the `suite` list in both workflows.
 - `develop` — day-to-day development. Work goes here.
 - `master` — stable. Only merged into from `develop` when it's stable.
 - `release/*` — releases (e.g. `release/0.1.0`), cut from `master`.
+
+`develop` and `master` are protected: they change only through pull requests, and `CI OK` must
+pass. `master` accepts PRs only from `develop` (the `from-develop` check,
+`.github/workflows/pr-source.yml`). Start work with `tools/worktree.sh feature/<slug>`, which
+makes a worktree off `origin/develop` next to this checkout.
 
 ## Roadmap
 
