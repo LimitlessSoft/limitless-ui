@@ -1,0 +1,9 @@
+[package]
+name = "limitless-theme-light"
+version = "0.1.0"
+edition = "2021"
+description = "A light theme for limitless-ui."
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+limitless-ui = { path = "../.." }

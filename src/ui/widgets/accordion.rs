@@ -1,0 +1,940 @@
+use std::cell::Cell;
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
+
+use crate::base::color::Color;
+
+use crate::base::geometry::{Point, Rect, Size};
+use crate::render::canvas::Canvas;
+use crate::render::text::Text;
+use crate::ui::container::{ChildData, Children, Container};
+use crate::ui::icons::{self, Icon};
+use crate::ui::theme;
+use crate::ui::widget::{Action, Constraints, Cursor, DragFn, Input, Sizing, Widget, WidgetBase};
+use crate::ui::widgets::Button;
+
+const HEADER_PAD_X: f32 = 12.0;
+const HEADER_PAD_Y: f32 = 8.0;
+/// Size of the open/closed icon, and the room it takes before the title.
+const ICON_SIZE: f32 = 8.0;
+const MARKER_WIDTH: f32 = 18.0;
+/// Gap between a header and its open content.
+const CONTENT_GAP: f32 = 6.0;
+/// Space between the background's edge and the sections.
+const INNER_PAD: f32 = 6.0;
+/// Size of the hamburger icon, and of button icons in the collapsed strip.
+const MENU_ICON_SIZE: f32 = 14.0;
+/// Gap between a collapsed accordion and a section's popup.
+const POPUP_GAP: f32 = 6.0;
+/// Narrowest a section's popup gets.
+const POPUP_MIN_WIDTH: f32 = 200.0;
+/// How far a popup's shadow reaches past its edge.
+const SHADOW: f32 = 8.0;
+
+/// A list of sections, each a clickable header that shows or hides its
+/// content. Any number of sections can be open; with `.allow_multiple(false)`
+/// opening one closes the others.
+///
+/// ```ignore
+/// let accordion = Accordion::new();
+/// accordion.add_section("General", &general_settings);
+/// accordion.add_section("Advanced", &advanced_settings);
+/// ```
+///
+/// Content can be any widget; use a `Stack` to put several in one section.
+/// Width: `Sizing::Fill` (all offered, the default), `Sizing::Fixed(px)`,
+/// or `Sizing::Fit` (as wide as the widest header title). Height: `Fit`
+/// (default), `Fill` or `Fixed(px)`.
+///
+/// It sits on its own background (the theme's `surface`); change it with
+/// `.background(color)` or remove it with `.no_background()`.
+/// Plain `add` makes a section titled "Section N".
+///
+/// `add_button` puts a plain button among the sections, at full width.
+///
+/// With `.collapsible(true)` a hamburger button sits above the sections;
+/// clicking it collapses the whole accordion to a narrow strip, and clicking
+/// again expands it. Collapsed, every section and button shows as a small
+/// square with the first letter of its title, or a button's icon if it has
+/// one. A button's square clicks the button; a section's square shows its
+/// content in a popup beside the strip.
+///
+/// `.collapsed(true)` starts it collapsed. Without `collapsible` it then
+/// stays a strip for good, e.g. a toolbar of buttons:
+///
+/// ```ignore
+/// let tools = Accordion::new().collapsed(true);
+/// tools.add_button(&Button::new("Inspector"));
+/// ```
+///
+/// Cloning gives another handle to the same accordion, not a copy.
+#[derive(Clone)]
+pub struct Accordion(Rc<Inner>);
+
+struct Inner {
+    base: WidgetBase,
+    /// The sections' contents, in order.
+    children: Children,
+    /// Title, open state and header rect, per content widget.
+    sections: ChildData<Section>,
+    allow_multiple: Cell<bool>,
+    /// `None`: the theme's spacing.
+    spacing: Cell<Option<f32>>,
+    /// How far open section content sits in from the headers' left edge.
+    indent: Cell<f32>,
+    width: Cell<Sizing>,
+    min_width: Cell<f32>,
+    height: Cell<Sizing>,
+    /// `None`: the theme's surface color.
+    background: Cell<Option<Color>>,
+    show_background: Cell<bool>,
+    /// Show the hamburger button that collapses the whole accordion.
+    collapsible: Cell<bool>,
+    collapsed: Cell<bool>,
+    /// Where the hamburger button was drawn in the last layout.
+    menu_button: Cell<Rect>,
+    /// The last section popup opened, to close it again.
+    popup: RefCell<Option<SectionPopup>>,
+}
+
+#[derive(Clone, Default)]
+struct Section {
+    title: String,
+    open: bool,
+    /// Where the header (or, collapsed, the letter square) was drawn in
+    /// the last layout.
+    header: Rect,
+    /// Set for items added with `add_button`: no header, no content.
+    button: Option<Button>,
+}
+
+impl Section {
+    fn title(&self) -> String {
+        match &self.button {
+            Some(button) => button.text(),
+            None => self.title.clone(),
+        }
+    }
+
+    /// What a collapsed accordion shows for this item.
+    fn letter(&self) -> String {
+        self.title()
+            .chars()
+            .find(|c| !c.is_whitespace())
+            .map(|c| c.to_uppercase().collect())
+            .unwrap_or_default()
+    }
+}
+
+impl Default for Accordion {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Accordion {
+    pub fn new() -> Self {
+        Accordion(Rc::new(Inner {
+            base: WidgetBase::default(),
+            children: Children::default(),
+            sections: ChildData::default(),
+            allow_multiple: Cell::new(true),
+            spacing: Cell::new(None),
+            indent: Cell::new(0.0),
+            width: Cell::new(Sizing::Fill),
+            min_width: Cell::new(0.0),
+            height: Cell::new(Sizing::Fit),
+            background: Cell::new(None),
+            show_background: Cell::new(true),
+            collapsible: Cell::new(false),
+            collapsed: Cell::new(false),
+            menu_button: Cell::new(Rect::default()),
+            popup: RefCell::new(None),
+        }))
+    }
+
+    /// Let several sections be open at once (default true). With `false`,
+    /// opening one section closes the others.
+    pub fn allow_multiple(self, allow: bool) -> Self {
+        self.0.allow_multiple.set(allow);
+        self
+    }
+
+    /// Show a hamburger button above the sections that collapses the whole
+    /// accordion to a narrow strip (default false).
+    pub fn collapsible(self, collapsible: bool) -> Self {
+        self.0.collapsible.set(collapsible);
+        self
+    }
+
+    /// Start collapsed (default false). See `set_collapsed`.
+    pub fn collapsed(self, collapsed: bool) -> Self {
+        self.0.collapsed.set(collapsed);
+        self
+    }
+
+    /// Collapse the whole accordion to a strip of letter squares, or expand
+    /// it. Works with or without `collapsible`, which only adds the button
+    /// that lets the user do this.
+    pub fn set_collapsed(&self, collapsed: bool) {
+        self.0.collapsed.set(collapsed);
+        self.close_popup();
+    }
+
+    /// Whether the whole accordion is collapsed.
+    pub fn is_collapsed(&self) -> bool {
+        self.0.collapsed.get()
+    }
+
+    pub fn toggle_collapsed(&self) {
+        self.set_collapsed(!self.is_collapsed());
+    }
+
+    /// How wide the accordion is (default `Sizing::Fill`).
+    pub fn width(self, sizing: Sizing) -> Self {
+        self.0.width.set(sizing);
+        self
+    }
+
+    /// Never narrower than this, even when a parent (e.g. a dragged
+    /// `DockPanel` handle) offers less. Default 0. The accordion is also
+    /// never narrower than its widest header title.
+    pub fn min_width(self, width: f32) -> Self {
+        self.0.min_width.set(width);
+        self
+    }
+
+    /// How tall the accordion is (default `Sizing::Fit`).
+    pub fn height(self, sizing: Sizing) -> Self {
+        self.0.height.set(sizing);
+        self
+    }
+
+    /// Color behind the sections (default: the theme's `surface`).
+    pub fn background(self, color: Color) -> Self {
+        self.0.background.set(Some(color));
+        self.0.show_background.set(true);
+        self
+    }
+
+    /// No background: sections sit directly on whatever is behind.
+    pub fn no_background(self) -> Self {
+        self.0.show_background.set(false);
+        self
+    }
+
+    /// Gap between sections.
+    pub fn spacing(self, spacing: f32) -> Self {
+        self.0.spacing.set(Some(spacing));
+        self
+    }
+
+    /// Indent open sections' content by `indent` px from the left (default 0).
+    pub fn indent(self, indent: f32) -> Self {
+        self.0.indent.set(indent.max(0.0));
+        self
+    }
+
+    /// Add a section with a header reading `title`, showing `content` when open.
+    /// Sections start closed.
+    pub fn add_section(&self, title: impl Into<String>, content: &dyn Widget) {
+        self.0.children.add(content);
+        let section = Section {
+            title: title.into(),
+            ..Section::default()
+        };
+        self.0.sections.set(content, section);
+    }
+
+    /// Add `button` as an item of its own, between sections, at full width.
+    /// Collapsed, it shows as its first letter and still clicks.
+    pub fn add_button(&self, button: &Button) {
+        self.0.children.add(button);
+        let section = Section {
+            button: Some(button.clone()),
+            ..Section::default()
+        };
+        self.0.sections.set(button, section);
+    }
+
+    pub fn is_open(&self, content: &dyn Widget) -> bool {
+        self.section(content).open
+    }
+
+    /// Open or close the section holding `content`.
+    pub fn set_open(&self, content: &dyn Widget, open: bool) {
+        if open && !self.0.allow_multiple.get() {
+            self.0.children.for_each(|other| {
+                let mut section = self.section(other);
+                section.open = false;
+                self.0.sections.set(other, section);
+            });
+        }
+        let mut section = self.section(content);
+        section.open = open;
+        self.0.sections.set(content, section);
+    }
+
+    pub fn toggle(&self, content: &dyn Widget) {
+        self.set_open(content, !self.is_open(content));
+    }
+
+    /// Show the section holding `content` in a popup beside the collapsed
+    /// strip. Needs the accordion to be in a window.
+    fn open_popup(&self, content: &dyn Widget) {
+        let Some(window) = self.find_window() else {
+            return;
+        };
+        let popup = SectionPopup(Rc::new(PopupInner {
+            base: WidgetBase::default(),
+            accordion: Rc::downgrade(&self.0),
+            content: content.clone_box(),
+            header: Cell::new(Rect::default()),
+        }));
+        window.open_popup(&popup);
+        *self.0.popup.borrow_mut() = Some(popup);
+    }
+
+    /// Close a section popup of this accordion, if one is open.
+    fn close_popup(&self) {
+        let Some(popup) = self.0.popup.borrow_mut().take() else {
+            return;
+        };
+        if let Some(window) = self.find_window() {
+            if window.is_popup(popup.base()) {
+                window.close_popup();
+            }
+        }
+    }
+
+    fn inner_pad(&self) -> f32 {
+        if self.0.show_background.get() {
+            INNER_PAD
+        } else {
+            0.0
+        }
+    }
+
+    fn section(&self, content: &dyn Widget) -> Section {
+        self.0.sections.get(content).unwrap_or_default()
+    }
+}
+
+impl Accordion {
+    fn header_height(&self, text: &Text) -> f32 {
+        text.line_height(theme::current().font_size) + 2.0 * HEADER_PAD_Y
+    }
+
+    /// Narrowest width that shows every title in full.
+    fn titles_fit(&self, text: &Text) -> f32 {
+        let mut widest = 0.0f32;
+        self.0.children.for_each(|content| {
+            let title = text.measure(&self.section(content).title(), theme::current().font_size);
+            widest = widest.max(title.w);
+        });
+        widest + 2.0 * HEADER_PAD_X + MARKER_WIDTH + 2.0 * self.inner_pad()
+    }
+
+    fn final_height(&self, content_bottom: f32, constraints: Constraints) -> f32 {
+        match self.0.height.get() {
+            Sizing::Fit => content_bottom,
+            Sizing::Fill => constraints.max.h,
+            Sizing::Fixed(v) => v,
+        }
+    }
+
+    /// Collapsed: a strip of squares, one per item, under the menu button.
+    fn layout_collapsed(&self, origin: Point, constraints: Constraints, mut y: f32, side: f32) -> Size {
+        let p = self.inner_pad();
+        let spacing = self.0.spacing.get().unwrap_or(theme::current().spacing);
+        self.0.children.for_each(|content| {
+            y += spacing;
+            let mut section = self.section(content);
+            section.header = Rect::new(Point::new(origin.x + p, origin.y + y), Size::new(side, side));
+            y += side;
+            self.0.sections.set(content, section);
+        });
+        // As narrow as the squares, whatever the parent asks.
+        let height = self.final_height(y + p, constraints).min(constraints.max.h).max(y + p);
+        let size = Size::new(side + 2.0 * p, height);
+        self.0.base.set_rect(Rect::new(origin, size));
+        size
+    }
+}
+
+impl Widget for Accordion {
+    fn base(&self) -> &WidgetBase {
+        &self.0.base
+    }
+
+    fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {
+        self.0.sections.forget_removed(&self.0.children);
+        let titles_fit = self.titles_fit(text);
+        // Never narrower than `min_width` or the titles, whatever the parent says.
+        let min_width = self.0.min_width.get().max(titles_fit);
+
+        let width = match self.0.width.get() {
+            Sizing::Fill => constraints.max.w,
+            Sizing::Fixed(v) => v,
+            Sizing::Fit => titles_fit,
+        };
+        let width = width
+            .min(constraints.max.w)
+            .max(constraints.min.w)
+            .max(min_width);
+        let header_height = self.header_height(text);
+        let spacing = self.0.spacing.get().unwrap_or(theme::current().spacing);
+        // Sections sit inset from the background's edge.
+        let p = self.inner_pad();
+
+        let mut y = p;
+        if self.0.collapsible.get() {
+            // A square hamburger button, as tall as a header.
+            let button = Rect::new(
+                Point::new(origin.x + p, origin.y + y),
+                Size::new(header_height, header_height),
+            );
+            self.0.menu_button.set(button);
+            y += header_height;
+            if self.is_collapsed() {
+                return self.layout_collapsed(origin, constraints, y, header_height);
+            }
+            y += spacing;
+        } else if self.is_collapsed() {
+            // No toggle button: the letter squares start at the top.
+            return self.layout_collapsed(origin, constraints, y - spacing, header_height);
+        }
+        let (left, inner_width) = (origin.x + p, (width - 2.0 * p).max(0.0));
+
+        let mut first = true;
+        self.0.children.for_each(|content| {
+            if !first {
+                y += spacing;
+            }
+            first = false;
+
+            let mut section = self.section(content);
+            section.header = Rect::new(
+                Point::new(left, origin.y + y),
+                Size::new(inner_width, header_height),
+            );
+            if section.button.is_some() {
+                // A plain button fills the header's place.
+                content.layout(text, section.header.origin(), Constraints::tight(Size::new(section.header.w, section.header.h)));
+                y += header_height;
+                self.0.sections.set(content, section);
+                return;
+            }
+            y += header_height;
+
+            if section.open {
+                y += CONTENT_GAP;
+                // Content gets the full width less the indent, and whatever
+                // height is left.
+                let indent = self.0.indent.get().min(inner_width);
+                let content_width = inner_width - indent;
+                let room = Size::new(content_width, (constraints.max.h - y - p).max(0.0));
+                let content_constraints = Constraints {
+                    min: Size::new(content_width, 0.0),
+                    max: room,
+                };
+                let at = Point::new(left + indent, origin.y + y);
+                y += content.layout(text, at, content_constraints).h;
+            }
+            self.0.sections.set(content, section);
+        });
+
+        let height = self.final_height(y + p, constraints);
+        let mut size = constraints.constrain(Size::new(width, height));
+        // The minimum width beats the parent's limit, so the background and
+        // whatever the parent places next both use the real width.
+        size.w = size.w.max(min_width);
+        self.0.base.set_rect(Rect::new(origin, size));
+        size
+    }
+
+    fn paint(&self, canvas: &mut Canvas, input: &Input) {
+        let t = theme::current();
+        if self.0.show_background.get() {
+            let bg = self.0.background.get().unwrap_or(t.surface);
+            canvas.fill_rounded_rect(self.rect(), t.radius, bg);
+        }
+        let hovered = |r: Rect| input.mouse.is_some_and(|p| r.contains(p));
+        if self.0.collapsible.get() {
+            let button = self.0.menu_button.get();
+            let bg = if hovered(button) { t.hover } else { t.border };
+            canvas.fill_rounded_rect(button, t.radius, bg);
+            let icon_area = Rect::new(
+                Point::new(
+                    button.x + (button.w - MENU_ICON_SIZE) / 2.0,
+                    button.y + (button.h - MENU_ICON_SIZE) / 2.0,
+                ),
+                Size::new(MENU_ICON_SIZE, MENU_ICON_SIZE),
+            );
+            icons::draw(canvas, Icon::Menu, icon_area, t.text_dim);
+        }
+        if self.is_collapsed() {
+            let open_popup = self.0.popup.borrow().clone().filter(|p| {
+                self.find_window().is_some_and(|w| w.is_popup(p.base()))
+            });
+            self.0.children.for_each(|content| {
+                let section = self.section(content);
+                let square = section.header;
+                let showing = open_popup
+                    .as_ref()
+                    .is_some_and(|p| std::ptr::eq(p.0.content.base(), content.base()));
+                // Buttons look like buttons; sections like headers.
+                // The square whose popup is open is marked in the accent color.
+                let (bg, fg) = match (&section.button, hovered(square)) {
+                    (Some(button), hover) => button.colors(hover, false),
+                    (None, _) if showing => (t.accent, t.on_accent),
+                    (None, true) => (t.hover, t.text),
+                    (None, false) => (t.border, t.text),
+                };
+                canvas.fill_rounded_rect(square, t.radius, bg);
+                // A button with an icon shows the icon; anything else its
+                // first letter.
+                if let Some(icon) = section.button.as_ref().and_then(|b| b.icon()) {
+                    let area = Rect::new(
+                        Point::new(
+                            square.x + (square.w - MENU_ICON_SIZE) / 2.0,
+                            square.y + (square.h - MENU_ICON_SIZE) / 2.0,
+                        ),
+                        Size::new(MENU_ICON_SIZE, MENU_ICON_SIZE),
+                    );
+                    icons::draw(canvas, icon, area, fg);
+                    return;
+                }
+                let letter = section.letter();
+                let size = canvas.text().measure(&letter, t.font_size);
+                let at = Point::new(
+                    square.x + (square.w - size.w) / 2.0,
+                    square.y + (square.h - size.h) / 2.0,
+                );
+                canvas.draw_text(&letter, at, t.font_size, fg);
+            });
+            return;
+        }
+        self.0.children.for_each(|content| {
+            let section = self.section(content);
+            if section.button.is_some() {
+                content.paint(canvas, input);
+                return;
+            }
+            let header = section.header;
+            let bg = if hovered(header) { t.hover } else { t.border };
+            canvas.fill_rounded_rect(header, t.radius, bg);
+
+            let text_at = Point::new(header.x + HEADER_PAD_X, header.y + HEADER_PAD_Y);
+            let icon = if section.open { Icon::ChevronDown } else { Icon::ChevronRight };
+            let icon_area = Rect::new(
+                Point::new(header.x + HEADER_PAD_X, header.y + (header.h - ICON_SIZE) / 2.0),
+                Size::new(ICON_SIZE, ICON_SIZE),
+            );
+            icons::draw(canvas, icon, icon_area, t.text_dim);
+            let title_at = Point::new(text_at.x + MARKER_WIDTH, text_at.y);
+            // Keep the title inside its header, even if squeezed.
+            canvas.with_clip(header, |canvas| {
+                canvas.draw_text(&section.title, title_at, t.font_size, t.text);
+            });
+
+            if section.open {
+                content.paint(canvas, input);
+            }
+        });
+    }
+
+    fn click(&self, press: Point, release: Point, out: &mut Vec<Action>) {
+        if self.0.collapsible.get() {
+            let button = self.0.menu_button.get();
+            if button.contains(press) && button.contains(release) {
+                let accordion = self.clone();
+                out.push(Box::new(move || accordion.toggle_collapsed()));
+                return;
+            }
+        }
+        let collapsed = self.is_collapsed();
+        self.0.children.for_each(|content| {
+            let section = self.section(content);
+            let hit = section.header.contains(press) && section.header.contains(release);
+            if collapsed {
+                if !hit {
+                    return;
+                }
+                if let Some(button) = section.button {
+                    out.push(Box::new(move || button.fire()));
+                } else {
+                    let accordion = self.clone();
+                    let content = content.clone_box();
+                    out.push(Box::new(move || accordion.open_popup(content.as_ref())));
+                }
+            } else if section.button.is_some() {
+                content.click(press, release, out);
+            } else if hit {
+                let accordion = self.clone();
+                let content = content.clone_box();
+                out.push(Box::new(move || accordion.toggle(content.as_ref())));
+            } else if section.open {
+                content.click(press, release, out);
+            }
+        });
+    }
+
+    fn drag_start(&self, at: Point) -> Option<DragFn> {
+        if self.is_collapsed() {
+            return None;
+        }
+        let mut found = None;
+        self.0.children.for_each(|content| {
+            if found.is_none() && self.section(content).open {
+                found = content.drag_start(at);
+            }
+        });
+        found
+    }
+
+    fn cursor_at(&self, at: Point) -> Option<Cursor> {
+        if self.is_collapsed() {
+            return None;
+        }
+        let mut found = None;
+        self.0.children.for_each(|content| {
+            if found.is_none() && self.section(content).open {
+                found = content.cursor_at(at);
+            }
+        });
+        found
+    }
+
+    fn as_container(&self) -> Option<&dyn Container> {
+        Some(self)
+    }
+}
+
+/// A section's content shown beside a collapsed accordion, in the window's
+/// popup layer. Its title sits on top.
+#[derive(Clone)]
+struct SectionPopup(Rc<PopupInner>);
+
+struct PopupInner {
+    base: WidgetBase,
+    accordion: Weak<Inner>,
+    content: Box<dyn Widget>,
+    /// The title row, level with the section's square in the strip.
+    header: Cell<Rect>,
+}
+
+impl SectionPopup {
+    fn accordion(&self) -> Option<Accordion> {
+        self.0.accordion.upgrade().map(Accordion)
+    }
+
+    fn title(&self) -> String {
+        self.accordion()
+            .map(|a| a.section(self.0.content.as_ref()).title())
+            .unwrap_or_default()
+    }
+}
+
+impl Widget for SectionPopup {
+    fn base(&self) -> &WidgetBase {
+        &self.0.base
+    }
+
+    /// `origin` and `constraints.max` are the window's content area; the
+    /// popup places itself beside its section's square within it, with its
+    /// title row level with the square, like the section folded out.
+    fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {
+        let Some(accordion) = self.accordion().filter(|a| a.is_collapsed() && a.is_visible()) else {
+            self.0.base.set_rect(Rect::default());
+            return Size::default();
+        };
+        let content = self.0.content.as_ref();
+        let anchor = accordion.section(content).header;
+        let area = Rect::new(origin, constraints.max);
+        let p = INNER_PAD;
+        let header_height = accordion.header_height(text);
+        let top_part = p + header_height + CONTENT_GAP;
+        let room = (area.h - top_part - p).max(0.0);
+
+        // As wide as the expanded accordion, but never cramped.
+        let width = match accordion.0.width.get() {
+            Sizing::Fixed(v) => v,
+            _ => 0.0,
+        }
+        .max(POPUP_MIN_WIDTH)
+        .max(accordion.0.min_width.get())
+        .max(accordion.titles_fit(text))
+        .min(area.w);
+        let x = (accordion.rect().x + accordion.rect().w + POPUP_GAP)
+            .min(area.x + area.w - width)
+            .max(area.x);
+        let inner_width = (width - 2.0 * p).max(0.0);
+
+        let content_constraints = Constraints {
+            min: Size::new(inner_width, 0.0),
+            max: Size::new(inner_width, room),
+        };
+        let content_h = content.layout(text, Point::ZERO, content_constraints).h;
+        let height = (top_part + content_h + p).min(area.h);
+        let y = (anchor.y - p).min(area.y + area.h - height).max(area.y);
+
+        self.0.header.set(Rect::new(
+            Point::new(x + p, y + p),
+            Size::new(inner_width, header_height),
+        ));
+        content.layout(text, Point::new(x + p, y + top_part), content_constraints);
+        let size = Size::new(width, height);
+        self.0.base.set_rect(Rect::new(Point::new(x, y), size));
+        size
+    }
+
+    fn paint(&self, canvas: &mut Canvas, input: &Input) {
+        let rect = self.rect();
+        if rect.w <= 0.0 {
+            return;
+        }
+        let t = theme::current();
+        let bg = self
+            .accordion()
+            .and_then(|a| a.0.background.get())
+            .unwrap_or(t.surface);
+        // A soft shadow: rings of faint black, widest first.
+        let steps = 4;
+        for i in (1..=steps).rev() {
+            let grow = SHADOW * i as f32 / steps as f32;
+            let r = Rect::new(
+                Point::new(rect.x - grow, rect.y - grow + 2.0),
+                Size::new(rect.w + 2.0 * grow, rect.h + 2.0 * grow),
+            );
+            canvas.fill_rounded_rect(r, t.radius + grow, Color::rgba(0x000000, 18));
+        }
+        canvas.fill_rounded_rect(rect, t.radius, t.border);
+        canvas.fill_rounded_rect(rect.inset(1.0), (t.radius - 1.0).max(0.0), bg);
+
+        // The title row, drawn like an open section's header.
+        let header = self.0.header.get();
+        canvas.fill_rounded_rect(header, t.radius, t.border);
+        let icon_area = Rect::new(
+            Point::new(header.x + HEADER_PAD_X, header.y + (header.h - ICON_SIZE) / 2.0),
+            Size::new(ICON_SIZE, ICON_SIZE),
+        );
+        icons::draw(canvas, Icon::ChevronDown, icon_area, t.text_dim);
+        let title_at = Point::new(header.x + HEADER_PAD_X + MARKER_WIDTH, header.y + HEADER_PAD_Y);
+        canvas.with_clip(rect, |canvas| {
+            canvas.with_clip(header, |canvas| {
+                canvas.draw_text(&self.title(), title_at, t.font_size, t.text);
+            });
+            self.0.content.paint(canvas, input);
+        });
+    }
+
+    /// Clicks go to the content; one that does something (e.g. a button
+    /// in it) also closes the popup, like a menu.
+    fn click(&self, press: Point, release: Point, out: &mut Vec<Action>) {
+        let before = out.len();
+        self.0.content.click(press, release, out);
+        if out.len() > before {
+            if let Some(accordion) = self.accordion() {
+                out.push(Box::new(move || accordion.close_popup()));
+            }
+        }
+    }
+
+    fn drag_start(&self, at: Point) -> Option<DragFn> {
+        self.0.content.drag_start(at)
+    }
+
+    fn cursor_at(&self, at: Point) -> Option<Cursor> {
+        self.0.content.cursor_at(at)
+    }
+
+    fn scroll(&self, at: Point, delta: f32) -> bool {
+        self.0.content.scroll(at, delta)
+    }
+}
+
+impl Container for Accordion {
+    fn children(&self) -> &Children {
+        &self.0.children
+    }
+
+    /// Adds a section titled "Section N". Prefer `add_section`.
+    fn add(&self, widget: &dyn Widget) {
+        self.add_section(format!("Section {}", self.count() + 1), widget);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::prelude::*;
+
+    #[test]
+    fn one_section_open_at_a_time_when_not_allow_multiple() {
+        let accordion = Accordion::new().allow_multiple(false);
+        let (a, b) = (Label::new("a"), Label::new("b"));
+        accordion.add_section("A", &a);
+        accordion.add_section("B", &b);
+        assert!(!accordion.is_open(&a) && !accordion.is_open(&b));
+
+        accordion.toggle(&a);
+        assert!(accordion.is_open(&a));
+        accordion.toggle(&b);
+        assert!(!accordion.is_open(&a) && accordion.is_open(&b));
+        accordion.toggle(&b);
+        assert!(!accordion.is_open(&b));
+    }
+
+    #[test]
+    fn several_sections_can_be_open_by_default() {
+        let accordion = Accordion::new();
+        let (a, b) = (Label::new("a"), Label::new("b"));
+        accordion.add_section("A", &a);
+        accordion.add_section("B", &b);
+        accordion.set_open(&a, true);
+        accordion.set_open(&b, true);
+        assert!(accordion.is_open(&a) && accordion.is_open(&b));
+    }
+
+    #[test]
+    fn min_width_holds_against_a_narrower_parent() {
+        let Ok(text) = Text::load_default() else { return };
+        let accordion = Accordion::new().min_width(120.0);
+        accordion.add_section("A", &Label::new("a"));
+        // Like a DockPanel handle dragged down to 40px.
+        let tight = Constraints::tight(Size::new(40.0, 300.0));
+        let size = accordion.layout(&text, Point::ZERO, tight);
+        assert_eq!(size.w, 120.0);
+        assert_eq!(accordion.rect().w, 120.0);
+    }
+
+    #[test]
+    fn collapsing_shrinks_to_the_menu_button() {
+        let Ok(text) = Text::load_default() else { return };
+        let accordion = Accordion::new().collapsible(true).width(Sizing::Fixed(200.0)).min_width(150.0);
+        accordion.add_section("A", &Label::new("a"));
+        let loose = Constraints::loose(Size::new(400.0, 300.0));
+        let open = accordion.layout(&text, Point::ZERO, loose);
+        assert_eq!(open.w, 200.0);
+
+        // Click the hamburger button.
+        let button = accordion.0.menu_button.get();
+        let at = Point::new(button.x + 1.0, button.y + 1.0);
+        let mut actions = Vec::new();
+        accordion.click(at, at, &mut actions);
+        actions.into_iter().for_each(|a| a());
+        assert!(accordion.is_collapsed());
+
+        let collapsed = accordion.layout(&text, Point::ZERO, loose);
+        assert!(collapsed.w < 150.0);
+        accordion.toggle_collapsed();
+        assert_eq!(accordion.layout(&text, Point::ZERO, loose).w, 200.0);
+    }
+
+    #[test]
+    fn collapsed_without_toggle_is_a_strip_of_buttons() {
+        let Ok(text) = Text::load_default() else { return };
+        let accordion = Accordion::new().collapsed(true);
+        let button = Button::new("Inspector");
+        let clicks = std::rc::Rc::new(std::cell::Cell::new(0));
+        let count = clicks.clone();
+        button.on_click(move |_| count.set(count.get() + 1));
+        accordion.add_button(&button);
+        let size = accordion.layout(&text, Point::ZERO, Constraints::loose(Size::new(400.0, 300.0)));
+        assert!(size.w < 100.0);
+
+        // The square is at the top (no hamburger above it) and clicks the button.
+        let square = accordion.section(&button).header;
+        assert_eq!(square.y, accordion.inner_pad());
+        click_at(&accordion, square);
+        assert_eq!(clicks.get(), 1);
+        assert!(accordion.is_collapsed());
+    }
+
+    fn click_at(widget: &dyn Widget, r: Rect) {
+        let at = Point::new(r.x + r.w / 2.0, r.y + r.h / 2.0);
+        let mut actions = Vec::new();
+        widget.click(at, at, &mut actions);
+        actions.into_iter().for_each(|a| a());
+    }
+
+    #[test]
+    fn collapsed_button_square_clicks_the_button() {
+        let Ok(text) = Text::load_default() else { return };
+        let accordion = Accordion::new().collapsible(true);
+        let button = Button::new("home");
+        let clicks = std::rc::Rc::new(std::cell::Cell::new(0));
+        let c = clicks.clone();
+        button.on_click(move |_| c.set(c.get() + 1));
+        accordion.add_button(&button);
+        accordion.set_collapsed(true);
+        let loose = Constraints::loose(Size::new(400.0, 300.0));
+        accordion.layout(&text, Point::ZERO, loose);
+
+        let square = accordion.section(&button).header;
+        assert_eq!(accordion.section(&button).letter(), "H");
+        click_at(&accordion, square);
+        assert_eq!(clicks.get(), 1);
+    }
+
+    #[test]
+    fn button_icons_change_the_natural_size() {
+        let Ok(text) = Text::load_default() else { return };
+        let loose = Constraints::loose(Size::new(400.0, 300.0));
+        let plain = Button::new("Save").layout(&text, Point::ZERO, loose);
+        let left = Button::new("Save").with_icon(Icon::Sun).layout(&text, Point::ZERO, loose);
+        let top = Button::new("Save")
+            .with_icon(Icon::Sun)
+            .icon_position(IconPosition::Top)
+            .layout(&text, Point::ZERO, loose);
+        assert!(left.w > plain.w && left.h == plain.h);
+        assert!(top.h > plain.h && top.w == plain.w);
+        let only = Button::new("").with_icon(Icon::Sun).layout(&text, Point::ZERO, loose);
+        assert_eq!(only.w, only.h);
+    }
+
+    #[test]
+    fn collapsed_section_square_opens_a_popup() {
+        let Ok(text) = Text::load_default() else { return };
+        let window = Window::new("test");
+        let accordion = Accordion::new().collapsible(true);
+        let content = Label::new("inside");
+        accordion.add_section("General", &content);
+        window.add(&accordion);
+        accordion.set_collapsed(true);
+        let loose = Constraints::loose(Size::new(400.0, 300.0));
+        accordion.layout(&text, Point::ZERO, loose);
+
+        click_at(&accordion, accordion.section(&content).header);
+        let popup = window.popup().expect("popup opened");
+        popup.layout(&text, Point::ZERO, loose);
+        assert!(popup.rect().x >= accordion.rect().w);
+        assert!(content.rect().x >= popup.rect().x);
+
+        // Expanding closes it.
+        accordion.set_collapsed(false);
+        assert!(window.popup().is_none());
+    }
+
+    #[test]
+    fn not_collapsible_by_default() {
+        let accordion = Accordion::new();
+        assert!(!accordion.is_collapsed());
+        assert!(!accordion.0.collapsible.get());
+    }
+
+    #[test]
+    fn content_inside_finds_its_window() {
+        let window = Window::new("test");
+        let accordion = Accordion::new();
+        let notes = TextArea::new();
+        accordion.add_section("Notes", &notes);
+        window.add(&accordion);
+
+        notes.focus();
+        assert!(notes.has_focus());
+        assert_eq!(notes.parent().count(), 1);
+    }
+}
+
+

@@ -1,5 +1,11 @@
+pub mod animation;
+pub mod chrome;
 pub mod container;
+pub mod icons;
+pub mod scale;
+pub mod syntax;
 pub mod theme;
+pub mod timer;
 pub mod widget;
 pub mod widgets;
 pub mod window;

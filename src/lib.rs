@@ -11,6 +11,9 @@ pub mod platform;
 pub mod render;
 pub mod ui;
 
+pub use ui::icons::set_icons;
+pub use ui::scale::set_scale;
+pub use ui::theme::set_theme;
 pub use ui::window::{run, show, Window};
 
 pub mod prelude {
@@ -18,9 +21,20 @@ pub mod prelude {
     pub use crate::base::geometry::{Point, Rect, Size};
     pub use crate::render::canvas::Canvas;
     pub use crate::render::text::Text;
-    pub use crate::ui::theme;
-    pub use crate::ui::container::{Children, Container};
-    pub use crate::ui::widget::{Action, Input, Widget, WidgetBase};
-    pub use crate::ui::widgets::{Axis, Button, Label, Panel, Stack};
+    pub use crate::ui::container::{ChildData, Children, Container};
+    pub use crate::ui::animation::request_frame;
+    pub use crate::ui::chrome::{Decorations, TitleBar};
+    pub use crate::ui::icons::{set_icons, DefaultIcons, Icon, IconSet};
+    pub use crate::ui::scale::{self, set_scale};
+    pub use crate::ui::syntax::{Syntax, SyntaxColors, TokenKind};
+    pub use crate::ui::theme::{self, set_theme, Theme};
+    pub use crate::ui::timer::{every, Timer};
+    pub use crate::ui::widget::{
+        Action, Align, Constraints, Cursor, DragFn, Input, Key, Sizing, Widget, WidgetBase,
+    };
+    pub use crate::ui::widgets::{
+        Accordion, Axis, Button, Candle, Chart, ComboBox, IconPosition, Dock, DockPanel, Flow, Grid, Label, Panel, Series, Stack, Switch, SwitchSide, TabPanel,
+        TextArea, TextBox,
+    };
     pub use crate::ui::window::{run, show, Window, WindowRef};
 }

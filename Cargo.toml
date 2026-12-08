@@ -5,10 +5,25 @@ edition = "2021"
 description = "A GUI toolkit that draws every pixel itself."
 license = "MIT OR Apache-2.0"
 
+# Themes and icon sets ship as separate packages in packages/.
+[workspace]
+members = [".", "packages/*"]
+
 [dependencies]
 winit = "0.30"      # window + input only, no drawing
 softbuffer = "0.4"  # raw &mut [u32] pixel buffer for that window
-fontdue = "0.9"     # glyph rasterization (coverage bitmaps)
+ab_glyph = "0.2"    # glyph outlines read on demand, rasterized to coverage bitmaps
+
+[dev-dependencies]
+# Themes used by the demo.
+limitless-theme-light = { path = "packages/theme-light" }
+limitless-themes = { path = "packages/themes" }
+
+# Demos live in demos/ (not examples/), so each is listed here.
+# Run with: cargo run --example general
+[[example]]
+name = "general"
+path = "demos/general/main.rs"
 
 # Software rendering is very slow without optimizations.
 [profile.dev]

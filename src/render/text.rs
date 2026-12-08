@@ -2,9 +2,20 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use fontdue::{Font, FontSettings, Metrics};
+use ab_glyph::{Font, FontVec, PxScale, ScaleFont};
 
 use crate::base::geometry::Size;
+
+/// Where a rasterized glyph sits relative to the pen position on the baseline.
+pub struct Metrics {
+    /// Left edge of the bitmap, from the pen position.
+    pub xmin: i32,
+    /// Bottom edge of the bitmap, up from the baseline.
+    pub ymin: i32,
+    pub width: usize,
+    pub height: usize,
+    pub advance_width: f32,
+}
 
 pub struct Glyph {
     pub metrics: Metrics,
@@ -12,9 +23,15 @@ pub struct Glyph {
     pub coverage: Vec<u8>,
 }
 
+/// Glyphs kept in the cache before it is emptied and refilled on demand.
+const CACHE_LIMIT: usize = 2048;
+
 /// A loaded font plus a cache of rasterized glyphs.
+///
+/// Outlines are read from the font file on demand rather than parsed up
+/// front, so a font costs little more than its file size in memory.
 pub struct Text {
-    font: Font,
+    font: FontVec,
     cache: RefCell<HashMap<(char, u32), Rc<Glyph>>>,
 }
 
@@ -36,7 +53,7 @@ const FONT_CANDIDATES: &[&str] = &[
 
 impl Text {
     pub fn from_bytes(bytes: Vec<u8>) -> Result<Self, String> {
-        let font = Font::from_bytes(bytes, FontSettings::default()).map_err(|e| e.to_string())?;
+        let font = FontVec::try_from_vec(bytes).map_err(|e| e.to_string())?;
         Ok(Self {
             font,
             cache: RefCell::new(HashMap::new()),
@@ -58,24 +75,26 @@ impl Text {
         Err("no usable font found; set LIMITLESS_UI_FONT=/path/to/font.ttf".into())
     }
 
+    /// The font scaled so that one em is `px` pixels.
+    fn scaled(&self, px: f32) -> ab_glyph::PxScaleFont<&FontVec> {
+        let em = self.font.units_per_em().unwrap_or(1000.0);
+        let scale = PxScale::from(px * self.font.height_unscaled() / em);
+        self.font.as_scaled(scale)
+    }
+
     pub fn ascent(&self, px: f32) -> f32 {
-        self.font
-            .horizontal_line_metrics(px)
-            .map_or(px * 0.8, |m| m.ascent)
+        self.scaled(px).ascent()
     }
 
     pub fn line_height(&self, px: f32) -> f32 {
-        self.font
-            .horizontal_line_metrics(px)
-            .map_or(px * 1.2, |m| m.ascent - m.descent)
+        let f = self.scaled(px);
+        f.ascent() - f.descent()
     }
 
     /// Size of a single line of text at `px`.
     pub fn measure(&self, s: &str, px: f32) -> Size {
-        let w = s
-            .chars()
-            .map(|c| self.font.metrics(c, px).advance_width)
-            .sum();
+        let f = self.scaled(px);
+        let w = s.chars().map(|c| f.h_advance(f.glyph_id(c))).sum();
         Size::new(w, self.line_height(px))
     }
 
@@ -84,9 +103,40 @@ impl Text {
         if let Some(g) = self.cache.borrow().get(&key) {
             return g.clone();
         }
-        let (metrics, coverage) = self.font.rasterize(ch, px);
-        let g = Rc::new(Glyph { metrics, coverage });
-        self.cache.borrow_mut().insert(key, g.clone());
+        let g = Rc::new(self.rasterize(ch, px));
+        let mut cache = self.cache.borrow_mut();
+        if cache.len() >= CACHE_LIMIT {
+            cache.clear();
+        }
+        cache.insert(key, g.clone());
         g
+    }
+
+    fn rasterize(&self, ch: char, px: f32) -> Glyph {
+        let f = self.scaled(px);
+        let id = f.glyph_id(ch);
+        let advance_width = f.h_advance(id);
+        let Some(outline) = f.outline_glyph(id.with_scale(f.scale())) else {
+            // Whitespace and the like: nothing to draw, just advance.
+            let metrics = Metrics { xmin: 0, ymin: 0, width: 0, height: 0, advance_width };
+            return Glyph { metrics, coverage: Vec::new() };
+        };
+        let bounds = outline.px_bounds();
+        let width = bounds.width() as usize;
+        let height = bounds.height() as usize;
+        let mut coverage = vec![0u8; width * height];
+        outline.draw(|x, y, c| {
+            if let Some(p) = coverage.get_mut(y as usize * width + x as usize) {
+                *p = (c.clamp(0.0, 1.0) * 255.0).round() as u8;
+            }
+        });
+        let metrics = Metrics {
+            xmin: bounds.min.x as i32,
+            ymin: -(bounds.max.y as i32),
+            width,
+            height,
+            advance_width,
+        };
+        Glyph { metrics, coverage }
     }
 }

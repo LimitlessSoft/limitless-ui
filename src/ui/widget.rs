@@ -16,6 +16,110 @@ pub struct Input {
     pub pressed_at: Option<Point>,
 }
 
+/// How a container sizes its children along one axis (width or height).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Sizing {
+    /// Each child keeps its natural size.
+    #[default]
+    Fit,
+    /// Children take all the room (shared equally in a stack's direction).
+    Fill,
+    /// Every child is exactly this many logical pixels.
+    Fixed(f32),
+}
+
+/// Where a child sits in the space it was given but did not fill.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Align {
+    /// Left, or top.
+    #[default]
+    Start,
+    Center,
+    /// Right, or bottom.
+    End,
+}
+
+impl Align {
+    /// How far to move something of size `used` within `room`.
+    pub fn offset(self, room: f32, used: f32) -> f32 {
+        let free = (room - used).max(0.0);
+        match self {
+            Align::Start => 0.0,
+            Align::Center => free / 2.0,
+            Align::End => free,
+        }
+    }
+}
+
+/// The smallest and largest size a parent allows a child in `layout`.
+/// A widget picks its natural size, then `constrain`s it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Constraints {
+    pub min: Size,
+    pub max: Size,
+}
+
+impl Constraints {
+    /// Anything from nothing up to `max`.
+    pub fn loose(max: Size) -> Self {
+        Constraints {
+            min: Size::default(),
+            max,
+        }
+    }
+
+    /// Exactly `size`.
+    pub fn tight(size: Size) -> Self {
+        Constraints {
+            min: size,
+            max: size,
+        }
+    }
+
+    /// Clamp `size` into these limits (the minimum wins if they clash).
+    pub fn constrain(&self, size: Size) -> Size {
+        Size::new(
+            size.w.min(self.max.w).max(self.min.w),
+            size.h.min(self.max.h).max(self.min.h),
+        )
+    }
+}
+
+/// A key press, sent to the focused widget.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Key {
+    /// Typed text (one or more characters, already shifted/composed).
+    Text(String),
+    Backspace,
+    Delete,
+    Enter,
+    Tab,
+    Escape,
+    Left,
+    Right,
+    Up,
+    Down,
+    Home,
+    End,
+}
+
+/// Follows the pointer during a drag: called with its position on every
+/// move until the mouse button is released.
+pub type DragFn = Box<dyn FnMut(Point)>;
+
+/// Mouse pointer shapes a widget can ask for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Cursor {
+    #[default]
+    Arrow,
+    /// I-beam, over editable text.
+    Text,
+    /// Left-right arrows, over a vertical divider.
+    ResizeColumn,
+    /// Up-down arrows, over a horizontal divider.
+    ResizeRow,
+}
+
 /// Something to run after a click (e.g. a button's `on_click`).
 /// Run later, once the runtime has let go of the widget tree.
 pub type Action = Box<dyn FnOnce()>;
@@ -25,6 +129,7 @@ pub type Action = Box<dyn FnOnce()>;
 pub struct WidgetBase {
     parent: RefCell<Weak<container::Inner>>,
     rect: Cell<Rect>,
+    hidden: Cell<bool>,
 }
 
 impl WidgetBase {
@@ -34,6 +139,11 @@ impl WidgetBase {
 
     pub fn set_rect(&self, rect: Rect) {
         self.rect.set(rect);
+    }
+
+    /// False after `set_visible(false)`.
+    pub fn is_visible(&self) -> bool {
+        !self.hidden.get()
     }
 
     pub(crate) fn set_parent(&self, parent: Weak<container::Inner>) {
@@ -46,14 +156,43 @@ pub trait Widget: WidgetClone {
     /// The shared part every widget has. Usually `&self.0.base`.
     fn base(&self) -> &WidgetBase;
 
-    /// Size yourself within `max`, place children, remember your rect.
-    fn layout(&self, text: &Text, origin: Point, max: Size) -> Size;
+    /// Pick a size within `constraints`, place children, remember your rect.
+    fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size;
 
     /// Draw yourself using the rect computed in `layout`.
     fn paint(&self, canvas: &mut Canvas, input: &Input);
 
     /// A full click happened (press and release). Push an action if it was yours.
     fn click(&self, _press: Point, _release: Point, _out: &mut Vec<Action>) {}
+
+    /// The mouse button went down at `at`. Return a `DragFn` to follow the
+    /// pointer until release. Containers ask their children by default.
+    fn drag_start(&self, at: Point) -> Option<DragFn> {
+        self.as_container()?.children().drag_start(at)
+    }
+
+    /// The pointer shape wanted at `at`, if any. Containers ask their
+    /// children by default.
+    fn cursor_at(&self, at: Point) -> Option<Cursor> {
+        self.as_container()?.children().cursor_at(at)
+    }
+
+    /// The mouse wheel turned over `at`; `delta` is in logical pixels,
+    /// positive when the wheel moves up (content should move down). Return
+    /// true if you scrolled. Containers ask their children by default.
+    fn scroll(&self, at: Point, delta: f32) -> bool {
+        self.as_container()
+            .is_some_and(|c| c.children().scroll(at, delta))
+    }
+
+    /// Whether a parent may resize this widget right now (e.g. by a
+    /// `DockPanel` drag handle). Default true; a collapsed `TabPanel` says no.
+    fn resizable(&self) -> bool {
+        true
+    }
+
+    /// A key was pressed while this widget has focus.
+    fn key(&self, _key: &Key) {}
 
     /// Containers return `Some(self)`.
     fn as_container(&self) -> Option<&dyn Container> {
@@ -71,9 +210,53 @@ pub trait Widget: WidgetClone {
     ///
     /// Panics if the widget is not (yet) inside a window.
     fn window(&self) -> Window {
-        Children::from_weak(&self.base().parent.borrow())
-            .and_then(|parent| parent.window())
-            .expect("widget is not in a window")
+        self.find_window().expect("widget is not in a window")
+    }
+
+    /// The window this widget is in, if any.
+    fn find_window(&self) -> Option<Window> {
+        Children::from_weak(&self.base().parent.borrow()).and_then(|parent| parent.window())
+    }
+
+    /// Hide or show this widget. A hidden widget keeps its place in its
+    /// container but takes no space, is not drawn and gets no input.
+    fn set_visible(&self, visible: bool) {
+        self.base().hidden.set(!visible);
+        if !visible {
+            if let Some(window) = self.find_window() {
+                if window.is_focused(self.base()) {
+                    window.clear_focus();
+                }
+            }
+        }
+    }
+
+    /// False after `set_visible(false)`.
+    fn is_visible(&self) -> bool {
+        self.base().is_visible()
+    }
+
+    /// Take this widget out of the container it is in. Does nothing if it
+    /// is not in one. It can be added somewhere again later.
+    fn remove_from_parent(&self) {
+        // Let go of the parent borrow first: `remove` resets it.
+        let parent = Children::from_weak(&self.base().parent.borrow());
+        if let Some(parent) = parent {
+            parent.remove(self.clone_box().as_ref());
+        }
+    }
+
+    /// Send key presses to this widget. Does nothing if it is not in a window.
+    fn focus(&self) {
+        if let Some(window) = self.find_window() {
+            window.set_focus(self.clone_box());
+        }
+    }
+
+    /// Whether key presses go to this widget.
+    fn has_focus(&self) -> bool {
+        self.find_window()
+            .is_some_and(|window| window.is_focused(self.base()))
     }
 
     /// Where this widget was placed in the last layout.

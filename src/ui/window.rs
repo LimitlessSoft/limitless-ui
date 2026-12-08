@@ -26,8 +26,9 @@ use std::rc::{Rc, Weak};
 
 use crate::base::geometry::Size;
 use crate::platform::runtime;
+use crate::ui::chrome::Decorations;
 use crate::ui::container::Container;
-use crate::ui::widget::Widget;
+use crate::ui::widget::{Widget, WidgetBase};
 use crate::ui::widgets::Panel;
 
 pub const DEFAULT_SIZE: Size = Size::new(640.0, 480.0);
@@ -42,8 +43,16 @@ pub struct Window(Rc<Inner>);
 struct Inner {
     title: String,
     size: Cell<Size>,
+    decorations: RefCell<Decorations>,
+    resizable: Cell<bool>,
+    /// Decorations or resizable changed since the OS window last saw them.
+    chrome_changed: Cell<bool>,
     content: Panel,
     close_requested: Cell<bool>,
+    /// The widget key presses go to.
+    focused: RefCell<Option<Box<dyn Widget>>>,
+    /// Drawn above everything else (e.g. an open combo box list).
+    popup: RefCell<Option<Box<dyn Widget>>>,
 }
 
 /// A link from a widget back to its window that does not keep the window
@@ -63,8 +72,13 @@ impl Window {
         let window = Window(Rc::new(Inner {
             title: title.into(),
             size: Cell::new(DEFAULT_SIZE),
+            decorations: RefCell::new(Decorations::System),
+            resizable: Cell::new(true),
+            chrome_changed: Cell::new(false),
             content: Panel::new(),
             close_requested: Cell::new(false),
+            focused: RefCell::new(None),
+            popup: RefCell::new(None),
         }));
         window
             .0
@@ -78,6 +92,33 @@ impl Window {
     pub fn size(self, width: f32, height: f32) -> Self {
         self.0.size.set(Size::new(width, height));
         self
+    }
+
+    /// Who draws the title bar and border: the desktop environment
+    /// (`Decorations::System`, the default), us (`Decorations::Custom`), or
+    /// nobody (`Decorations::None`). Set before the window is shown.
+    pub fn decorations(self, decorations: Decorations) -> Self {
+        *self.0.decorations.borrow_mut() = decorations;
+        self
+    }
+
+    /// Whether the user can resize the window (default true).
+    /// Set before the window is shown.
+    pub fn resizable(self, resizable: bool) -> Self {
+        self.0.resizable.set(resizable);
+        self
+    }
+
+    /// Change the decorations of a window that may already be open.
+    pub fn set_decorations(&self, decorations: Decorations) {
+        *self.0.decorations.borrow_mut() = decorations;
+        self.0.chrome_changed.set(true);
+    }
+
+    /// Allow or forbid resizing a window that may already be open.
+    pub fn set_resizable(&self, resizable: bool) {
+        self.0.resizable.set(resizable);
+        self.0.chrome_changed.set(true);
     }
 
     /// Add a widget to the window's panel (placed at 0,0).
@@ -95,9 +136,64 @@ impl Window {
         self.0.content.move_to(widget, x, y);
     }
 
+    /// Take a widget out of the window. Returns false if it was not in it.
+    pub fn remove(&self, widget: &dyn Widget) -> bool {
+        self.0.content.remove(widget)
+    }
+
     /// Number of widgets added so far.
     pub fn count(&self) -> usize {
         self.0.content.count()
+    }
+
+    /// Take focus away from whichever widget has it.
+    pub fn clear_focus(&self) {
+        *self.0.focused.borrow_mut() = None;
+    }
+
+    pub(crate) fn set_focus(&self, widget: Box<dyn Widget>) {
+        *self.0.focused.borrow_mut() = Some(widget);
+    }
+
+    /// Another handle to the focused widget, if any.
+    pub(crate) fn focused(&self) -> Option<Box<dyn Widget>> {
+        self.0.focused.borrow().as_ref().map(|w| w.clone_box())
+    }
+
+    pub(crate) fn is_focused(&self, base: &WidgetBase) -> bool {
+        self.0
+            .focused
+            .borrow()
+            .as_ref()
+            .is_some_and(|w| std::ptr::eq(w.base(), base))
+    }
+
+    /// Show `widget` above everything else, replacing any open popup. It
+    /// gets the window's content area in `layout` (origin and max size) and
+    /// places itself in it. A press outside it closes it, as does Escape.
+    pub fn open_popup(&self, widget: &dyn Widget) {
+        *self.0.popup.borrow_mut() = Some(widget.clone_box());
+    }
+
+    /// Close the popup, if one is open.
+    pub fn close_popup(&self) {
+        // Drop it after the borrow ends: dropping may run arbitrary code.
+        let old = self.0.popup.borrow_mut().take();
+        drop(old);
+    }
+
+    /// Another handle to the open popup, if any.
+    pub(crate) fn popup(&self) -> Option<Box<dyn Widget>> {
+        self.0.popup.borrow().as_ref().map(|w| w.clone_box())
+    }
+
+    /// Whether the open popup is the widget with this `base`.
+    pub(crate) fn is_popup(&self, base: &WidgetBase) -> bool {
+        self.0
+            .popup
+            .borrow()
+            .as_ref()
+            .is_some_and(|w| std::ptr::eq(w.base(), base))
     }
 
     /// Close this window. Closing the main window quits the app.
@@ -107,6 +203,19 @@ impl Window {
 
     pub(crate) fn title(&self) -> &str {
         &self.0.title
+    }
+
+    pub(crate) fn decorations_ref(&self) -> std::cell::Ref<'_, Decorations> {
+        self.0.decorations.borrow()
+    }
+
+    /// True once after `set_decorations` / `set_resizable` was called.
+    pub(crate) fn take_chrome_changed(&self) -> bool {
+        self.0.chrome_changed.replace(false)
+    }
+
+    pub(crate) fn is_resizable(&self) -> bool {
+        self.0.resizable.get()
     }
 
     pub(crate) fn initial_size(&self) -> Size {

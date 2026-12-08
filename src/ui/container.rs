@@ -2,14 +2,19 @@
 //!
 //! To make a container, put a `Children` in it, implement `Container`
 //! (just `children()`), and return `Some(self)` from `Widget::as_container`.
-//! `add`, `count` and `clear` then come for free.
+//! `add`, `remove`, `count` and `clear` then come for free.
+//!
+//! Hidden children (`widget.set_visible(false)`) are skipped by `for_each`
+//! and everything built on it (paint, click, ...), so containers lay out,
+//! draw and hit-test only the visible ones without any extra work.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
 use crate::base::geometry::Point;
 use crate::render::canvas::Canvas;
-use crate::ui::widget::{Action, Input, Widget};
+use crate::ui::widget::{Action, Cursor, DragFn, Input, Widget, WidgetBase};
 use crate::ui::window::{Window, WindowRef};
 
 /// Anything widgets can be added to (like `IContainer`).
@@ -22,7 +27,12 @@ pub trait Container: Widget {
         self.children().add(widget);
     }
 
-    /// Number of children.
+    /// Take `widget` out of this container. Returns false if it was not in it.
+    fn remove(&self, widget: &dyn Widget) -> bool {
+        self.children().remove(widget)
+    }
+
+    /// Number of children, hidden ones included.
     fn count(&self) -> usize {
         self.children().count()
     }
@@ -60,16 +70,64 @@ impl Children {
         self.0.list.borrow_mut().push(widget.clone_box());
     }
 
+    /// Take `widget` out of the list. Returns false if it was not in it.
+    pub fn remove(&self, widget: &dyn Widget) -> bool {
+        let target = id_of(widget);
+        let removed = {
+            let mut list = self.0.list.borrow_mut();
+            let Some(i) = list.iter().position(|c| id_of(c.as_ref()) == target) else {
+                return false;
+            };
+            list.remove(i)
+        };
+        // Keys must not keep going to a widget that is no longer shown.
+        if let Some(window) = self.window() {
+            if window.is_focused(removed.base()) {
+                window.clear_focus();
+            }
+        }
+        detach(removed.as_ref());
+        true
+    }
+
+    /// Number of children, hidden ones included.
     pub fn count(&self) -> usize {
         self.0.list.borrow().len()
     }
 
-    pub fn clear(&self) {
-        self.0.list.borrow_mut().clear();
+    /// Number of children that are not hidden.
+    pub fn visible_count(&self) -> usize {
+        self.0
+            .list
+            .borrow()
+            .iter()
+            .filter(|c| c.is_visible())
+            .count()
     }
 
-    /// Run `f` on each child in order.
+    pub fn clear(&self) {
+        let removed = std::mem::take(&mut *self.0.list.borrow_mut());
+        if let Some(window) = self.window() {
+            if removed.iter().any(|c| window.is_focused(c.base())) {
+                window.clear_focus();
+            }
+        }
+        for child in &removed {
+            detach(child.as_ref());
+        }
+    }
+
+    /// Run `f` on each visible child in order (hidden ones are skipped).
     pub fn for_each(&self, mut f: impl FnMut(&dyn Widget)) {
+        for child in self.0.list.borrow().iter() {
+            if child.is_visible() {
+                f(child.as_ref());
+            }
+        }
+    }
+
+    /// Run `f` on every child in order, hidden ones included.
+    pub fn for_each_all(&self, mut f: impl FnMut(&dyn Widget)) {
         for child in self.0.list.borrow().iter() {
             f(child.as_ref());
         }
@@ -83,6 +141,39 @@ impl Children {
     /// Pass a click to every child.
     pub fn click(&self, press: Point, release: Point, out: &mut Vec<Action>) {
         self.for_each(|child| child.click(press, release, out));
+    }
+
+    /// The first child that wants to start a drag at `at`.
+    pub fn drag_start(&self, at: Point) -> Option<DragFn> {
+        let mut found = None;
+        self.for_each(|child| {
+            if found.is_none() {
+                found = child.drag_start(at);
+            }
+        });
+        found
+    }
+
+    /// Offer a wheel turn to each child until one scrolls.
+    pub fn scroll(&self, at: Point, delta: f32) -> bool {
+        let mut done = false;
+        self.for_each(|child| {
+            if !done {
+                done = child.scroll(at, delta);
+            }
+        });
+        done
+    }
+
+    /// The first child that wants a particular pointer shape at `at`.
+    pub fn cursor_at(&self, at: Point) -> Option<Cursor> {
+        let mut found = None;
+        self.for_each(|child| {
+            if found.is_none() {
+                found = child.cursor_at(at);
+            }
+        });
+        found
     }
 
     /// The window this list is in, walking up through parent containers.
@@ -99,6 +190,50 @@ impl Children {
 
     pub(crate) fn set_window(&self, window: WindowRef) {
         *self.0.window.borrow_mut() = window;
+    }
+}
+
+/// Extra data a container keeps per child, such as a `Panel`'s x/y or a
+/// `DockPanel`'s side. It belongs to the container, not the widget.
+///
+/// Children are told apart by the address of their `WidgetBase`, which
+/// every handle (clone) to the same widget shares.
+pub struct ChildData<T>(RefCell<HashMap<*const WidgetBase, T>>);
+
+impl<T> Default for ChildData<T> {
+    fn default() -> Self {
+        ChildData(RefCell::new(HashMap::new()))
+    }
+}
+
+impl<T: Clone> ChildData<T> {
+    pub fn get(&self, widget: &dyn Widget) -> Option<T> {
+        self.0.borrow().get(&id_of(widget)).cloned()
+    }
+
+    pub fn set(&self, widget: &dyn Widget, value: T) {
+        self.0.borrow_mut().insert(id_of(widget), value);
+    }
+
+    /// Forget data for widgets no longer in `children`, so a new widget that
+    /// happens to reuse the same memory does not inherit it. Call from `layout`.
+    pub fn forget_removed(&self, children: &Children) {
+        let mut present = Vec::new();
+        // Hidden children keep their data; they may be shown again.
+        children.for_each_all(|child| present.push(id_of(child)));
+        self.0.borrow_mut().retain(|id, _| present.contains(id));
+    }
+}
+
+fn id_of(widget: &dyn Widget) -> *const WidgetBase {
+    widget.base()
+}
+
+/// Cut a removed widget's links to the list it was in.
+fn detach(widget: &dyn Widget) {
+    widget.base().set_parent(Weak::new());
+    if let Some(container) = widget.as_container() {
+        *container.children().0.parent.borrow_mut() = Weak::new();
     }
 }
 

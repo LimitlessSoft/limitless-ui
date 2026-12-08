@@ -8,7 +8,7 @@ A GUI toolkit that draws every pixel itself. No GTK, Qt or native widgets.
 |---|---|
 | Window, input events | `winit` (Wayland/X11, Win32, Cocoa) |
 | Raw pixel buffer | `softbuffer` (`&mut [u32]`, never draws) |
-| Glyph bitmaps | `fontdue` |
+| Glyph bitmaps | `ab_glyph` |
 | Shapes, antialiasing, text placement | **ours**: `src/render/canvas.rs` |
 | Widgets, layout, hit-testing | **ours**: `src/ui/` |
 | Window model (WinForms-style: add widgets, `on_click`) | **ours**: `src/ui/window.rs` |
@@ -17,22 +17,29 @@ A GUI toolkit that draws every pixel itself. No GTK, Qt or native widgets.
 ## Run
 
 ```sh
-cargo run --example simple
+cargo run --example general
 ```
 
 If no font is found, point it at one:
 
 ```sh
-LIMITLESS_UI_FONT=/path/to/font.ttf cargo run --example simple
+LIMITLESS_UI_FONT=/path/to/font.ttf cargo run --example general
 ```
 
 ## Model
 
 Like WinForms: create a window, create widgets, add them.
 
-- Containers (`Stack`, `Panel`) implement the `Container` trait: `add`, `count`, `clear`.
+- Containers implement the `Container` trait: `add`, `count`, `clear`.
+  - `Stack`: one after another, vertical or horizontal
+  - `Panel`: at an x/y (`add_at`, `move_to`)
+  - `Grid`: fixed number of columns, filled row by row
+  - `DockPanel`: stuck to an edge (`add_docked(&w, Dock::Top)`), plain `add` fills the rest
+  - `Flow`: left to right, wrapping to a new line
 - A window holds a `Panel` that puts widgets at 0,0. Add a `Stack` to lay them out.
 - Every widget has `parent()` (the container it is in) and `window()`.
+- `TextBox` (one line) and `TextArea` (many lines) take keyboard input once clicked; `on_change` runs after each edit.
+- `TextArea::syntax(Syntax::rust())` colors code. Presets: Rust, C, C#, JavaScript, Python; `Syntax::new("Lua").keywords(..).line_comment("--")` for any other language. Colors come from `Theme::syntax`.
 
 ```rust
 let window = Window::new("Hello").size(300.0, 400.0);
@@ -47,14 +54,15 @@ run(window) // main window; closing it quits
 ```
 
 `show(window)` opens more windows, `window.close()` closes one.
-Each window goes in its own file as a function returning `Window` (see `examples/simple/`).
+Each window goes in its own file as a function returning `Window`.
 
 To make your own container: embed a `Children`, implement `Container::children()`,
 and return `Some(self)` from `Widget::as_container()`.
 
 ## Roadmap
 
-- [ ] Keyboard input, focus, text field
+- [x] Keyboard input, focus, `TextBox` / `TextArea`
+- [ ] Text selection, clipboard, word wrap, blinking caret
 - [ ] Alignment, expand/fill, fixed sizes in `Stack`
 - [ ] Borders/strokes, shadows, images
 - [ ] Dirty-region redraw

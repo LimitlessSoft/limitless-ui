@@ -1,12 +1,14 @@
-use std::cell::RefCell;
-use std::collections::HashMap;
+use std::cell::Cell;
 use std::rc::Rc;
+
+use crate::base::color::Color;
 
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
-use crate::ui::container::{Children, Container};
-use crate::ui::widget::{Action, Input, Widget, WidgetBase};
+use crate::ui::container::{ChildData, Children, Container};
+use crate::ui::theme;
+use crate::ui::widget::{Action, Constraints, Input, Widget, WidgetBase};
 
 /// The simplest container: puts each child at the x/y you give it
 /// (0,0 if you use plain `add`), and fills the space it is given.
@@ -23,20 +25,29 @@ struct Inner {
     base: WidgetBase,
     children: Children,
     /// Child position relative to the panel's top-left corner.
-    positions: RefCell<HashMap<WidgetId, Point>>,
-}
-
-/// Identifies a widget by the address of its `WidgetBase`, which every
-/// handle to that widget shares.
-type WidgetId = *const WidgetBase;
-
-fn id_of(widget: &dyn Widget) -> WidgetId {
-    widget.base()
+    positions: ChildData<Point>,
+    background: Cell<Option<Color>>,
+    /// Fill with the current theme's `surface` (follows theme changes).
+    surface: Cell<bool>,
 }
 
 impl Panel {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Fill the panel's whole area with `color` (corners rounded by the theme's `radius`).
+    pub fn background(self, color: Color) -> Self {
+        self.0.background.set(Some(color));
+        self
+    }
+
+    /// Fill the panel with the theme's `surface` color, following theme
+    /// switches (unlike `.background(theme::current().surface)`, which
+    /// copies today's color).
+    pub fn surface(self) -> Self {
+        self.0.surface.set(true);
+        self
     }
 
     /// Add a widget at `x`, `y` (relative to the panel's top-left corner).
@@ -47,20 +58,12 @@ impl Panel {
 
     /// Move a widget that is already in this panel.
     pub fn move_to(&self, widget: &dyn Widget, x: f32, y: f32) {
-        self.0
-            .positions
-            .borrow_mut()
-            .insert(id_of(widget), Point::new(x, y));
+        self.0.positions.set(widget, Point::new(x, y));
     }
 
     /// Where a widget sits in this panel (0,0 if never moved).
     pub fn position_of(&self, widget: &dyn Widget) -> Point {
-        self.0
-            .positions
-            .borrow()
-            .get(&id_of(widget))
-            .copied()
-            .unwrap_or(Point::ZERO)
+        self.0.positions.get(widget).unwrap_or(Point::ZERO)
     }
 }
 
@@ -69,26 +72,24 @@ impl Widget for Panel {
         &self.0.base
     }
 
-    fn layout(&self, text: &Text, origin: Point, max: Size) -> Size {
-        let mut positions = self.0.positions.borrow_mut();
-        let mut present = Vec::new();
+    fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {
+        let max = constraints.max;
+        self.0.positions.forget_removed(&self.0.children);
         self.0.children.for_each(|child| {
-            let id = id_of(child);
-            present.push(id);
-            let p = positions.get(&id).copied().unwrap_or(Point::ZERO);
+            let p = self.position_of(child);
             let child_origin = Point::new(origin.x + p.x, origin.y + p.y);
             let room = Size::new((max.w - p.x).max(0.0), (max.h - p.y).max(0.0));
-            child.layout(text, child_origin, room);
+            child.layout(text, child_origin, Constraints::loose(room));
         });
-        // Forget positions of removed widgets, so a new widget that happens
-        // to reuse the same memory does not inherit one.
-        positions.retain(|id, _| present.contains(id));
-
         self.0.base.set_rect(Rect::new(origin, max));
         max
     }
 
     fn paint(&self, canvas: &mut Canvas, input: &Input) {
+        let surface = self.0.surface.get().then(|| theme::current().surface);
+        if let Some(bg) = self.0.background.get().or(surface) {
+            canvas.fill_rounded_rect(self.rect(), theme::current().radius, bg);
+        }
         self.0.children.paint(canvas, input);
     }
 
