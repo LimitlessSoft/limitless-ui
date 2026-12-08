@@ -58,6 +58,13 @@ pub struct PowerWindow(Rc<Inner>);
 struct Inner {
     window: Window,
     dock: DockPanel,
+    menus: Rc<Menus>,
+}
+
+/// The menus and their tools. Kept alive by the window, so tool buttons
+/// keep working after the `PowerWindow` handle is dropped; the buttons
+/// hold it weakly, so there is no cycle.
+struct Menus {
     left: SideMenu,
     right: SideMenu,
     bottom: SideMenu,
@@ -163,6 +170,84 @@ impl SideMenu {
     }
 }
 
+impl Menus {
+    fn add_tool(self: &Rc<Self>, menu: &SideMenu, button: &Button, content: &dyn Widget) {
+        let _ = button.clone().toggle(true);
+        let weak = Rc::downgrade(self);
+        button.on_click(move |b| {
+            if let Some(menus) = weak.upgrade() {
+                menus.tool_toggled(b);
+            }
+        });
+        self.tools.borrow_mut().push(Tool {
+            button: button.clone(),
+            title: button.text(),
+            content: content.clone_box(),
+        });
+        menu.add_button(button);
+        // A tool dragged to another menu takes its panel along.
+        for menu in self.menus() {
+            let weak: Weak<Menus> = Rc::downgrade(self);
+            menu.accordion.on_drop(move |_, item| {
+                if let Some(menus) = weak.upgrade() {
+                    menus.tool_moved(item);
+                }
+            });
+        }
+    }
+
+    fn menus(&self) -> [&SideMenu; 3] {
+        [&self.left, &self.right, &self.bottom]
+    }
+
+    /// The menu `widget` is in.
+    fn menu_of(&self, widget: &dyn Widget) -> Option<&SideMenu> {
+        self.menus().into_iter().find(|m| m.accordion.has_item(widget))
+    }
+
+    /// Turn off every tool on `button`'s side but it, so it is the one shown.
+    fn make_only_on(&self, button: &Button) {
+        let Some(side) = self.menu_of(button) else { return };
+        for tool in self.tools.borrow().iter() {
+            let same = std::ptr::eq(tool.button.base(), button.base());
+            if !same && side.accordion.has_item(&tool.button) {
+                tool.button.set_on(false);
+            }
+        }
+    }
+
+    fn tool_toggled(&self, button: &Button) {
+        if button.is_on() {
+            self.make_only_on(button);
+        }
+        self.sync_tools();
+    }
+
+    fn tool_moved(&self, item: &dyn Widget) {
+        let tools = self.tools.borrow();
+        let moved = tools.iter().find(|t| std::ptr::eq(t.button.base(), item.base()));
+        if let Some(button) = moved.map(|t| t.button.clone()) {
+            drop(tools);
+            if button.is_on() {
+                self.make_only_on(&button);
+            }
+        } else {
+            drop(tools);
+        }
+        self.sync_tools();
+    }
+
+    /// Show, on each side, the tool there that is on, if any.
+    fn sync_tools(&self) {
+        let tools = self.tools.borrow();
+        for menu in self.menus() {
+            let on = tools.iter().find(|t| t.button.is_on() && menu.accordion.has_item(&t.button));
+            menu.panel.show(on);
+        }
+    }
+
+}
+
 impl PowerWindow {
     pub fn new(title: impl Into<String>) -> Self {
         let window = Window::new(title);
@@ -183,13 +268,12 @@ impl PowerWindow {
             dock.set_size(&menu.panel.dock, size);
         }
         window.add(&dock);
+        let menus = Rc::new(Menus { left, right, bottom, tools: RefCell::new(Vec::new()) });
+        window.keep(menus.clone());
         PowerWindow(Rc::new(Inner {
             window,
             dock,
-            left,
-            right,
-            bottom,
-            tools: RefCell::new(Vec::new()),
+            menus,
         }))
     }
 
@@ -231,169 +315,94 @@ impl PowerWindow {
 
     /// Change how the left menu looks, also while the window is open.
     pub fn set_left_menu(&self, kind: MenuKind) {
-        self.0.left.set_kind(kind);
+        self.0.menus.left.set_kind(kind);
     }
 
     /// Change how the right menu looks, also while the window is open.
     pub fn set_right_menu(&self, kind: MenuKind) {
-        self.0.right.set_kind(kind);
+        self.0.menus.right.set_kind(kind);
     }
 
     /// Change how the bottom menu looks, also while the window is open.
     pub fn set_bottom_menu(&self, kind: MenuKind) {
-        self.0.bottom.set_kind(kind);
+        self.0.menus.bottom.set_kind(kind);
     }
 
     pub fn bottom_menu_kind(&self) -> MenuKind {
-        self.0.bottom.kind.get()
+        self.0.menus.bottom.kind.get()
     }
 
     pub fn left_menu_kind(&self) -> MenuKind {
-        self.0.left.kind.get()
+        self.0.menus.left.kind.get()
     }
 
     pub fn right_menu_kind(&self) -> MenuKind {
-        self.0.right.kind.get()
+        self.0.menus.right.kind.get()
     }
 
     /// Add `button` to the left menu, showing the menu if this is its
     /// first button.
     pub fn add_left_button(&self, button: &Button) {
-        self.0.left.add_button(button);
+        self.0.menus.left.add_button(button);
     }
 
     /// Add `button` to the right menu, showing the menu if this is its
     /// first button.
     pub fn add_right_button(&self, button: &Button) {
-        self.0.right.add_button(button);
+        self.0.menus.right.add_button(button);
     }
 
     /// Add `button` to the bottom menu, showing the menu if this is its
     /// first button.
     pub fn add_bottom_button(&self, button: &Button) {
-        self.0.bottom.add_button(button);
+        self.0.menus.bottom.add_button(button);
     }
 
     /// Add a tool to the left menu: `button` becomes a toggle that shows
     /// `content` in a panel beside the menu. Its `on_click` is taken over.
     pub fn add_left_tool(&self, button: &Button, content: &dyn Widget) {
-        self.add_tool(&self.0.left, button, content);
+        self.0.menus.add_tool(&self.0.menus.left, button, content);
     }
 
     /// Add a tool to the right menu. See `add_left_tool`.
     pub fn add_right_tool(&self, button: &Button, content: &dyn Widget) {
-        self.add_tool(&self.0.right, button, content);
+        self.0.menus.add_tool(&self.0.menus.right, button, content);
     }
 
     /// Add a tool to the bottom menu; its panel opens above the menu.
     /// See `add_left_tool`.
     pub fn add_bottom_tool(&self, button: &Button, content: &dyn Widget) {
-        self.add_tool(&self.0.bottom, button, content);
-    }
-
-    fn add_tool(&self, menu: &SideMenu, button: &Button, content: &dyn Widget) {
-        let _ = button.clone().toggle(true);
-        let weak = Rc::downgrade(&self.0);
-        button.on_click(move |b| {
-            if let Some(inner) = weak.upgrade() {
-                PowerWindow(inner).tool_toggled(b);
-            }
-        });
-        self.0.tools.borrow_mut().push(Tool {
-            button: button.clone(),
-            title: button.text(),
-            content: content.clone_box(),
-        });
-        menu.add_button(button);
-        // A tool dragged to another menu takes its panel along.
-        for menu in self.menus() {
-            let weak: Weak<Inner> = Rc::downgrade(&self.0);
-            menu.accordion.on_drop(move |_, item| {
-                if let Some(inner) = weak.upgrade() {
-                    PowerWindow(inner).tool_moved(item);
-                }
-            });
-        }
-    }
-
-    fn menus(&self) -> [&SideMenu; 3] {
-        [&self.0.left, &self.0.right, &self.0.bottom]
-    }
-
-    /// The menu `widget` is in.
-    fn menu_of(&self, widget: &dyn Widget) -> Option<&SideMenu> {
-        self.menus().into_iter().find(|m| m.accordion.has_item(widget))
-    }
-
-    /// Turn off every tool on `button`'s side but it, so it is the one shown.
-    fn make_only_on(&self, button: &Button) {
-        let Some(side) = self.menu_of(button) else { return };
-        for tool in self.0.tools.borrow().iter() {
-            let same = std::ptr::eq(tool.button.base(), button.base());
-            if !same && side.accordion.has_item(&tool.button) {
-                tool.button.set_on(false);
-            }
-        }
-    }
-
-    fn tool_toggled(&self, button: &Button) {
-        if button.is_on() {
-            self.make_only_on(button);
-        }
-        self.sync_tools();
-    }
-
-    fn tool_moved(&self, item: &dyn Widget) {
-        let tools = self.0.tools.borrow();
-        let moved = tools.iter().find(|t| std::ptr::eq(t.button.base(), item.base()));
-        if let Some(button) = moved.map(|t| t.button.clone()) {
-            drop(tools);
-            if button.is_on() {
-                self.make_only_on(&button);
-            }
-        } else {
-            drop(tools);
-        }
-        self.sync_tools();
-    }
-
-    /// Show, on each side, the tool there that is on, if any.
-    fn sync_tools(&self) {
-        let tools = self.0.tools.borrow();
-        for menu in self.menus() {
-            let on = tools.iter().find(|t| t.button.is_on() && menu.accordion.has_item(&t.button));
-            menu.panel.show(on);
-        }
+        self.0.menus.add_tool(&self.0.menus.bottom, button, content);
     }
 
     /// Whether the bottom menu is shown (it is once it has a button).
     pub fn has_bottom_menu(&self) -> bool {
-        self.0.bottom.accordion.is_visible()
+        self.0.menus.bottom.accordion.is_visible()
     }
 
     /// Whether the left menu is shown (it is once it has a button).
     pub fn has_left_menu(&self) -> bool {
-        self.0.left.accordion.is_visible()
+        self.0.menus.left.accordion.is_visible()
     }
 
     /// Whether the right menu is shown (it is once it has a button).
     pub fn has_right_menu(&self) -> bool {
-        self.0.right.accordion.is_visible()
+        self.0.menus.right.accordion.is_visible()
     }
 
     /// The left menu, e.g. to add sections, set icons or a drag group.
     pub fn left_accordion(&self) -> &Accordion {
-        &self.0.left.accordion
+        &self.0.menus.left.accordion
     }
 
     /// The right menu, e.g. to add sections, set icons or a drag group.
     pub fn right_accordion(&self) -> &Accordion {
-        &self.0.right.accordion
+        &self.0.menus.right.accordion
     }
 
     /// The bottom menu, e.g. to add sections, set icons or a drag group.
     pub fn bottom_accordion(&self) -> &Accordion {
-        &self.0.bottom.accordion
+        &self.0.menus.bottom.accordion
     }
 
     /// Add `widget` to fill the space the docked parts leave.
@@ -478,5 +487,44 @@ mod tests {
         window.set_right_menu(MenuKind::Accordion);
         assert!(!window.right_accordion().is_collapsed());
         assert!(window.left_accordion().is_collapsed());
+    }
+
+    #[test]
+    fn tool_opens_a_panel_after_the_handle_is_dropped() {
+        let Ok(text) = crate::render::text::Text::load_default() else { return };
+        use crate::base::geometry::{Point, Size};
+        use crate::ui::widget::Constraints;
+        let (a, b) = (Button::new("A"), Button::new("B"));
+        let (content_a, content_b) = (Label::new("a"), Label::new("b"));
+        let main = Label::new("main");
+        let window = {
+            let power = PowerWindow::new("test").right_menu(MenuKind::Strip);
+            power.add_right_tool(&a, &content_a);
+            power.add_right_tool(&b, &content_b);
+            power.add(&main);
+            power.window()
+        }; // the PowerWindow handle is gone; the window keeps the tools working
+        let layout = || {
+            window.begin_layout();
+            window.content().layout(&text, Point::ZERO, Constraints::tight(Size::new(800.0, 400.0)));
+        };
+
+        a.fire();
+        layout();
+        assert!(a.is_on());
+        assert_eq!(content_a.rect().w, TOOL_WIDTH, "panel shows at its width");
+        assert!(main.rect().x + main.rect().w <= content_a.rect().x, "beside the content");
+
+        // One tool per side: B replaces A.
+        b.fire();
+        layout();
+        assert!(!a.is_on() && b.is_on());
+        assert_eq!(content_b.rect().w, TOOL_WIDTH);
+
+        // Off again: the content gets the room back.
+        b.fire();
+        layout();
+        assert!(!b.is_on());
+        assert!(main.rect().w > 800.0 - TOOL_WIDTH);
     }
 }

@@ -220,6 +220,13 @@ impl<'a> Canvas<'a> {
 
     /// Antialiased rounded rectangle.
     pub fn fill_rounded_rect(&mut self, r: Rect, radius: f32, c: Color) {
+        self.fill_rounded_rect_with(r, radius, |_| c);
+    }
+
+    /// Antialiased rounded rectangle whose color varies across it:
+    /// `color(p)` gives it at each pixel's center `p` (logical). For
+    /// gradients like a color picker's hue bar.
+    pub fn fill_rounded_rect_with(&mut self, r: Rect, radius: f32, color: impl Fn(Point) -> Color) {
         let s = self.scale;
         let (x0, y0, x1, y1) = (r.x * s, r.y * s, (r.x + r.w) * s, (r.y + r.h) * s);
         let rad = (radius * s)
@@ -261,7 +268,10 @@ impl<'a> Canvas<'a> {
                         cov = cov.min((rad - d + 0.5).clamp(0.0, 1.0));
                     }
                 }
-                self.blend(px, py, c, cov);
+                if cov > 0.0 {
+                    let c = color(Point::new(cx / s, cy / s));
+                    self.blend(px, py, c, cov);
+                }
             }
         }
     }

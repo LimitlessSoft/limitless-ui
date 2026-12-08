@@ -50,7 +50,8 @@ Like WinForms: create a window, create widgets, add them.
 - Inputs: `Button`, `Switch`, `CheckBox`, `RadioGroup`, `Slider`, `Rating`, `NumberBox`, `ComboBox`, `AutoComplete`, `ProgressBar`,
   `Loader` (spinner, dots, bars or pulse; `start`/`stop`, optional label),
   `Calendar` (one day or a from–to range with `pick_range`, optional `bounds`, `Date` math),
-  `DatePicker` (a field that opens a `Calendar`, shows the date or range in any `format`).
+  `DatePicker` (a field that opens a `Calendar`, shows the date or range in any `format`),
+  `ColorPicker` (a field that opens a saturation/brightness square, hue and opacity bars and preset swatches; type a hex to pick it).
 - Data: `ListView`, `Table` (sortable, resizable columns) and `TreeView`, which only draw the visible rows.
 - `Table` also has: hiding, moving, freezing, stretching and auto-fitting columns, grouped headers, multi-column and typed sorting, saved layouts; striped rows, grid lines, row numbers, pinned rows, a totals footer, empty/loading text, dragging rows; cell selection, editing, copy (TSV) and CSV export, checkbox/progress/icon cells and cell styles; filtering and search, grouping, tree rows, detail rows, paging, and `TableSource` for millions of rows fetched on demand.
 - `Image` shows RGBA pixels, BMP, PPM/PGM/PAM files, and PNG with the `png` feature.

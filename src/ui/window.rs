@@ -108,6 +108,9 @@ struct Inner {
     tooltip: TooltipLayer,
     /// The layout pass the window was last laid out in.
     layout_pass: Cell<u64>,
+    /// State that lives as long as the window, e.g. what a `PowerWindow`'s
+    /// buttons act on after the `PowerWindow` handle is gone.
+    kept: RefCell<Vec<Rc<dyn std::any::Any>>>,
 }
 
 /// What kind of thing a window layer is, which decides how it gets input.
@@ -168,6 +171,7 @@ impl Window {
             toasts: ToastStack::new(),
             tooltip: TooltipLayer::new(),
             layout_pass: Cell::new(0),
+            kept: RefCell::new(Vec::new()),
         }));
         window
             .0
@@ -610,6 +614,11 @@ impl Window {
     }
 
     /// Whether both handles are to the same window.
+    /// Keep `state` alive for as long as this window is.
+    pub(crate) fn keep(&self, state: Rc<dyn std::any::Any>) {
+        self.0.kept.borrow_mut().push(state);
+    }
+
     pub(crate) fn same(&self, other: &Window) -> bool {
         Rc::ptr_eq(&self.0, &other.0)
     }

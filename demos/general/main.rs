@@ -171,6 +171,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     inputs.add(&example_button("Ratings", &[("", ratings)], &preview, &code, &picked).with_icon(Icon::Star));
     inputs.add(&example_button("Calendar", CALENDARS, &preview, &code, &picked).with_icon(Icon::Calendar));
     inputs.add(&example_button("Date Picker", DATE_PICKERS, &preview, &code, &picked).with_icon(Icon::Calendar));
+    inputs.add(&example_button("Color Picker", COLOR_PICKERS, &preview, &code, &picked).with_icon(Icon::Input));
     inputs.add(&example_button("Text Area", TEXT_AREAS, &preview, &code, &picked).with_icon(Icon::Text));
     inputs.add(&example_button("Code Colors", CODE_COLORS, &preview, &code, &picked).with_icon(Icon::Code));
     inputs.add(&example_button("Lists", &[("", lists)], &preview, &code, &picked).with_icon(Icon::List));
@@ -1661,6 +1662,44 @@ list.add(&nights);
 panel.add_at(&list, 16.0, 16.0);"#
 }
 
+const COLOR_PICKERS: &[Variant] = &[("Color", color_picker), ("Opacity", color_picker_alpha)];
+
+fn color_picker(panel: &Panel) -> &'static str {
+    let list = Stack::vertical();
+    let picker = ColorPicker::new().color(Color::rgb(0x3B82F6));
+    let picked = Label::new("");
+    let l = picked.clone();
+    picker.on_change(move |_, c| l.set_text(format!("Picked {}", ColorPicker::hex(c, false))));
+    list.add(&picker);
+    list.add(&picked);
+    panel.add_at(&list, 16.0, 16.0);
+
+    r#"let list = Stack::vertical();
+let picker = ColorPicker::new().color(Color::rgb(0x3B82F6));
+let picked = Label::new("");
+let l = picked.clone();
+picker.on_change(move |_, c| l.set_text(format!("Picked {}", ColorPicker::hex(c, false))));
+list.add(&picker);
+list.add(&picked);
+panel.add_at(&list, 16.0, 16.0);"#
+}
+
+fn color_picker_alpha(panel: &Panel) -> &'static str {
+    // An opacity bar, and our own presets.
+    let picker = ColorPicker::new()
+        .alpha()
+        .color(Color::rgba(0x8B5CF6, 0xC0))
+        .swatches([0x0F172A, 0x334155, 0x64748B, 0xCBD5E1, 0xF8FAFC].map(Color::rgb));
+    panel.add_at(&picker, 16.0, 16.0);
+
+    r#"// An opacity bar, and our own presets.
+let picker = ColorPicker::new()
+    .alpha()
+    .color(Color::rgba(0x8B5CF6, 0xC0))
+    .swatches([0x0F172A, 0x334155, 0x64748B, 0xCBD5E1, 0xF8FAFC].map(Color::rgb));
+panel.add_at(&picker, 16.0, 16.0);"#
+}
+
 fn lists(panel: &Panel) -> &'static str {
     let row = Stack::horizontal();
     let items = (1..=1000).map(|i| format!("Item {i}"));
@@ -2303,7 +2342,7 @@ fn power_window_modular(panel: &Panel) -> &'static str {
         window.add_left_button(&pages.button(DASHBOARD));
         window.add_left_button(&pages.button(SETTINGS));
         // ...tool buttons toggle a panel on their side, next to it.
-        window.add_left_tool(&tool_button(FILES), FILES.2().as_ref());
+        window.add_left_tool(&tool_button(FILE_TREE), FILE_TREE.2().as_ref());
         window.add_right_tool(&tool_button(ANALYTICS), ANALYTICS.2().as_ref());
         window.add_right_tool(&tool_button(SCHEDULE), SCHEDULE.2().as_ref());
         window.add_bottom_tool(&tool_button(TERMINAL), TERMINAL.2().as_ref());
@@ -2316,7 +2355,7 @@ fn power_window_modular(panel: &Panel) -> &'static str {
             .show(&window.window());
     });
     panel.add_at(&open, 16.0, 16.0);
-    panel.add_at(&Label::new("Drag the buttons in the window's left, right and bottom strips to rearrange them."), 16.0, 56.0);
+    panel.add_at(&Label::new("Right and bottom buttons (and Files) toggle tool panels. Drag strip buttons between strips: their panels follow."), 16.0, 56.0);
 
     concat!(
         r#"let open = Button::new("Open window");
@@ -2336,7 +2375,7 @@ open.on_click(|_| {
     window.add_left_button(&pages.button(DASHBOARD));
     window.add_left_button(&pages.button(SETTINGS));
     // ...tool buttons toggle a panel on their side, next to it.
-    window.add_left_tool(&tool_button(FILES), FILES.2().as_ref());
+    window.add_left_tool(&tool_button(FILE_TREE), FILE_TREE.2().as_ref());
     window.add_right_tool(&tool_button(ANALYTICS), ANALYTICS.2().as_ref());
     window.add_right_tool(&tool_button(SCHEDULE), SCHEDULE.2().as_ref());
     window.add_bottom_tool(&tool_button(TERMINAL), TERMINAL.2().as_ref());
@@ -2349,7 +2388,7 @@ open.on_click(|_| {
         .show(&window.window());
 });
 panel.add_at(&open, 16.0, 16.0);
-panel.add_at(&Label::new("Drag the buttons in the window's left, right and bottom strips to rearrange them."), 16.0, 56.0);
+panel.add_at(&Label::new("Right and bottom buttons (and Files) toggle tool panels. Drag strip buttons between strips: their panels follow."), 16.0, 56.0);
 
 // ======== content ========
 

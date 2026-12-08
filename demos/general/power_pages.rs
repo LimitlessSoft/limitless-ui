@@ -9,6 +9,8 @@ pub type Page = (&'static str, Icon, fn() -> Box<dyn Widget>);
 
 pub const DASHBOARD: Page = ("Dashboard", Icon::Star, dashboard_page);
 pub const FILES: Page = ("Files", Icon::List, files_page);
+/// Just the file tree: Files as a narrow tool panel.
+pub const FILE_TREE: Page = ("Files", Icon::List, file_tree_page);
 pub const SETTINGS: Page = ("Settings", Icon::Toggle, settings_page);
 pub const ANALYTICS: Page = ("Analytics", Icon::Chart, analytics_page);
 pub const SCHEDULE: Page = ("Schedule", Icon::Calendar, schedule_page);
@@ -100,9 +102,8 @@ fn dashboard_page() -> Box<dyn Widget> {
     Box::new(page)
 }
 
-fn files_page() -> Box<dyn Widget> {
-    let page = DockPanel::new().padding(0.0);
-    let tree = TreeView::new().width(Sizing::Fixed(200.0)).height(Sizing::Fill);
+fn file_tree() -> TreeView {
+    let tree = TreeView::new().width(Sizing::Fill).height(Sizing::Fill);
     tree.add(
         TreeItem::new("limitless-ui")
             .expanded(true)
@@ -114,6 +115,16 @@ fn files_page() -> Box<dyn Widget> {
             .child(TreeItem::new("demos").child("general"))
             .children(["Cargo.toml", "README.md"]),
     );
+    tree
+}
+
+fn file_tree_page() -> Box<dyn Widget> {
+    Box::new(file_tree())
+}
+
+fn files_page() -> Box<dyn Widget> {
+    let page = DockPanel::new().padding(0.0);
+    let tree = file_tree();
     page.add_docked(&tree, Dock::Left);
     page.set_size(&tree, 220.0);
     page.add(

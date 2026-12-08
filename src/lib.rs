@@ -41,7 +41,7 @@ pub mod prelude {
     pub use crate::ui::modifiers::{self, Modifiers};
     pub use crate::ui::widgets::{
         Accordion, Alert, AlertKind, AutoComplete, Axis, Badge, BadgeKind, BarList, BarSegment, Button, Calendar, Candle,
-        CellKind, CellStyle, Chart, CheckBox, CodeBlock, ColumnType, ComboBox, Dialog, Dock, DockPanel, Flow,
+        CellKind, CellStyle, Chart, CheckBox, CodeBlock, ColorPicker, ColumnType, ComboBox, Dialog, Dock, DockPanel, Flow,
         GridLines, Grid, IconPosition, Image, ImageFit, Label, ListView, Loader, LoaderKind, Menu,
         MenuItem, NumberBox, Panel, PieChart, ProgressBar, RadarChart, RadioGroup, Rating, ScatterChart, ScatterSeries, ScrollView, SelectionMode,
         SelectionUnit, Separator, Series, Slider, SortOrder, SparkKind, Sparkline, Stack, Switch, SwitchSide, TabPanel,

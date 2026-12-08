@@ -701,11 +701,12 @@ impl Widget for Accordion {
 
             if section.open {
                 y += (CONTENT_GAP * spacing).round().max(MIN_GAP);
-                // Content gets the full width less the indent, and whatever
-                // height is left.
+                // Content gets the full width less the indent, and up to
+                // the whole height the sections show in: they scroll, so
+                // the sections above don't take room from it.
                 let indent = self.0.indent.get().min(inner_width);
                 let content_width = inner_width - indent;
-                let room = Size::new(content_width, (constraints.max.h - y - p).max(0.0));
+                let room = Size::new(content_width, (constraints.max.h - top - p).max(0.0));
                 let content_constraints = Constraints {
                     min: Size::new(content_width, 0.0),
                     max: room,
@@ -1542,6 +1543,27 @@ mod tests {
         accordion.set_open(&a, true);
         accordion.set_open(&b, true);
         assert!(accordion.is_open(&a) && accordion.is_open(&b));
+    }
+
+    #[test]
+    fn open_section_low_down_keeps_its_full_height() {
+        let Ok(text) = Text::load_default() else { return };
+        let accordion = Accordion::new().height(Sizing::Fill);
+        for i in 0..6 {
+            accordion.add_section(format!("Section {i}"), &Label::new("x"));
+        }
+        let list = Stack::vertical();
+        for i in 0..8 {
+            list.add(&Label::new(format!("Item {i}")));
+        }
+        accordion.add_section("Long", &list);
+        accordion.set_open(&list, true);
+        let natural = list.layout(&text, Point::ZERO, Constraints::loose(Size::new(200.0, 1000.0))).h;
+        // Only room for part of it below the other headers: it scrolls
+        // instead of being squeezed.
+        accordion.layout(&text, Point::ZERO, Constraints::loose(Size::new(200.0, 400.0)));
+        assert!(accordion.max_scroll() > 0.0);
+        assert_eq!(list.rect().h, natural);
     }
 
     #[test]
