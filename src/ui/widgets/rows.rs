@@ -19,7 +19,7 @@ use crate::ui::widget::{Constraints, DragFn, Input, Key, Sizing};
 /// Space left and right of a row's text.
 pub(super) const PAD_X: f32 = 8.0;
 /// Space above and below a row's text.
-const PAD_Y: f32 = 4.0;
+pub(super) const PAD_Y: f32 = 4.0;
 /// Width of the frame drawn around the rows.
 pub(super) const BORDER: f32 = 1.0;
 /// Thickness of a scrollbar, and the shortest its thumb gets.

@@ -13,6 +13,8 @@ pub struct Canvas<'a> {
     text: &'a Text,
     /// Physical pixels outside this box are not touched: (x0, y0, x1, y1), end exclusive.
     clip: (usize, usize, usize, usize),
+    /// Multiplies the alpha of everything drawn (0..=1).
+    opacity: f32,
 }
 
 impl<'a> Canvas<'a> {
@@ -31,6 +33,7 @@ impl<'a> Canvas<'a> {
             scale,
             text,
             clip: (0, 0, width, height),
+            opacity: 1.0,
         }
     }
 
@@ -53,6 +56,15 @@ impl<'a> Canvas<'a> {
         self.clip = old;
     }
 
+    /// Run `draw` with everything it draws faded by `opacity` (0..=1),
+    /// on top of any fade already active.
+    pub fn with_opacity(&mut self, opacity: f32, draw: impl FnOnce(&mut Self)) {
+        let old = self.opacity;
+        self.opacity = old * opacity.clamp(0.0, 1.0);
+        draw(self);
+        self.opacity = old;
+    }
+
     pub fn clear(&mut self, c: Color) {
         self.buf.fill(c.pack());
     }
@@ -63,7 +75,7 @@ impl<'a> Canvas<'a> {
         if x < x0 || x >= x1 || y < y0 || y >= y1 {
             return;
         }
-        let a = (c.a as f32 / 255.0) * coverage;
+        let a = (c.a as f32 / 255.0) * coverage * self.opacity;
         if a <= 0.0 {
             return;
         }

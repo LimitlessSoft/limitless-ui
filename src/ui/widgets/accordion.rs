@@ -27,6 +27,12 @@ const INNER_PAD: f32 = 0.75;
 /// Headers and content are never closer than this, even with no spacing,
 /// so neighbouring sections don't merge into one block.
 const MIN_GAP: f32 = 1.0;
+/// Width of the scrollbar thumb shown when the sections overflow.
+const THUMB: f32 = 4.0;
+/// Shortest the thumb gets.
+const MIN_THUMB: f32 = 24.0;
+/// Space between a section's icon and its title.
+const ICON_GAP: f32 = 6.0;
 /// Size of the hamburger icon, and of button icons in the collapsed strip.
 const MENU_ICON_SIZE: f32 = 14.0;
 /// Gap between a collapsed accordion and a section's popup.
@@ -98,6 +104,12 @@ struct Inner {
     collapsed: Cell<bool>,
     /// Where the hamburger button was drawn in the last layout.
     menu_button: Cell<Rect>,
+    /// How far the sections are scrolled up.
+    scroll: Cell<f32>,
+    /// Where the sections show (below the hamburger button, inside the
+    /// padding), and their full height, from the last layout.
+    view: Cell<Rect>,
+    content_h: Cell<f32>,
     /// The last section popup opened, to close it again.
     popup: RefCell<Option<SectionPopup>>,
 }
@@ -111,6 +123,8 @@ struct Section {
     header: Rect,
     /// Set for items added with `add_button`: no header, no content.
     button: Option<Button>,
+    /// Drawn before the title, and instead of the letter when collapsed.
+    icon: Option<Icon>,
 }
 
 impl Section {
@@ -154,6 +168,9 @@ impl Accordion {
             collapsible: Cell::new(false),
             collapsed: Cell::new(false),
             menu_button: Cell::new(Rect::default()),
+            scroll: Cell::new(0.0),
+            view: Cell::new(Rect::default()),
+            content_h: Cell::new(0.0),
             popup: RefCell::new(None),
         }))
     }
@@ -262,6 +279,14 @@ impl Accordion {
         self.0.sections.set(button, section);
     }
 
+    /// Show `icon` before the section's title; collapsed, the section's
+    /// square shows it instead of the first letter.
+    pub fn set_icon(&self, content: &dyn Widget, icon: Option<Icon>) {
+        let mut section = self.section(content);
+        section.icon = icon;
+        self.0.sections.set(content, section);
+    }
+
     pub fn is_open(&self, content: &dyn Widget) -> bool {
         self.section(content).open
     }
@@ -339,10 +364,89 @@ impl Accordion {
     fn titles_fit(&self, text: &Text) -> f32 {
         let mut widest = 0.0f32;
         self.0.children.for_each(|content| {
-            let title = text.measure(&self.section(content).title(), theme::current().font_size);
-            widest = widest.max(title.w);
+            let section = self.section(content);
+            let title = text.measure(&section.title(), theme::current().font_size);
+            let icon = if section.icon.is_some() { MENU_ICON_SIZE + ICON_GAP } else { 0.0 };
+            widest = widest.max(title.w + icon);
         });
         widest + 2.0 * HEADER_PAD_X + MARKER_WIDTH + 2.0 * self.inner_pad()
+    }
+
+    /// Where sections may show: the background less its top and bottom
+    /// padding. Sections that overflow it are cut off there.
+    fn view(&self) -> Rect {
+        self.0.view.get()
+    }
+
+    /// How far the sections can scroll: 0 when they fit.
+    fn max_scroll(&self) -> f32 {
+        (self.0.content_h.get() - self.view().h).max(0.0)
+    }
+
+    /// Scroll the sections to `y` (clamped on the next layout).
+    fn scroll_to(&self, y: f32) {
+        self.0.scroll.set(y.max(0.0));
+    }
+
+    /// Record where the sections show and how tall they are, once laid out.
+    /// Returns false if the scroll was past the end and has been pulled
+    /// back, so the caller must lay out again.
+    fn finish_scroll(&self, origin: Point, size: Size, top: f32, bottom: f32) -> bool {
+        let p = self.inner_pad();
+        let view = Rect::new(
+            Point::new(origin.x, origin.y + top),
+            Size::new(size.w, (size.h - top - p).max(0.0)),
+        );
+        self.0.view.set(view);
+        self.0.content_h.set((bottom - top).max(0.0));
+        let clamped = self.0.scroll.get().min(self.max_scroll());
+        if clamped < self.0.scroll.get() {
+            self.0.scroll.set(clamped);
+            return false;
+        }
+        true
+    }
+
+    /// The scrollbar's thumb, when the sections overflow.
+    fn thumb(&self) -> Option<Rect> {
+        let max = self.max_scroll();
+        if max <= 0.0 {
+            return None;
+        }
+        let view = self.view();
+        let len = (view.h * view.h / self.0.content_h.get()).max(MIN_THUMB).min(view.h);
+        let y = view.y + (view.h - len) * self.0.scroll.get() / max;
+        let x = view.x + view.w - THUMB - (self.inner_pad() - THUMB).max(0.0) / 2.0;
+        Some(Rect::new(Point::new(x, y), Size::new(THUMB, len)))
+    }
+
+    /// The strip the thumb moves in; a bit wider than it, to be easy to grab.
+    fn track(&self) -> Option<Rect> {
+        let thumb = self.thumb()?;
+        let view = self.view();
+        let w = THUMB + 6.0;
+        Some(Rect::new(
+            Point::new(thumb.x + THUMB / 2.0 - w / 2.0, view.y),
+            Size::new(w, view.h),
+        ))
+    }
+
+    /// Follow the pointer with the thumb, from a press on the track at `at`.
+    fn drag_thumb(&self, at: Point) -> DragFn {
+        let thumb = self.thumb().unwrap_or_default();
+        let view = self.view();
+        let ratio = self.max_scroll() / (view.h - thumb.h).max(1.0);
+        // Pressed beside the thumb: jump so it is centered under the pointer.
+        if !thumb.contains(at) {
+            let s = self.0.scroll.get() + (at.y - (thumb.y + thumb.h / 2.0)) * ratio;
+            self.scroll_to(s.min(self.max_scroll()));
+        }
+        let accordion = self.clone();
+        let start = self.0.scroll.get();
+        Box::new(move |p: Point| {
+            let s = start + (p.y - at.y) * ratio;
+            accordion.scroll_to(s.min(accordion.max_scroll()));
+        })
     }
 
     fn final_height(&self, content_bottom: f32, constraints: Constraints) -> f32 {
@@ -357,10 +461,15 @@ impl Accordion {
     fn layout_collapsed(&self, origin: Point, constraints: Constraints, mut y: f32, side: f32) -> Size {
         let p = self.inner_pad();
         let spacing = self.gap();
+        let top = y + spacing;
+        let scroll = self.0.scroll.get();
         self.0.children.for_each(|content| {
             y += spacing;
             let mut section = self.section(content);
-            section.header = Rect::new(Point::new(origin.x + p, origin.y + y), Size::new(side, side));
+            section.header = Rect::new(
+                Point::new(origin.x + p, origin.y + y - scroll),
+                Size::new(side, side),
+            );
             y += side;
             self.0.sections.set(content, section);
         });
@@ -368,6 +477,9 @@ impl Accordion {
         let height = self.final_height(y + p, constraints).min(constraints.max.h).max(y + p);
         let size = Size::new(side + 2.0 * p, height);
         self.0.base.set_rect(Rect::new(origin, size));
+        if !self.finish_scroll(origin, size, top, y) {
+            return self.layout_collapsed(origin, constraints, top - spacing, side);
+        }
         size
     }
 }
@@ -415,6 +527,8 @@ impl Widget for Accordion {
             return self.layout_collapsed(origin, constraints, y - spacing, header_height);
         }
         let (left, inner_width) = (origin.x + p, (width - 2.0 * p).max(0.0));
+        let top = y;
+        let scroll = self.0.scroll.get();
 
         let mut first = true;
         self.0.children.for_each(|content| {
@@ -425,7 +539,7 @@ impl Widget for Accordion {
 
             let mut section = self.section(content);
             section.header = Rect::new(
-                Point::new(left, origin.y + y),
+                Point::new(left, origin.y + y - scroll),
                 Size::new(inner_width, header_height),
             );
             if section.button.is_some() {
@@ -448,7 +562,7 @@ impl Widget for Accordion {
                     min: Size::new(content_width, 0.0),
                     max: room,
                 };
-                let at = Point::new(left + indent, origin.y + y);
+                let at = Point::new(left + indent, origin.y + y - scroll);
                 y += content.layout(text, at, content_constraints).h;
             }
             self.0.sections.set(content, section);
@@ -460,6 +574,9 @@ impl Widget for Accordion {
         // whatever the parent places next both use the real width.
         size.w = size.w.max(min_width);
         self.0.base.set_rect(Rect::new(origin, size));
+        if !self.finish_scroll(origin, size, top, y) {
+            return self.layout(text, origin, constraints);
+        }
         size
     }
 
@@ -483,6 +600,99 @@ impl Widget for Accordion {
             );
             icons::draw(canvas, Icon::Menu, icon_area, t.text_dim);
         }
+        let view = self.view();
+        let hovered = |r: Rect| input.mouse.is_some_and(|p| r.contains(p) && view.contains(p));
+        canvas.with_clip(view, |canvas| self.paint_sections(canvas, input, &hovered));
+        if let (Some(track), Some(thumb)) = (self.track(), self.thumb()) {
+            let dragging = input.pressed_at.is_some_and(|p| track.contains(p));
+            let color = if dragging {
+                t.text_dim
+            } else if input.mouse.is_some_and(|m| track.contains(m)) {
+                t.hover
+            } else {
+                t.border
+            };
+            canvas.fill_rounded_rect(thumb, THUMB / 2.0, color);
+        }
+    }
+
+    fn click(&self, press: Point, release: Point, out: &mut Vec<Action>) {
+        if self.0.collapsible.get() {
+            let button = self.0.menu_button.get();
+            if button.contains(press) && button.contains(release) {
+                let accordion = self.clone();
+                out.push(Box::new(move || accordion.toggle_collapsed()));
+                return;
+            }
+        }
+        // Sections cut off by the edge can't be clicked there, nor through
+        // the scrollbar.
+        if !self.view().contains(press) || self.track().is_some_and(|t| t.contains(press)) {
+            return;
+        }
+        self.click_sections(press, release, out);
+    }
+
+    fn drag_start(&self, at: Point) -> Option<DragFn> {
+        if self.track().is_some_and(|t| t.contains(at)) {
+            return Some(self.drag_thumb(at));
+        }
+        if self.is_collapsed() || !self.view().contains(at) {
+            return None;
+        }
+        let mut found = None;
+        self.0.children.for_each(|content| {
+            if found.is_none() && self.section(content).open {
+                found = content.drag_start(at);
+            }
+        });
+        found
+    }
+
+    fn cursor_at(&self, at: Point) -> Option<Cursor> {
+        if self.is_collapsed() || !self.view().contains(at) {
+            return None;
+        }
+        let mut found = None;
+        self.0.children.for_each(|content| {
+            if found.is_none() && self.section(content).open {
+                found = content.cursor_at(at);
+            }
+        });
+        found
+    }
+
+    fn scroll(&self, at: Point, delta: f32) -> bool {
+        if !self.view().contains(at) {
+            return false;
+        }
+        // Something scrollable in an open section goes first.
+        if !self.is_collapsed() {
+            let mut done = false;
+            self.0.children.for_each(|content| {
+                if !done && self.section(content).open && self.section(content).button.is_none() {
+                    done = content.scroll(at, delta);
+                }
+            });
+            if done {
+                return true;
+            }
+        }
+        let before = self.0.scroll.get();
+        self.scroll_to((before - delta).min(self.max_scroll()));
+        // At the end already: let a scrollable parent have the wheel.
+        self.0.scroll.get() != before
+    }
+
+    fn as_container(&self) -> Option<&dyn Container> {
+        Some(self)
+    }
+}
+
+impl Accordion {
+    /// The squares (collapsed) or headers and open contents.
+    fn paint_sections(&self, canvas: &mut Canvas, input: &Input, hovered: &dyn Fn(Rect) -> bool) {
+        let t = theme::current();
         if self.is_collapsed() {
             let open_popup = self.0.popup.borrow().clone().filter(|p| {
                 self.find_window().is_some_and(|w| w.is_popup(p.base()))
@@ -504,7 +714,7 @@ impl Widget for Accordion {
                 canvas.fill_rounded_rect(square, t.radius, bg);
                 // A button with an icon shows the icon; anything else its
                 // first letter.
-                if let Some(icon) = section.button.as_ref().and_then(|b| b.icon()) {
+                if let Some(icon) = section.button.as_ref().and_then(|b| b.icon()).or(section.icon) {
                     let area = Rect::new(
                         Point::new(
                             square.x + (square.w - MENU_ICON_SIZE) / 2.0,
@@ -528,7 +738,7 @@ impl Widget for Accordion {
         self.0.children.for_each(|content| {
             let section = self.section(content);
             if section.button.is_some() {
-                content.paint(canvas, input);
+                crate::ui::widget::paint_with_badge(content, canvas, input);
                 return;
             }
             let header = section.header;
@@ -542,27 +752,27 @@ impl Widget for Accordion {
                 Size::new(ICON_SIZE, ICON_SIZE),
             );
             icons::draw(canvas, icon, icon_area, t.text_dim);
-            let title_at = Point::new(text_at.x + MARKER_WIDTH, text_at.y);
+            let mut title_at = Point::new(text_at.x + MARKER_WIDTH, text_at.y);
+            if let Some(icon) = section.icon {
+                let area = Rect::new(
+                    Point::new(title_at.x, header.y + (header.h - MENU_ICON_SIZE) / 2.0),
+                    Size::new(MENU_ICON_SIZE, MENU_ICON_SIZE),
+                );
+                canvas.with_clip(header, |canvas| icons::draw(canvas, icon, area, t.text_dim));
+                title_at.x += MENU_ICON_SIZE + ICON_GAP;
+            }
             // Keep the title inside its header, even if squeezed.
             canvas.with_clip(header, |canvas| {
                 canvas.draw_text(&section.title, title_at, t.font_size, t.text);
             });
 
             if section.open {
-                content.paint(canvas, input);
+                crate::ui::widget::paint_with_badge(content, canvas, input);
             }
         });
     }
 
-    fn click(&self, press: Point, release: Point, out: &mut Vec<Action>) {
-        if self.0.collapsible.get() {
-            let button = self.0.menu_button.get();
-            if button.contains(press) && button.contains(release) {
-                let accordion = self.clone();
-                out.push(Box::new(move || accordion.toggle_collapsed()));
-                return;
-            }
-        }
+    fn click_sections(&self, press: Point, release: Point, out: &mut Vec<Action>) {
         let collapsed = self.is_collapsed();
         self.0.children.for_each(|content| {
             let section = self.section(content);
@@ -588,36 +798,6 @@ impl Widget for Accordion {
                 content.click(press, release, out);
             }
         });
-    }
-
-    fn drag_start(&self, at: Point) -> Option<DragFn> {
-        if self.is_collapsed() {
-            return None;
-        }
-        let mut found = None;
-        self.0.children.for_each(|content| {
-            if found.is_none() && self.section(content).open {
-                found = content.drag_start(at);
-            }
-        });
-        found
-    }
-
-    fn cursor_at(&self, at: Point) -> Option<Cursor> {
-        if self.is_collapsed() {
-            return None;
-        }
-        let mut found = None;
-        self.0.children.for_each(|content| {
-            if found.is_none() && self.section(content).open {
-                found = content.cursor_at(at);
-            }
-        });
-        found
-    }
-
-    fn as_container(&self) -> Option<&dyn Container> {
-        Some(self)
     }
 }
 
@@ -736,7 +916,7 @@ impl Widget for SectionPopup {
             canvas.with_clip(header, |canvas| {
                 canvas.draw_text(&self.title(), title_at, t.font_size, t.text);
             });
-            self.0.content.paint(canvas, input);
+            crate::ui::widget::paint_with_badge(&*self.0.content, canvas, input);
         });
     }
 
@@ -805,6 +985,42 @@ mod tests {
         accordion.set_open(&a, true);
         accordion.set_open(&b, true);
         assert!(accordion.is_open(&a) && accordion.is_open(&b));
+    }
+
+    #[test]
+    fn overflowing_sections_scroll_and_hide() {
+        let Ok(text) = Text::load_default() else { return };
+        let accordion = Accordion::new().height(Sizing::Fill);
+        let labels: Vec<Label> = (0..20).map(|i| Label::new(format!("{i}"))).collect();
+        for (i, l) in labels.iter().enumerate() {
+            accordion.add_section(format!("Section {i}"), l);
+        }
+        let area = Constraints::loose(Size::new(200.0, 150.0));
+        accordion.layout(&text, Point::ZERO, area);
+        let view = accordion.view();
+        assert!(view.y + view.h <= 150.0);
+        assert!(accordion.max_scroll() > 0.0 && accordion.thumb().is_some());
+        // A press on a header hidden below the edge does nothing.
+        let last = accordion.section(&labels[19]).header;
+        assert!(last.y > view.y + view.h);
+        let mut out = Vec::new();
+        let mid = Point::new(last.x + 5.0, last.y + 5.0);
+        accordion.click(mid, mid, &mut out);
+        assert!(out.is_empty());
+
+        // Wheel down as far as it goes: the last header comes into view.
+        let inside = Point::new(50.0, 50.0);
+        while accordion.scroll(inside, -40.0) {
+            accordion.layout(&text, Point::ZERO, area);
+        }
+        assert_eq!(accordion.0.scroll.get(), accordion.max_scroll());
+        let last = accordion.section(&labels[19]).header;
+        assert!(last.y >= view.y && last.y + last.h <= view.y + view.h + 0.01);
+
+        // Room to fit everything: the scroll goes back to 0.
+        accordion.layout(&text, Point::ZERO, Constraints::loose(Size::new(200.0, 5000.0)));
+        assert_eq!(accordion.0.scroll.get(), 0.0);
+        assert!(accordion.thumb().is_none());
     }
 
     #[test]

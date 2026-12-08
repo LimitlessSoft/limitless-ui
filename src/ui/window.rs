@@ -571,7 +571,7 @@ impl Window {
             let root = self.root_at(at)?;
             self.find_at(root.as_ref(), at, &|base| {
                 base.tooltip()
-                    .map(|text| (base as *const WidgetBase as usize, text))
+                    .map(|content| (base as *const WidgetBase as usize, content))
             })
         });
         self.0.tooltip.hover(target, at.unwrap_or_default());

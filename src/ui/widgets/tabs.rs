@@ -405,7 +405,7 @@ impl Widget for TabPanel {
 
         // Clip so content doesn't spill out while the area is animating.
         canvas.with_clip(area, |canvas| {
-            self.with_selected(|child| child.paint(canvas, input));
+            self.with_selected(|child| crate::ui::widget::paint_with_badge(child, canvas, input));
         });
     }
 

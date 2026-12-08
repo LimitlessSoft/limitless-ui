@@ -10,7 +10,8 @@ use crate::ui::theme;
 use crate::ui::widget::{
     Action, Constraints, Cursor, DragFn, Input, Key, Sizing, Widget, WidgetBase,
 };
-use crate::ui::widgets::rows::{self, rect, Rows, SelectionMode, BORDER, PAD_X};
+use crate::ui::widgets::editor::Editor;
+use crate::ui::widgets::rows::{self, rect, Rows, SelectionMode, BORDER, PAD_X, PAD_Y};
 
 /// How close to a header edge the pointer must be to resize the column.
 const EDGE_GRAB: f32 = 4.0;
@@ -26,6 +27,7 @@ const ARROW_ROOM: f32 = ARROW + 6.0;
 
 type SelectFn = Box<dyn FnMut(&Table)>;
 type ActivateFn = Box<dyn FnMut(&Table, usize)>;
+type EditFn = Box<dyn FnMut(&Table, usize, usize, &str) -> bool>;
 
 /// Which way a `Table` column is sorted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,12 +57,34 @@ pub enum SortOrder {
 /// Row indices in the API (`selected_rows`, `on_activate`, ...) are
 /// positions in the data as added, whatever the current sort.
 ///
+/// With `editable(true)` cells can be changed in place:
+///
+/// ```ignore
+/// let table = Table::new(["Item", "Qty"]).rows([["Apples", "3"]])
+///     .editable(true)
+///     .column_editable(0, false); // names stay fixed
+/// table.on_edit(|_, row, col, text| {
+///     println!("row {row} col {col} -> {text}");
+///     text.parse::<u32>().is_ok() // false keeps the old text
+/// });
+/// ```
+///
+/// Click a cell to make it current (Left/Right move between cells), then
+/// double-click, press Enter or just start typing to edit it. Enter keeps
+/// the new text, Escape drops it, Tab/Shift+Tab keep it and edit the
+/// next/previous editable cell, Up/Down keep it and move rows. Clicking
+/// elsewhere or leaving the table also keeps it. While editing is on,
+/// Enter and double-click edit instead of calling `on_activate`, except on
+/// columns that are not editable.
+///
 /// Cloning gives another handle to the same table, not a copy.
 #[derive(Clone)]
 pub struct Table(Rc<Inner>);
 
 struct Column {
     title: String,
+    /// Whether its cells can be edited when the table is editable.
+    editable: bool,
     /// Set by the user or by dragging; otherwise `auto` is used.
     width: Option<f32>,
     auto: f32,
@@ -87,6 +111,13 @@ struct Inner {
     height: Cell<Sizing>,
     on_select: RefCell<Option<SelectFn>>,
     on_activate: RefCell<Option<ActivateFn>>,
+    editable: Cell<bool>,
+    /// The current column: where Enter or typing starts editing.
+    col: Cell<usize>,
+    /// The cell being edited: (data row, column).
+    editing: Cell<Option<(usize, usize)>>,
+    editor: Editor,
+    on_edit: RefCell<Option<EditFn>>,
 }
 
 impl Table {
@@ -95,6 +126,7 @@ impl Table {
             .into_iter()
             .map(|s| Column {
                 title: s.into(),
+                editable: true,
                 width: None,
                 auto: AUTO_MIN,
             })
@@ -112,6 +144,15 @@ impl Table {
             height: Cell::new(Sizing::Fill),
             on_select: RefCell::new(None),
             on_activate: RefCell::new(None),
+            editable: Cell::new(false),
+            col: Cell::new(0),
+            editing: Cell::new(None),
+            editor: {
+                let editor = Editor::new(false, 1);
+                editor.set_padding(PAD_X, PAD_Y);
+                editor
+            },
+            on_edit: RefCell::new(None),
         }))
     }
 
@@ -140,6 +181,21 @@ impl Table {
     /// Whether clicking a header sorts (default true).
     pub fn sortable(self, sortable: bool) -> Self {
         self.0.sortable.set(sortable);
+        self
+    }
+
+    /// Let the user edit cells (default false). See the type docs.
+    pub fn editable(self, editable: bool) -> Self {
+        self.set_editable(editable);
+        self
+    }
+
+    /// Whether column `col`'s cells can be edited when the table is
+    /// editable (default true).
+    pub fn column_editable(self, col: usize, editable: bool) -> Self {
+        if let Some(c) = self.0.columns.borrow_mut().get_mut(col) {
+            c.editable = editable;
+        }
         self
     }
 
@@ -181,6 +237,80 @@ impl Table {
         self.0.data.borrow().get(row)?.get(col).cloned()
     }
 
+    /// Turn cell editing on or off. Turning it off keeps an edit in progress.
+    pub fn set_editable(&self, editable: bool) {
+        if !editable {
+            self.commit_edit();
+        }
+        self.0.editable.set(editable);
+    }
+
+    pub fn is_editable(&self) -> bool {
+        self.0.editable.get()
+    }
+
+    /// Change one cell's text (re-sorting if sorted by its column). Does
+    /// not call `on_edit`. Adds blank cells if the row is short.
+    pub fn set_cell(&self, row: usize, col: usize, text: impl Into<String>) {
+        {
+            let mut data = self.0.data.borrow_mut();
+            let Some(cells) = data.get_mut(row) else { return };
+            if cells.len() <= col {
+                cells.resize(col + 1, String::new());
+            }
+            cells[col] = text.into();
+        }
+        if matches!(self.0.sort.get(), Some((c, _)) if c == col) {
+            self.apply_sort();
+        }
+    }
+
+    /// Start editing a cell, as if the user had double-clicked it. Does
+    /// nothing if the table or column is not editable. The table must have
+    /// focus for typing to reach it (see `focus`).
+    pub fn edit_cell(&self, row: usize, col: usize) {
+        self.commit_edit();
+        if !self.can_edit(col) || row >= self.row_count() {
+            return;
+        }
+        self.0.col.set(col);
+        let pos = self.inverse()[row];
+        self.0.rows.reveal(pos);
+        self.0.editor.set_text(self.cell(row, col).unwrap_or_default());
+        self.0.editor.caret_to_end();
+        self.0.editing.set(Some((row, col)));
+    }
+
+    /// The cell being edited, as (data row, column).
+    pub fn editing_cell(&self) -> Option<(usize, usize)> {
+        self.0.editing.get()
+    }
+
+    /// Keep the text being edited, as Enter does.
+    pub fn commit_edit(&self) {
+        let Some((row, col)) = self.0.editing.take() else { return };
+        let text = self.0.editor.text();
+        if self.cell(row, col).as_deref() == Some(text.as_str()) {
+            return;
+        }
+        let mut accept = true;
+        rows::fire(&self.0.on_edit, |f| accept = f(self, row, col, &text));
+        if accept {
+            self.set_cell(row, col, text);
+        }
+    }
+
+    /// Drop the text being edited, as Escape does.
+    pub fn cancel_edit(&self) {
+        self.0.editing.set(None);
+    }
+
+    /// What to do when the user changes a cell: gets the data row, column
+    /// and new text. Return false to reject it and keep the old text.
+    pub fn on_edit(&self, f: impl FnMut(&Table, usize, usize, &str) -> bool + 'static) {
+        *self.0.on_edit.borrow_mut() = Some(Box::new(f));
+    }
+
     /// Replace all rows; clears the selection. The current sort is applied.
     /// Missing cells are blank.
     pub fn set_rows<R, S>(&self, rows: impl IntoIterator<Item = R>)
@@ -192,6 +322,7 @@ impl Table {
             .into_iter()
             .map(|r| r.into_iter().map(Into::into).collect())
             .collect();
+        self.0.editing.set(None);
         *self.0.order.borrow_mut() = (0..self.row_count()).collect();
         self.0.rows.sel().clear();
         self.0.rows.set_len(self.row_count());
@@ -312,15 +443,104 @@ impl Table {
         rows::fire(&self.0.on_activate, |f| f(self, row));
     }
 
-    fn press_row(&self, pos: usize) {
+    fn press_row(&self, pos: usize, col: Option<usize>) {
         let rows = &self.0.rows;
         let double = rows.double_click(pos);
+        if let Some(c) = col {
+            self.0.col.set(c);
+        }
         if rows.sel().click(pos, modifiers::current()) {
             self.fire_select();
         }
         if double {
-            self.fire_activate(pos);
+            match col.filter(|&c| self.can_edit(c)) {
+                Some(c) => self.edit_cell(self.0.order.borrow()[pos], c),
+                None => self.fire_activate(pos),
+            }
         }
+    }
+
+    fn can_edit(&self, col: usize) -> bool {
+        self.0.editable.get() && self.0.columns.borrow().get(col).is_some_and(|c| c.editable)
+    }
+
+    /// The next (`dir` 1) or previous (-1) editable cell after `(pos, col)`,
+    /// in display order, moving across then down. Returns (position, column).
+    fn next_editable(&self, pos: usize, col: usize, dir: isize) -> Option<(usize, usize)> {
+        let cols = self.column_count() as isize;
+        let total = self.row_count() as isize * cols;
+        let mut at = pos as isize * cols + col as isize;
+        loop {
+            at += dir;
+            if at < 0 || at >= total {
+                return None;
+            }
+            let c = (at % cols) as usize;
+            if self.can_edit(c) {
+                return Some(((at / cols) as usize, c));
+            }
+        }
+    }
+
+    /// Where the cell at display position `pos`, column `col` is drawn.
+    fn cell_rect(&self, pos: usize, col: usize) -> Option<Rect> {
+        let edges = self.edges();
+        let r = self.0.rows.row_rect(pos);
+        Some(rect(edges[col], r.y, edges.get(col + 1)? - edges[col], r.h))
+    }
+
+    /// The column under `x`, in the rows.
+    fn column_at(&self, x: f32) -> Option<usize> {
+        let edges = self.edges();
+        (0..edges.len() - 1).find(|&i| x >= edges[i] && x < edges[i + 1])
+    }
+
+    /// Keys while a cell is being edited.
+    fn edit_key(&self, key: &Key) -> bool {
+        match key {
+            Key::Escape => self.cancel_edit(),
+            Key::Enter => self.commit_edit(),
+            Key::Tab => {
+                let Some((row, col)) = self.0.editing.get() else { return false };
+                self.commit_edit();
+                let pos = self.inverse()[row];
+                let dir = if modifiers::current().shift { -1 } else { 1 };
+                if let Some((p, c)) = self.next_editable(pos, col, dir) {
+                    if self.0.rows.sel().move_to(p, false) {
+                        self.fire_select();
+                    }
+                    self.edit_cell(self.0.order.borrow()[p], c);
+                }
+            }
+            Key::Up | Key::Down | Key::PageUp | Key::PageDown => {
+                self.commit_edit();
+                return self.key(key);
+            }
+            _ => {
+                self.0.editor.key(key);
+            }
+        }
+        true
+    }
+
+    /// Keys for an editable table that is not editing yet: Left/Right pick
+    /// the column, Enter or typing starts editing. `None` if not one of those.
+    fn cell_key(&self, key: &Key) -> Option<bool> {
+        let cols = self.column_count();
+        let col = self.0.col.get().min(cols.saturating_sub(1));
+        match key {
+            Key::Left => self.0.col.set(col.saturating_sub(1)),
+            Key::Right => self.0.col.set((col + 1).min(cols.saturating_sub(1))),
+            Key::Enter if self.can_edit(col) => self.edit_cell(self.current_row()?, col),
+            Key::Text(_) if self.can_edit(col) => {
+                let row = self.current_row()?;
+                self.edit_cell(row, col);
+                self.0.editor.set_text(String::new());
+                self.0.editor.key(key);
+            }
+            _ => return None,
+        }
+        Some(true)
     }
 
     /// The header was clicked on column `col`: sort by it, or reverse.
@@ -413,6 +633,16 @@ impl Widget for Table {
         self.0.rows.layout(body, row_h, self.row_count(), content_w);
         let view = self.0.rows.view();
         self.0.header.set(rect(inner.x, inner.y, view.w, row_h.min(inner.h)));
+        if let Some((row, col)) = self.0.editing.get() {
+            let pos = self.inverse().get(row).copied();
+            match pos.and_then(|p| self.cell_rect(p, col)) {
+                Some(cell) => {
+                    self.0.editor.set_width(cell.w);
+                    self.0.editor.layout(text, cell.origin(), Constraints::tight(Size::new(cell.w, cell.h)));
+                }
+                None => self.0.editing.set(None),
+            }
+        }
         size
     }
 
@@ -443,6 +673,25 @@ impl Widget for Table {
                 });
             }
         });
+        drop((data, order));
+
+        // The current cell, or the editor over the cell being edited.
+        if self.0.editable.get() {
+            canvas.with_clip(view, |canvas| {
+                if self.0.editing.get().is_some() {
+                    self.0.editor.paint(canvas, true);
+                } else if let Some(pos) = rows.sel().cursor().filter(|_| focused) {
+                    let col = self.0.col.get();
+                    if let Some(c) = self.cell_rect(pos, col).filter(|_| self.can_edit(col)) {
+                        let line = t.on_accent;
+                        canvas.fill_rect(rect(c.x, c.y, c.w, 1.0), line);
+                        canvas.fill_rect(rect(c.x, c.y + c.h - 1.0, c.w, 1.0), line);
+                        canvas.fill_rect(rect(c.x, c.y, 1.0, c.h), line);
+                        canvas.fill_rect(rect(c.x + c.w - 1.0, c.y, 1.0, c.h), line);
+                    }
+                }
+            });
+        }
 
         // The header, on top of the rows.
         let header = self.0.header.get();
@@ -497,13 +746,20 @@ impl Widget for Table {
         let rows = &self.0.rows;
         let header = self.header_column_at(press).filter(|&c| self.header_column_at(release) == Some(c));
         let row = rows.row_at(press).filter(|&i| rows.row_at(release) == Some(i));
+        let col = self.column_at(release.x);
+        let in_editor = self.0.editing.get().is_some() && self.0.editor.base.rect().contains(release);
         let this = self.clone();
         out.push(Box::new(move || {
             this.focus();
+            if in_editor {
+                this.0.editor.place_caret(release);
+                return;
+            }
+            this.commit_edit();
             if let Some(c) = header {
                 this.press_header(c);
             } else if let Some(i) = row {
-                this.press_row(i);
+                this.press_row(i, col);
             }
         }));
     }
@@ -520,6 +776,9 @@ impl Widget for Table {
     }
 
     fn cursor_at(&self, at: Point) -> Option<Cursor> {
+        if self.0.editing.get().is_some() && self.0.editor.base.rect().contains(at) {
+            return Some(Cursor::Text);
+        }
         self.edge_at(at).map(|_| Cursor::ResizeColumn)
     }
 
@@ -528,6 +787,14 @@ impl Widget for Table {
     }
 
     fn key(&self, key: &Key) -> bool {
+        if self.0.editing.get().is_some() {
+            return self.edit_key(key);
+        }
+        if self.0.editable.get() {
+            if let Some(used) = self.cell_key(key) {
+                return used;
+            }
+        }
         match key {
             Key::Enter => {
                 let sel = self.0.rows.sel();
@@ -545,6 +812,10 @@ impl Widget for Table {
             },
         }
         true
+    }
+
+    fn blur(&self) {
+        self.commit_edit();
     }
 
     fn focusable(&self) -> bool {
@@ -615,5 +886,58 @@ mod tests {
         click(first);
         click(first);
         assert_eq!(activated.get(), Some(2));
+    }
+
+    #[test]
+    fn editing_cells() {
+        let t = table().editable(true).column_editable(0, false);
+        let edits = Rc::new(Cell::new(0));
+        let e = edits.clone();
+        // Only numbers are accepted in "Size".
+        t.on_edit(move |_, _, _, text| {
+            e.set(e.get() + 1);
+            text.parse::<u32>().is_ok()
+        });
+        let keys = |keys: &[Key]| keys.iter().for_each(|k| assert!(t.key(k)));
+        t.set_selected_rows([0]);
+
+        // Column 0 is not editable: Enter falls back to activating.
+        keys(&[Key::Enter]);
+        assert_eq!(t.editing_cell(), None);
+
+        // Typing on the current cell replaces its text.
+        keys(&[Key::Right, Key::Text("4".into()), Key::Text("2".into()), Key::Enter]);
+        assert_eq!(t.cell(0, 1).as_deref(), Some("42"));
+
+        // Escape drops the edit; Enter edits from the old text.
+        keys(&[Key::Enter, Key::Text("7".into()), Key::Escape]);
+        assert_eq!(t.cell(0, 1).as_deref(), Some("42"));
+        keys(&[Key::Enter, Key::Backspace, Key::Enter]);
+        assert_eq!(t.cell(0, 1).as_deref(), Some("4"));
+
+        // Rejected by on_edit: the old text stays.
+        keys(&[Key::Text("x".into()), Key::Enter]);
+        assert_eq!(t.cell(0, 1).as_deref(), Some("4"));
+        assert_eq!(edits.get(), 3);
+
+        // Tab keeps the text and moves to the next editable cell, skipping
+        // column 0 of the next row.
+        keys(&[Key::Text("5".into()), Key::Tab]);
+        assert_eq!(t.cell(0, 1).as_deref(), Some("5"));
+        assert_eq!(t.editing_cell(), Some((1, 1)));
+        assert_eq!(t.selected_rows(), vec![1]);
+
+        // Committing a sorted column re-sorts.
+        t.cancel_edit();
+        t.sort_by(1, SortOrder::Ascending); // 5, 9, 100
+        assert_eq!(t.display_order(), vec![0, 1, 2]);
+        t.edit_cell(2, 1);
+        keys(&[Key::Backspace, Key::Backspace, Key::Enter]); // "100" -> "1"
+        assert_eq!(t.display_order(), vec![2, 0, 1]);
+
+        // Not editable: typing does nothing to cells.
+        t.set_editable(false);
+        t.key(&Key::Text("9".into()));
+        assert_eq!(t.editing_cell(), None);
     }
 }

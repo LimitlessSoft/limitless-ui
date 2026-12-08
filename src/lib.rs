@@ -14,6 +14,7 @@ pub mod ui;
 pub use ui::icons::set_icons;
 pub use ui::scale::set_scale;
 pub use ui::theme::{clear_overrides, override_theme, remove_override, set_theme};
+pub use ui::power_window::{LeftMenu, PowerWindow};
 pub use ui::window::{run, show, Window, WindowIcon};
 
 pub mod prelude {
@@ -37,11 +38,12 @@ pub mod prelude {
     };
     pub use crate::ui::modifiers::{self, Modifiers};
     pub use crate::ui::widgets::{
-        Accordion, Axis, Button, Candle, Chart, CheckBox, ComboBox, Dialog, Dock, DockPanel, Flow,
-        Grid, IconPosition, Image, ImageFit, Label, ListView, Menu, MenuItem, NumberBox, Panel,
-        ProgressBar, RadioGroup, ScrollView, SelectionMode, Separator, Series, Slider, SortOrder,
-        Stack, Switch, SwitchSide, TabPanel, Table, TextArea, TextBox, Toast, ToastKind, Tooltip,
-        TreeId, TreeItem, TreeView,
+        Accordion, Alert, AlertKind, AutoComplete, Axis, Badge, BadgeKind, Button, Calendar, Candle, Chart, CheckBox, ComboBox, Dialog, Dock, DockPanel, Flow,
+        Grid, IconPosition, Image, ImageFit, Label, ListView, Loader, LoaderKind, Menu, MenuItem, NumberBox, Panel,
+        ProgressBar, RadioGroup, Rating, ScrollView, SelectionMode, Separator, Series, Slider, SortOrder,
+        Stack, Switch, SwitchSide, TabPanel, Table, TextArea, TextBox, Toast, ToastKind, ToastPosition, Tooltip,
+        TreeId, TreeItem, TreeView, Date, DatePicker, Weekday,
     };
+    pub use crate::ui::power_window::{LeftMenu, PowerWindow};
     pub use crate::ui::window::{run, show, Window, WindowIcon, WindowRef};
 }

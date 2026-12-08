@@ -135,7 +135,7 @@ impl Children {
 
     /// Paint every child.
     pub fn paint(&self, canvas: &mut Canvas, input: &Input) {
-        self.for_each(|child| child.paint(canvas, input));
+        self.for_each(|child| crate::ui::widget::paint_with_badge(child, canvas, input));
     }
 
     /// Pass a click to every child.

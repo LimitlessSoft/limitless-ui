@@ -7,7 +7,7 @@ use crate::render::canvas::Canvas;
 use crate::render::text::Text;
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
-use crate::ui::widget::{Action, Constraints, Input, Key, Widget, WidgetBase};
+use crate::ui::widget::{Action, Align, Constraints, Input, Key, Widget, WidgetBase};
 
 const PAD_X: f32 = 16.0;
 const PAD_Y: f32 = 8.0;
@@ -112,6 +112,7 @@ struct Inner {
     toggle: Cell<Option<bool>>,
     icon: Cell<Option<Icon>>,
     icon_position: Cell<IconPosition>,
+    content_align: Cell<Align>,
 }
 
 impl Button {
@@ -124,7 +125,16 @@ impl Button {
             toggle: Cell::new(None),
             icon: Cell::new(None),
             icon_position: Cell::new(IconPosition::Left),
+            content_align: Cell::new(Align::Center),
         }))
+    }
+
+    /// Where the icon and text sit across a button wider than them:
+    /// centered (the default), or at the left (`Start`) or right (`End`)
+    /// padding. Handy for a column of full-width buttons with icons.
+    pub fn content_align(self, align: Align) -> Self {
+        self.0.content_align.set(align);
+        self
     }
 
     /// Show `icon` beside the text (or alone, if the text is empty).
@@ -282,7 +292,11 @@ impl Widget for Button {
         }
 
         let (content, icon_at, text_at) = self.content_layout();
-        let at = Point::new(rect.x + (rect.w - content.w) / 2.0, rect.y + (rect.h - content.h) / 2.0);
+        let x = match self.0.content_align.get() {
+            Align::Center => rect.x + (rect.w - content.w) / 2.0,
+            align => rect.x + PAD_X + align.offset(rect.w - 2.0 * PAD_X, content.w),
+        };
+        let at = Point::new(x, rect.y + (rect.h - content.h) / 2.0);
         if let Some(icon) = self.0.icon.get() {
             let area = Rect::new(
                 Point::new(at.x + icon_at.x, at.y + icon_at.y),

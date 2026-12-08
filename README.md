@@ -42,6 +42,19 @@ Like WinForms: create a window, create widgets, add them.
 - `TextArea::syntax(Syntax::rust())` colors code. Presets: Rust, C, C#, JavaScript, Python; `Syntax::new("Lua").keywords(..).line_comment("--")` for any other language. Colors come from `Theme::syntax`.
 - `set_theme(theme)` swaps the whole look. `override_theme(|t| t.radius = 0.0)` changes part of it
   while running and stays in place across `set_theme`; undo with `remove_override(id)` or `clear_overrides()`.
+- `Badge::new("Beta")`, `Badge::count(n)` ("99+" past `max`, hidden at 0) and `Badge::dot()`, solid or `subtle`.
+- `Alert::new("msg").title("..").kind(AlertKind::Warning).closable(true)`: an inline banner with an icon; `on_close` runs when dismissed.
+- `ScrollView` scrolls one child; `Separator` draws a thin line between items.
+- Inputs: `Button`, `Switch`, `CheckBox`, `RadioGroup`, `Slider`, `Rating`, `NumberBox`, `ComboBox`, `AutoComplete`, `ProgressBar`,
+  `Loader` (spinner, dots, bars or pulse; `start`/`stop`, optional label),
+  `Calendar` (one day or a from–to range with `pick_range`, optional `bounds`, `Date` math),
+  `DatePicker` (a field that opens a `Calendar`, shows the date or range in any `format`).
+- Data: `ListView`, `Table` (sortable, resizable columns) and `TreeView`, which only draw the visible rows.
+- `Image` shows RGBA pixels, BMP, PPM/PGM/PAM files, and PNG with the `png` feature.
+- Overlays: `Tooltip::attach(&w, "text")` (or `attach_widget` for any widget), `Menu` (`open_below`, or `attach` for right-click),
+  `Dialog` (modal, `on_result`), and `Toast` notifications (six positions, per-toast scale).
+
+The `general` demo has a sample of every widget, with its code beside it.
 
 ```rust
 let window = Window::new("Hello").size(300.0, 400.0);
@@ -66,7 +79,8 @@ and return `Some(self)` from `Widget::as_container()`.
 - [x] Keyboard input, focus, `TextBox` / `TextArea`
 - [ ] Text selection, clipboard, word wrap, blinking caret
 - [ ] Alignment, expand/fill, fixed sizes in `Stack`
-- [ ] Borders/strokes, shadows, images
+- [x] Images
+- [ ] Borders/strokes, shadows
 - [ ] Dirty-region redraw
 - [ ] GPU renderer (wgpu/Vulkan) behind the same `Canvas` API
 - [ ] Shaping (HarfBuzz/rustybuzz) for complex scripts

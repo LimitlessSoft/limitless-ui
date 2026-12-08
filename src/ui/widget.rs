@@ -5,6 +5,7 @@ use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
 use crate::ui::container::{self, Children, Container};
+use crate::ui::widgets::{Badge, TooltipContent};
 use crate::ui::window::Window;
 
 /// Pointer state the runtime tracks and hands to `paint`.
@@ -155,10 +156,12 @@ pub struct WidgetBase {
     hidden: Cell<bool>,
     /// The layout pass `rect` was set in.
     laid_out: Cell<u64>,
-    /// Hover text (see `Tooltip`).
-    tooltip: RefCell<Option<Rc<str>>>,
+    /// Hover text or widget (see `Tooltip`).
+    tooltip: RefCell<Option<TooltipContent>>,
     /// Right-click handler (see `Menu::attach`).
     context: RefCell<Option<ContextFn>>,
+    /// Badge drawn over the top-right corner (see `Badge::attach`).
+    badge: RefCell<Option<Badge>>,
 }
 
 impl WidgetBase {
@@ -176,12 +179,14 @@ impl WidgetBase {
         self.laid_out.get() >= pass
     }
 
-    pub(crate) fn tooltip(&self) -> Option<Rc<str>> {
+    pub(crate) fn tooltip(&self) -> Option<TooltipContent> {
         self.tooltip.borrow().clone()
     }
 
-    pub(crate) fn set_tooltip(&self, text: Option<Rc<str>>) {
-        *self.tooltip.borrow_mut() = text;
+    pub(crate) fn set_tooltip(&self, content: Option<TooltipContent>) {
+        // Drop the old content after the borrow ends.
+        let old = self.tooltip.replace(content);
+        drop(old);
     }
 
     pub(crate) fn context(&self) -> Option<ContextFn> {
@@ -194,6 +199,15 @@ impl WidgetBase {
         drop(old);
     }
 
+    pub(crate) fn badge(&self) -> Option<Badge> {
+        self.badge.borrow().clone()
+    }
+
+    pub(crate) fn set_badge(&self, badge: Option<Badge>) {
+        let old = self.badge.replace(badge);
+        drop(old);
+    }
+
     /// False after `set_visible(false)`.
     pub fn is_visible(&self) -> bool {
         !self.hidden.get()
@@ -201,6 +215,15 @@ impl WidgetBase {
 
     pub(crate) fn set_parent(&self, parent: Weak<container::Inner>) {
         *self.parent.borrow_mut() = parent;
+    }
+}
+
+/// Paint `widget`, then the badge attached to it, if any. Containers use
+/// this for their children so any widget can carry a badge.
+pub(crate) fn paint_with_badge(widget: &dyn Widget, canvas: &mut Canvas, input: &Input) {
+    widget.paint(canvas, input);
+    if let Some(badge) = widget.base().badge() {
+        badge.paint_on(widget.rect(), canvas, input);
     }
 }
 

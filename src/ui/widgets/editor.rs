@@ -32,6 +32,8 @@ pub(crate) struct Editor {
     /// Extra room kept free right of the text (e.g. for `NumberBox` buttons).
     inset_right: Cell<f32>,
     rows: Cell<usize>,
+    /// Space between the frame and the text.
+    pad: Cell<(f32, f32)>,
     placeholder: RefCell<String>,
     on_change: RefCell<Option<Box<dyn FnMut()>>>,
     /// Language used to color the text; plain text when `None`.
@@ -58,6 +60,7 @@ impl Editor {
             width: Cell::new(220.0),
             inset_right: Cell::new(0.0),
             rows: Cell::new(rows.max(1)),
+            pad: Cell::new((PAD_X, PAD_Y)),
             placeholder: RefCell::new(String::new()),
             on_change: RefCell::new(None),
             syntax: RefCell::new(None),
@@ -77,6 +80,12 @@ impl Editor {
 
     pub(crate) fn set_inset_right(&self, inset: f32) {
         self.inset_right.set(inset.max(0.0));
+    }
+
+    /// Space between the frame and the text (default 10 by 8), e.g. to fit
+    /// a table cell.
+    pub(crate) fn set_padding(&self, x: f32, y: f32) {
+        self.pad.set((x.max(0.0), y.max(0.0)));
     }
 
     pub(crate) fn set_rows(&self, rows: usize) {
@@ -106,6 +115,11 @@ impl Editor {
         self.caret.set(0);
         self.scroll.set(Point::ZERO);
         *self.text.borrow_mut() = text;
+    }
+
+    /// Put the caret after the last character.
+    pub(crate) fn caret_to_end(&self) {
+        self.caret.set(self.text.borrow().len());
     }
 
     // ---- editing ----
@@ -226,11 +240,12 @@ impl Editor {
 
     fn inner(&self) -> Rect {
         let r = self.base.rect();
+        let (pad_x, pad_y) = self.pad.get();
         Rect::new(
-            Point::new(r.x + PAD_X, r.y + PAD_Y),
+            Point::new(r.x + pad_x, r.y + pad_y),
             Size::new(
-                (r.w - 2.0 * PAD_X - self.inset_right.get()).max(0.0),
-                (r.h - 2.0 * PAD_Y).max(0.0),
+                (r.w - 2.0 * pad_x - self.inset_right.get()).max(0.0),
+                (r.h - 2.0 * pad_y).max(0.0),
             ),
         )
     }
@@ -240,7 +255,7 @@ impl Editor {
         self.line_height.set(line_height);
         let size = constraints.constrain(Size::new(
             self.width.get(),
-            self.rows.get() as f32 * line_height + 2.0 * PAD_Y,
+            self.rows.get() as f32 * line_height + 2.0 * self.pad.get().1,
         ));
         self.base.set_rect(Rect::new(origin, size));
 
