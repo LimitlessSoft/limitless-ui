@@ -105,18 +105,90 @@ pub struct PxRect {
     pub h: usize,
 }
 
-/// The last picture of a window, redrawn in part; see the module docs.
-pub struct Frame {
+/// What changed since the last frame, found by hashing every drawing
+/// operation into tiles (the record pass in the module docs). Both
+/// renderers use it: `Frame` on the CPU, the GPU renderer for its
+/// persistent per-window picture.
+pub(crate) struct Damage {
     width: usize,
     height: usize,
     scale: f32,
-    pixels: Vec<u32>,
-    /// Tile hashes of the picture in `pixels`; empty when it must be
-    /// redrawn whole.
+    /// Tile hashes of the current picture; empty when it must be redrawn
+    /// whole.
     tiles: Vec<u64>,
     rec: Recorder,
     frames: u64,
     full_redraw: bool,
+}
+
+impl Damage {
+    pub(crate) fn new() -> Self {
+        Damage {
+            width: 0,
+            height: 0,
+            scale: 0.0,
+            tiles: Vec::new(),
+            rec: Recorder { cols: 0, rows: 0, tiles: Vec::new(), nonce: 0 },
+            frames: 0,
+            full_redraw: std::env::var_os("LIMITLESS_UI_FULL_REDRAW").is_some_and(|v| v != "0"),
+        }
+    }
+
+    /// Redraw everything next time.
+    pub(crate) fn invalidate(&mut self) {
+        self.tiles.clear();
+    }
+
+    /// Record what `paint` draws at this size and scale and return the
+    /// rectangles that differ from last time (all of it after a change of
+    /// size or scale, or `invalidate`), clipped to the picture. Empty:
+    /// nothing changed. The caller must then redraw those rectangles.
+    pub(crate) fn dirty(
+        &mut self,
+        width: usize,
+        height: usize,
+        scale: f32,
+        text: &Text,
+        paint: &mut impl FnMut(&mut Canvas),
+    ) -> Vec<PxRect> {
+        if width == 0 || height == 0 {
+            return Vec::new();
+        }
+        if width != self.width || height != self.height || scale != self.scale || self.full_redraw {
+            self.width = width;
+            self.height = height;
+            self.scale = scale;
+            self.tiles.clear();
+        }
+        self.frames += 1;
+        self.rec.reset(width, height, self.frames);
+        {
+            let mut canvas = Canvas::recorder(&mut self.rec, width, height, scale, text);
+            paint(&mut canvas);
+        }
+        let rects = if self.tiles.len() == self.rec.tiles.len() {
+            dirty_rects(&self.tiles, &self.rec.tiles, self.rec.cols, self.rec.rows)
+        } else {
+            vec![(0, 0, self.rec.cols, self.rec.rows)]
+        };
+        std::mem::swap(&mut self.tiles, &mut self.rec.tiles);
+        rects
+            .into_iter()
+            .map(|(x0, y0, x1, y1)| {
+                let (x0, y0) = (x0 * TILE, y0 * TILE);
+                let (x1, y1) = ((x1 * TILE).min(width), (y1 * TILE).min(height));
+                PxRect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
+            })
+            .collect()
+    }
+}
+
+/// The last picture of a window, redrawn in part; see the module docs.
+pub struct Frame {
+    width: usize,
+    height: usize,
+    pixels: Vec<u32>,
+    damage: Damage,
 }
 
 impl Default for Frame {
@@ -127,21 +199,12 @@ impl Default for Frame {
 
 impl Frame {
     pub fn new() -> Self {
-        Frame {
-            width: 0,
-            height: 0,
-            scale: 0.0,
-            pixels: Vec::new(),
-            tiles: Vec::new(),
-            rec: Recorder { cols: 0, rows: 0, tiles: Vec::new(), nonce: 0 },
-            frames: 0,
-            full_redraw: std::env::var_os("LIMITLESS_UI_FULL_REDRAW").is_some_and(|v| v != "0"),
-        }
+        Frame { width: 0, height: 0, pixels: Vec::new(), damage: Damage::new() }
     }
 
     /// Redraw everything next time.
     pub fn invalidate(&mut self) {
-        self.tiles.clear();
+        self.damage.invalidate();
     }
 
     /// The picture, `width * height` pixels as 0RGB.
@@ -168,35 +231,18 @@ impl Frame {
         if width == 0 || height == 0 {
             return Vec::new();
         }
-        if width != self.width || height != self.height || scale != self.scale || self.full_redraw {
+        if width != self.width || height != self.height {
+            // `Damage` sees the new size too and redraws everything.
             self.width = width;
             self.height = height;
-            self.scale = scale;
             self.pixels.clear();
             self.pixels.resize(width * height, 0);
-            self.tiles.clear();
         }
-        self.frames += 1;
-        self.rec.reset(width, height, self.frames);
-        {
-            let mut canvas = Canvas::recorder(&mut self.rec, width, height, scale, text);
-            paint(&mut canvas);
+        let rects = self.damage.dirty(width, height, scale, text, &mut paint);
+        if rects == [PxRect { x: 0, y: 0, w: width, h: height }] {
+            // Redrawn whole: start from black, as a new picture does.
+            self.pixels.fill(0);
         }
-        let rects = if self.tiles.len() == self.rec.tiles.len() {
-            dirty_rects(&self.tiles, &self.rec.tiles, self.rec.cols, self.rec.rows)
-        } else {
-            vec![(0, 0, self.rec.cols, self.rec.rows)]
-        };
-        std::mem::swap(&mut self.tiles, &mut self.rec.tiles);
-
-        let rects: Vec<PxRect> = rects
-            .into_iter()
-            .map(|(x0, y0, x1, y1)| {
-                let (x0, y0) = (x0 * TILE, y0 * TILE);
-                let (x1, y1) = ((x1 * TILE).min(width), (y1 * TILE).min(height));
-                PxRect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
-            })
-            .collect();
         for r in &rects {
             let clip = (r.x, r.y, r.x + r.w, r.y + r.h);
             let mut canvas = Canvas::new_clipped(&mut self.pixels, width, height, scale, text, clip);

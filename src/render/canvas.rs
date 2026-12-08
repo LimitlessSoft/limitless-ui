@@ -232,9 +232,17 @@ impl<'a> Canvas<'a> {
         text: &'a Text,
         clip: (usize, usize, usize, usize),
     ) -> Self {
-        let mut c = Self::new(buf, width, height, scale, text);
-        c.clip = (clip.0.min(width), clip.1.min(height), clip.2.min(width), clip.3.min(height));
-        c
+        Self::new(buf, width, height, scale, text).clipped(clip)
+    }
+
+    /// This canvas, drawing only inside physical pixels `clip` (x0, y0,
+    /// x1, y1) and the clip it already had.
+    pub(crate) fn clipped(mut self, clip: (usize, usize, usize, usize)) -> Self {
+        let old = self.clip;
+        let x0 = clip.0.max(old.0);
+        let y0 = clip.1.max(old.1);
+        self.clip = (x0, y0, clip.2.min(old.2).max(x0), clip.3.min(old.3).max(y0));
+        self
     }
 
     /// A canvas that draws nothing and only notes what would be drawn where.

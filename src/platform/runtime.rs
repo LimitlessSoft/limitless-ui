@@ -38,6 +38,8 @@ pub(crate) fn run(main: Window, backends: &[Backend]) -> Result<(), Box<dyn Erro
         #[cfg(feature = "gpu")]
         gpu: None,
         paced: HashMap::new(),
+        #[cfg(feature = "gpu")]
+        unpresented: HashMap::new(),
     };
     event_loop.run_app(&mut rt)?;
     Ok(())
@@ -100,13 +102,23 @@ impl CpuOutput {
     fn new(os: &Arc<OsWindow>) -> Self {
         let context = Context::new(os.clone()).expect("failed to create softbuffer context");
         let surface = Surface::new(&context, os.clone()).expect("failed to create surface");
-        let x11 = {
-            use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-            os.window_handle()
-                .is_ok_and(|h| matches!(h.as_raw(), RawWindowHandle::Xlib(_) | RawWindowHandle::Xcb(_)))
-        };
+        let x11 = is_x11(os);
         CpuOutput { context, surface, surface_peak: 0, frame: Frame::new(), damage: Vec::new(), x11, last_frame: None }
     }
+}
+
+/// Whether `os` is an X11 window, which may lose its contents (and then
+/// asks for a redraw) when no compositor keeps them.
+pub(crate) fn is_x11(os: &OsWindow) -> bool {
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    os.window_handle()
+        .is_ok_and(|h| matches!(h.as_raw(), RawWindowHandle::Xlib(_) | RawWindowHandle::Xcb(_)))
+}
+
+/// How long one refresh of the screen showing `os` takes.
+fn refresh_interval(os: &OsWindow) -> Duration {
+    let hz = os.current_monitor().and_then(|m| m.refresh_rate_millihertz()).unwrap_or(60_000);
+    Duration::from_micros(1_000_000_000 / u64::from(hz.max(1_000)))
 }
 
 /// Logical pixels one wheel notch scrolls.
@@ -161,8 +173,13 @@ struct Runtime {
     chosen: Option<Backend>,
     #[cfg(feature = "gpu")]
     gpu: Option<crate::render::gpu::Gpu>,
-    /// CPU windows whose redraw waits for the next refresh (vsync), and when.
+    /// Windows whose redraw waits for the next refresh (vsync), and when.
     paced: HashMap<WindowId, Instant>,
+    /// GPU windows whose last frame changed nothing, so presented nothing
+    /// (and didn't wait for the screen), and when. With vsync on, their
+    /// next frame waits for a refresh, as CPU windows' frames do.
+    #[cfg(feature = "gpu")]
+    unpresented: HashMap<WindowId, Instant>,
 }
 
 impl Runtime {
@@ -333,6 +350,8 @@ impl Runtime {
     fn close(&mut self, el: &ActiveEventLoop, id: WindowId) {
         // Dropping the WinState drops the last Arc<OsWindow>, closing it.
         self.windows.remove(&id);
+        #[cfg(feature = "gpu")]
+        self.unpresented.remove(&id);
         if Some(id) == self.main_id || self.windows.is_empty() {
             el.exit();
         }
@@ -387,8 +406,7 @@ impl Runtime {
             // until a refresh has passed since the last frame.
             if backend::vsync() {
                 if let Some(last) = cpu.last_frame {
-                    let hz = win.os.current_monitor().and_then(|m| m.refresh_rate_millihertz()).unwrap_or(60_000);
-                    let due = last + Duration::from_micros(1_000_000_000 / u64::from(hz.max(1_000)));
+                    let due = last + refresh_interval(&win.os);
                     if Instant::now() < due {
                         self.paced.insert(id, due);
                         return;
@@ -407,6 +425,17 @@ impl Runtime {
             }
             cpu.surface_peak = cpu.surface_peak.max(pixels);
             cpu.surface.resize(w, h).expect("failed to resize surface");
+        }
+        // A GPU frame that changes nothing presents nothing, so it doesn't
+        // wait for the screen: with vsync, wait here instead, or something
+        // asking for frames without changing anything would spin.
+        #[cfg(feature = "gpu")]
+        if let (Output::Gpu(_), Some(&last)) = (&win.output, self.unpresented.get(&id)) {
+            let due = last + refresh_interval(&win.os);
+            if backend::vsync() && Instant::now() < due {
+                self.paced.insert(id, due);
+                return;
+            }
         }
 
         if win.window.take_icon_changed() {
@@ -508,7 +537,11 @@ impl Runtime {
             #[cfg(feature = "gpu")]
             Output::Gpu(ws) => {
                 if let Some(gpu) = &mut self.gpu {
-                    gpu.render(ws, width as u32, height as u32, scale, &self.text, paint);
+                    if gpu.render(ws, width as u32, height as u32, scale, &self.text, paint) {
+                        self.unpresented.remove(&id);
+                    } else {
+                        self.unpresented.insert(id, Instant::now());
+                    }
                 }
                 crate::ui::animation::end_frame();
             }

@@ -4,6 +4,13 @@
 //! (see `render::list`); this module uploads what is new (glyphs, images,
 //! CPU-drawn masks) and draws the list as instanced quads with one shader
 //! (`shader.wgsl`). One `Gpu` serves every window.
+//!
+//! Like the CPU path (`render::frame`), a window is redrawn only where it
+//! changed: a record pass hashes the drawing into tiles (`Damage`), and only
+//! the dirty rectangles are recorded and drawn, scissored, into a picture
+//! the window keeps on the GPU (`Layer`). That picture is then copied to
+//! the swapchain image and presented. When nothing changed, nothing is
+//! recorded, drawn or presented.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -12,7 +19,9 @@ use winit::event_loop::OwnedDisplayHandle;
 use winit::window::Window as OsWindow;
 
 use crate::platform::backend::Backend;
+use crate::base::color::Color;
 use crate::render::canvas::Canvas;
+use crate::render::frame::{Damage, PxRect};
 use crate::render::list::{DisplayList, Inst, TexKey, ATLAS};
 use crate::render::text::Text;
 
@@ -42,6 +51,22 @@ pub(crate) struct Gpu {
     /// Set (from wgpu's threads) when the device is lost or reports an
     /// error nothing handled: the GPU can't be trusted to draw any more.
     failed: std::sync::Arc<std::sync::Mutex<Option<String>>>,
+    /// Frames that recorded and drew anything (for tests: an unchanged
+    /// frame must not add to it).
+    pub(crate) frames_drawn: u64,
+}
+
+/// A picture kept on the GPU between frames and redrawn where it changed.
+pub(crate) struct Layer {
+    /// `None` until the first frame and after a change of size.
+    texture: Option<wgpu::Texture>,
+    damage: Damage,
+}
+
+impl Layer {
+    pub(crate) fn new() -> Self {
+        Layer { texture: None, damage: Damage::new() }
+    }
 }
 
 /// One window's GPU surface.
@@ -49,6 +74,17 @@ pub(crate) struct WindowSurface {
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
     window: Arc<OsWindow>,
+    layer: Layer,
+    /// The swapchain images can be copied into (else every frame that
+    /// changed is drawn whole, straight into the swapchain image).
+    copy: bool,
+    /// The layer holds a picture the window doesn't show yet (a frame
+    /// couldn't be presented, or the surface was reconfigured).
+    unshown: bool,
+    /// X11 may lose the window's contents without a compositor (and then
+    /// asks for a redraw): show the picture again even if it didn't change,
+    /// as the CPU path does. With `copy` it is only copied, not redrawn.
+    x11: bool,
 }
 
 fn backends(b: Backend) -> wgpu::Backends {
@@ -261,6 +297,7 @@ impl Gpu {
             format,
             name,
             failed,
+            frames_drawn: 0,
         }
     }
 
@@ -291,12 +328,17 @@ impl Gpu {
             return Err("the window needs a different pixel format".into());
         }
         config.format = self.format;
+        let copy = caps.usages.contains(wgpu::TextureUsages::COPY_DST);
+        if copy {
+            config.usage |= wgpu::TextureUsages::COPY_DST;
+        }
         config.present_mode = present_mode(crate::platform::backend::vsync(), &caps.present_modes);
         if caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::Opaque) {
             config.alpha_mode = wgpu::CompositeAlphaMode::Opaque;
         }
         surface.configure(&self.device, &config);
-        Ok(WindowSurface { surface, config, window })
+        let x11 = crate::platform::runtime::is_x11(&window);
+        Ok(WindowSurface { surface, config, window, layer: Layer::new(), copy, unshown: true, x11 })
     }
 
     /// Wait for the screen's refresh (`on`) or not, from the next frame.
@@ -312,9 +354,12 @@ impl Gpu {
             }
         }
         ws.surface.configure(&self.device, &ws.config);
+        ws.unshown = true;
     }
 
-    /// Draw one frame of `ws`: `paint` draws it (it may run more than once).
+    /// Draw one frame of `ws`: `paint` draws it (it runs once to find what
+    /// changed, then again if anything did). Returns whether a frame was
+    /// presented: false when nothing changed (or the surface wasn't ready).
     pub(crate) fn render(
         &mut self,
         ws: &mut WindowSurface,
@@ -323,29 +368,63 @@ impl Gpu {
         scale: f32,
         text: &Text,
         mut paint: impl FnMut(&mut Canvas),
-    ) {
+    ) -> bool {
         if width == 0 || height == 0 {
-            return;
+            return false;
         }
         if ws.config.width != width || ws.config.height != height {
             ws.config.width = width;
             ws.config.height = height;
             ws.surface.configure(&self.device, &ws.config);
+            ws.unshown = true;
         }
 
-        self.record(width, height, scale, text, &mut paint);
+        let encoder = if ws.copy {
+            self.draw_layer(&mut ws.layer, width, height, scale, text, &mut paint)
+        } else {
+            // Swapchain images can't be copied into: whole frames are
+            // drawn straight into them below, but only when something
+            // changed.
+            if !ws.layer.damage.dirty(width as usize, height as usize, scale, text, &mut paint).is_empty() {
+                ws.unshown = true;
+            }
+            None
+        };
+        if encoder.is_none() && !ws.unshown && !ws.x11 {
+            return false; // nothing changed: the window still shows it
+        }
 
         let frame = match ws.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
-            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
-                ws.surface.configure(&self.device, &ws.config);
-                ws.window.request_redraw();
-                return;
+            status => {
+                // Still draw into the layer: its tile hashes already say
+                // it is up to date. Show it next frame.
+                if let Some(encoder) = encoder {
+                    self.queue.submit([encoder.finish()]);
+                }
+                ws.unshown = true;
+                if matches!(status, wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost) {
+                    ws.surface.configure(&self.device, &ws.config);
+                    ws.window.request_redraw();
+                }
+                return false; // else timeout, hidden window, ...: try next frame
             }
-            _ => return, // timeout, hidden window, ...: try next frame
         };
-        let view = frame.texture.create_view(&Default::default());
-        let encoder = self.encode(&view, width, height);
+        let encoder = if ws.copy {
+            let mut encoder = encoder.unwrap_or_else(|| self.device.create_command_encoder(&Default::default()));
+            let layer = ws.layer.texture.as_ref().expect("drawn above");
+            encoder.copy_texture_to_texture(
+                layer.as_image_copy(),
+                frame.texture.as_image_copy(),
+                wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+            );
+            encoder
+        } else {
+            self.record(width, height, scale, text, &mut paint, None);
+            self.frames_drawn += 1;
+            let view = frame.texture.create_view(&Default::default());
+            self.encode(&view, width, height, true)
+        };
         self.queue.submit([encoder.finish()]);
         // On Wayland this makes winit hold the next redraw until the
         // compositor's next refresh: right with vsync, a cap without it.
@@ -353,14 +432,67 @@ impl Gpu {
             ws.window.pre_present_notify();
         }
         self.queue.present(frame);
+        ws.unshown = false;
+        true
     }
 
-    /// Paint into the display list and upload what it needs.
-    fn record(&mut self, width: u32, height: u32, scale: f32, text: &Text, paint: &mut impl FnMut(&mut Canvas)) {
+    /// Bring `layer` up to date with what `paint` draws: commands that
+    /// redraw the parts that changed, or `None` if nothing did.
+    fn draw_layer(
+        &mut self,
+        layer: &mut Layer,
+        width: u32,
+        height: u32,
+        scale: f32,
+        text: &Text,
+        paint: &mut impl FnMut(&mut Canvas),
+    ) -> Option<wgpu::CommandEncoder> {
+        let fits = layer.texture.as_ref().is_some_and(|t| t.width() == width && t.height() == height);
+        if !fits {
+            layer.texture = Some(self.device.create_texture(&wgpu::TextureDescriptor {
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                ..texture_desc(width, height, self.format)
+            }));
+            layer.damage.invalidate();
+        }
+        let rects = layer.damage.dirty(width as usize, height as usize, scale, text, paint);
+        if rects.is_empty() {
+            return None;
+        }
+        let whole = rects == [PxRect { x: 0, y: 0, w: width as usize, h: height as usize }];
+        self.record(width, height, scale, text, paint, Some(&rects));
+        self.frames_drawn += 1;
+        let view = layer.texture.as_ref().expect("made above").create_view(&Default::default());
+        Some(self.encode(&view, width, height, whole))
+    }
+
+    /// Paint into the display list and upload what it needs: everything,
+    /// or only what falls in `rects`, each cleared to black first (as a
+    /// whole frame starts), so they come out as a whole frame would there.
+    fn record(
+        &mut self,
+        width: u32,
+        height: u32,
+        scale: f32,
+        text: &Text,
+        paint: &mut impl FnMut(&mut Canvas),
+        rects: Option<&[PxRect]>,
+    ) {
+        let (w, h) = (width as usize, height as usize);
         // A full glyph atlas is cleared and the frame recorded again.
         for _ in 0..2 {
             self.list.begin();
-            paint(&mut Canvas::display_list(&mut self.list, width as usize, height as usize, scale, text));
+            match rects {
+                None => paint(&mut Canvas::display_list(&mut self.list, w, h, scale, text)),
+                Some(rects) => {
+                    for r in rects {
+                        let clip = (r.x, r.y, r.x + r.w, r.y + r.h);
+                        let mut canvas = Canvas::display_list(&mut self.list, w, h, scale, text).clipped(clip);
+                        canvas.clear(Color::rgb(0));
+                        paint(&mut canvas);
+                    }
+                }
+            }
             if !self.list.atlas_full {
                 break;
             }
@@ -369,8 +501,9 @@ impl Gpu {
         self.upload();
     }
 
-    /// Commands drawing the recorded list into `view`.
-    fn encode(&mut self, view: &wgpu::TextureView, width: u32, height: u32) -> wgpu::CommandEncoder {
+    /// Commands drawing the recorded list into `view`, on black (`clear`)
+    /// or on what it holds.
+    fn encode(&mut self, view: &wgpu::TextureView, width: u32, height: u32, clear: bool) -> wgpu::CommandEncoder {
         let size = [width as f32, height as f32, 0.0, 0.0];
         self.queue.write_buffer(&self.globals, 0, as_bytes(&size));
         let insts: Vec<Inst> = self.list.cmds.iter().map(|c| c.inst).collect();
@@ -396,7 +529,7 @@ impl Gpu {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        load: if clear { wgpu::LoadOp::Clear(wgpu::Color::BLACK) } else { wgpu::LoadOp::Load },
                         store: wgpu::StoreOp::Store,
                     },
                 })],
@@ -440,13 +573,37 @@ impl Gpu {
         text: &Text,
         mut paint: impl FnMut(&mut Canvas),
     ) -> Vec<u32> {
-        self.record(width, height, scale, text, &mut paint);
+        self.record(width, height, scale, text, &mut paint, None);
         let target = self.device.create_texture(&wgpu::TextureDescriptor {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             ..texture_desc(width, height, self.format)
         });
         let view = target.create_view(&Default::default());
-        let mut encoder = self.encode(&view, width, height);
+        let encoder = self.encode(&view, width, height, true);
+        self.read_back(encoder, &target)
+    }
+
+    /// Bring `layer` up to date as a window's frame would (redrawing only
+    /// what changed) and read it back as 0RGB pixels (for tests).
+    #[cfg(test)]
+    pub(crate) fn render_layer_offscreen(
+        &mut self,
+        layer: &mut Layer,
+        width: u32,
+        height: u32,
+        scale: f32,
+        text: &Text,
+        mut paint: impl FnMut(&mut Canvas),
+    ) -> Vec<u32> {
+        let encoder = self.draw_layer(layer, width, height, scale, text, &mut paint);
+        let encoder = encoder.unwrap_or_else(|| self.device.create_command_encoder(&Default::default()));
+        self.read_back(encoder, layer.texture.as_ref().expect("drawn above"))
+    }
+
+    /// Run `encoder`, then copy `target` back as 0RGB pixels (for tests).
+    #[cfg(test)]
+    fn read_back(&mut self, mut encoder: wgpu::CommandEncoder, target: &wgpu::Texture) -> Vec<u32> {
+        let (width, height) = (target.width(), target.height());
         let row = (width * 4).div_ceil(256) * 256;
         let readback = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("limitless-ui readback"),
@@ -456,7 +613,7 @@ impl Gpu {
         });
         encoder.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo {
-                texture: &target,
+                texture: target,
                 mip_level: 0,
                 origin: wgpu::Origin3d::ZERO,
                 aspect: wgpu::TextureAspect::All,
@@ -723,6 +880,125 @@ mod tests {
 }
 
 #[cfg(test)]
+mod partial {
+    //! Partial GPU redraws (`Layer`) must give exactly the picture a whole
+    //! GPU frame gives, frame after frame, as `tests/partial_redraw.rs`
+    //! checks for the CPU. Skipped (passing) without a hardware GPU.
+
+    use super::*;
+    use crate::prelude::*;
+    use crate::ui::animation;
+    use std::time::{Duration, Instant};
+
+    fn font() -> Text {
+        Text::from_bytes(include_bytes!("../../../tests/fonts/DejaVuSans.ttf").to_vec()).unwrap()
+    }
+
+    fn page() -> Stack {
+        let page = Stack::vertical().spacing(12.0).padding(16.0);
+        let toolbar = Flow::new().spacing(8.0);
+        for i in 0..6 {
+            toolbar.add(&Button::new(format!("Action {i}")));
+        }
+        page.add(&toolbar);
+        let row = Stack::horizontal().spacing(12.0);
+        row.add(&ProgressRing::new()); // spins: a small change every frame
+        row.add(&CheckBox::new("Check"));
+        row.add(&Slider::new(0.0, 100.0));
+        row.add(&ColorPicker::new());
+        page.add(&row);
+        let form = Grid::new(4).spacing(8.0);
+        for i in 0..4 {
+            form.add(&Label::new(format!("Field {i}")));
+            form.add(&TextBox::new());
+        }
+        page.add(&form);
+        let rows: Vec<[String; 2]> = (0..30).map(|i| [format!("row {i}"), format!("{}", i * 7)]).collect();
+        page.add(&Table::new(["Name", "Value"]).rows(rows));
+        page
+    }
+
+    fn paint(page: &Stack, c: &mut Canvas, input: &Input, marker: f32) {
+        c.clear(Color::rgb(0xf0f0f0));
+        page.paint(c, input);
+        // Shapes drawn on the GPU and as CPU masks, moving a little.
+        c.fill_circle(Point::new(marker, 380.0), 9.5, Color::rgba(0xFF3300, 200));
+        let fade = Paint::linear(Point::new(marker, 0.0), Point::new(marker + 60.0, 0.0), Color::rgb(0x3366FF), Color::rgba(0x33CC88, 90));
+        c.fill_rounded_rect(Rect::new(Point::new(marker, 395.0), Size::new(60.3, 20.6)), 5.0, fade);
+    }
+
+    #[test]
+    fn partial_gpu_redraws_match_full_gpu_redraws() {
+        let Ok(mut g) = Gpu::headless(Backend::Vulkan).map_err(|e| eprintln!("no GPU: skipping ({e})")) else {
+            return;
+        };
+        let text = font();
+        let page = page();
+        let mut layer = Layer::new();
+        let start = Instant::now();
+        let mut frame = 0u32;
+        // Size changes (a new layer texture) and a scale change redraw whole.
+        for (w, h, scale) in [(900u32, 700u32, 1.0f32), (900, 700, 1.5), (720, 650, 1.5)] {
+            let logical = Size::new(w as f32 / scale, h as f32 / scale);
+            page.layout(&text, Point::ZERO, Constraints::tight(logical));
+            let (mut partial_frames, mut skipped) = (0, 0);
+            // The pointer sweeps across the page, hovering one widget after
+            // another; every third frame nothing moves.
+            let path: Vec<Option<Point>> = (0..30)
+                .map(|i| Some(Point::new(20.0 + (i / 3 * 3) as f32 * 21.0, 20.0 + (i / 3 * 3) as f32 * 16.0)))
+                .chain([None, None])
+                .collect();
+            for (i, mouse) in path.into_iter().enumerate() {
+                let input = Input { mouse, ..Input::default() };
+                let marker = 40.0 + (i / 2) as f32 * 3.7;
+                // The clock (spinner) only moves on even frames.
+                frame += (i % 2 == 0) as u32;
+                animation::begin_frame(start + Duration::from_millis(16 * frame as u64));
+                let drawn = g.frames_drawn;
+                let got = g.render_layer_offscreen(&mut layer, w, h, scale, &text, |c| paint(&page, c, &input, marker));
+                let cmds = g.list.cmds.len();
+                let unchanged = g.frames_drawn == drawn;
+                let want = g.render_offscreen(w, h, scale, &text, |c| paint(&page, c, &input, marker));
+                animation::end_frame();
+                if unchanged {
+                    skipped += 1;
+                } else if cmds < g.list.cmds.len() / 2 {
+                    partial_frames += 1;
+                }
+                let diff = got.iter().zip(&want).filter(|(a, b)| a != b).count();
+                assert_eq!(diff, 0, "{w}x{h} at {scale}, frame {i}: {diff} pixels differ ({})", g.name);
+            }
+            eprintln!("{w}x{h} at {scale}: {partial_frames} partial frames, {skipped} unchanged ({})", g.name);
+            assert!(partial_frames > 10, "only {partial_frames} frames were partial");
+            assert!(skipped > 0, "no frame was unchanged");
+        }
+    }
+
+    #[test]
+    fn unchanged_frame_does_no_gpu_work() {
+        let Ok(mut g) = Gpu::headless(Backend::Vulkan).map_err(|e| eprintln!("no GPU: skipping ({e})")) else {
+            return;
+        };
+        let text = font();
+        let page = page();
+        page.layout(&text, Point::ZERO, Constraints::tight(Size::new(900.0, 700.0)));
+        animation::begin_frame(Instant::now());
+        let mut layer = Layer::new();
+        let input = Input::default();
+        let draw = |g: &mut Gpu, layer: &mut Layer| {
+            let (frames, recorded) = (g.frames_drawn, g.list.frame);
+            let enc = g.draw_layer(layer, 900, 700, 1.0, &text, &mut |c: &mut Canvas| paint(&page, c, &input, 50.0));
+            (enc.is_some(), g.frames_drawn - frames, g.list.frame - recorded)
+        };
+        assert_eq!(draw(&mut g, &mut layer), (true, 1, 1), "first frame draws");
+        // Nothing changed: no display list recorded, nothing encoded.
+        assert_eq!(draw(&mut g, &mut layer), (false, 0, 0));
+        assert_eq!(draw(&mut g, &mut layer), (false, 0, 0));
+        animation::end_frame();
+    }
+}
+
+#[cfg(test)]
 mod timing {
     use super::*;
     use crate::prelude::*;
@@ -742,7 +1018,7 @@ mod timing {
         let paint = |c: &mut Canvas| { c.clear(Color::rgb(0xffffff)); page.paint(c, &Input::default()); };
         let _ = g.render_offscreen(1920, 1080, 1.0, &text, paint);
         let t = std::time::Instant::now();
-        for _ in 0..20 { g.record(1920, 1080, 1.0, &text, &mut |c: &mut Canvas| paint(c)); }
+        for _ in 0..20 { g.record(1920, 1080, 1.0, &text, &mut |c: &mut Canvas| paint(c), None); }
         let rec = t.elapsed() / 20;
         let t = std::time::Instant::now();
         for _ in 0..20 { let _ = g.render_offscreen(1920, 1080, 1.0, &text, paint); }
@@ -751,5 +1027,61 @@ mod timing {
         let t = std::time::Instant::now();
         for _ in 0..20 { paint(&mut Canvas::new(&mut buf, 1920, 1080, 1.0, &text)); }
         eprintln!("GPU record {rec:?}, GPU frame incl. 8MB readback {full:?}, CPU full frame {:?}", t.elapsed() / 20);
+    }
+
+    /// CPU time per frame on a big window: the whole frame (record the
+    /// display list, encode, submit) against an unchanged frame and one
+    /// where a hovered button changes. Run with `--ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn time_partial() {
+        let Ok(mut g) = Gpu::headless(Backend::Vulkan) else { return };
+        let text = Text::from_bytes(include_bytes!("../../../tests/fonts/DejaVuSans.ttf").to_vec()).unwrap();
+        let (w, h) = (2560u32, 1040u32);
+        let page = Stack::vertical().spacing(12.0).padding(16.0);
+        let toolbar = Flow::new().spacing(8.0);
+        for i in 0..12 { toolbar.add(&Button::new(format!("Action {i}"))); }
+        page.add(&toolbar);
+        let rows: Vec<[String; 3]> = (0..500).map(|i| [format!("row {i}"), format!("{}", i * 7), "ok".into()]).collect();
+        page.add(&Table::new(["Name", "Value", "Status"]).rows(rows));
+        page.layout(&text, Point::ZERO, Constraints::tight(Size::new(w as f32, h as f32)));
+        let paint = |c: &mut Canvas, input: &Input| { c.clear(Color::rgb(0xffffff)); page.paint(c, input); };
+        let target = g.device.create_texture(&wgpu::TextureDescriptor {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            ..texture_desc(w, h, g.format)
+        });
+        let view = target.create_view(&Default::default());
+        let none = Input::default();
+        let n = 50;
+        let mut whole = || {
+            let t = std::time::Instant::now();
+            for _ in 0..n {
+                g.record(w, h, 1.0, &text, &mut |c: &mut Canvas| paint(c, &none), None);
+                let enc = g.encode(&view, w, h, true);
+                g.queue.submit([enc.finish()]);
+            }
+            let _ = g.device.poll(wgpu::PollType::wait_indefinitely());
+            t.elapsed() / n
+        };
+        let full = whole();
+        let mut layer = Layer::new();
+        let frame = |g: &mut Gpu, layer: &mut Layer, input: &Input| {
+            if let Some(enc) = g.draw_layer(layer, w, h, 1.0, &text, &mut |c: &mut Canvas| paint(c, input)) {
+                g.queue.submit([enc.finish()]);
+            }
+        };
+        frame(&mut g, &mut layer, &none);
+        let t = std::time::Instant::now();
+        for _ in 0..n { frame(&mut g, &mut layer, &none); }
+        let unchanged = t.elapsed() / n;
+        // The pointer goes back and forth between two toolbar buttons.
+        let at = [Input { mouse: Some(Point::new(40.0, 30.0)), ..none }, Input { mouse: Some(Point::new(160.0, 30.0)), ..none }];
+        let drawn = g.frames_drawn;
+        let t = std::time::Instant::now();
+        for i in 0..n { frame(&mut g, &mut layer, &at[i as usize % 2]); }
+        let _ = g.device.poll(wgpu::PollType::wait_indefinitely());
+        let small = t.elapsed() / n;
+        assert_eq!(g.frames_drawn - drawn, n as u64, "every hover frame changed something");
+        eprintln!("{w}x{h}: whole frame {full:?}, unchanged {unchanged:?}, hover change {small:?} ({})", g.name);
     }
 }
