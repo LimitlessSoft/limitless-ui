@@ -15,11 +15,11 @@ pub use ui::icons::set_icons;
 pub use ui::scale::set_scale;
 pub use ui::theme::{clear_overrides, override_theme, remove_override, set_theme};
 pub use ui::power_window::{MenuKind, PowerWindow};
-pub use platform::backend::{active_backend, Backend};
+pub use platform::backend::{active_backend, set_backends, Backend};
 pub use ui::window::{run, show, Window, WindowIcon};
 
 pub mod prelude {
-    pub use crate::platform::backend::{active_backend, Backend};
+    pub use crate::platform::backend::{active_backend, set_backends, Backend};
     pub use crate::base::color::Color;
     pub use crate::base::geometry::{Point, Rect, Size};
     pub use crate::render::bitmap::Bitmap;

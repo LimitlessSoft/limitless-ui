@@ -1,6 +1,6 @@
 //! Which renderer draws the windows.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::fmt;
 
 /// A way to draw windows. Pass one or more to `run`, most wanted first:
@@ -81,6 +81,21 @@ pub(crate) fn order(wanted: &[Backend]) -> Vec<Backend> {
 
 thread_local! {
     static ACTIVE: Cell<Option<Backend>> = const { Cell::new(None) };
+    static PENDING: RefCell<Option<Vec<Backend>>> = const { RefCell::new(None) };
+}
+
+/// Switch every open window to the first of `backends` that works, most
+/// wanted first, as `run` does at startup (an empty list means
+/// `Backend::ALL`). Takes effect right after the current event, e.g. a
+/// click handler, returns; `active_backend()` then tells which one won.
+pub fn set_backends(backends: &[Backend]) {
+    let list = if backends.is_empty() { Backend::ALL.to_vec() } else { backends.to_vec() };
+    PENDING.with(|p| *p.borrow_mut() = Some(list));
+}
+
+/// A switch asked for with `set_backends`, if any.
+pub(crate) fn take_pending() -> Option<Vec<Backend>> {
+    PENDING.with(|p| p.borrow_mut().take())
 }
 
 /// The backend drawing the windows, once the first window is open.

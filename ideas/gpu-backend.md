@@ -4,7 +4,8 @@ How the whole app picks, at startup, between the CPU rasterizer and a GPU render
 
 **Status: built** (branch `gpu-backend`). What differs from the design below:
 - The switch is in `run(window, &[Backend::Vulkan, .., Backend::Cpu])`: an ordered list, first that works wins,
-  not a `Window::backend(..)` option. `LIMITLESS_UI_BACKEND=gl,cpu` overrides it.
+  not a `Window::backend(..)` option. `LIMITLESS_UI_BACKEND=gl,cpu` overrides it; `set_backends(..)` switches
+  every window while running.
 - Backends are named one by one (`Vulkan`, `Metal`, `Dx12`, `Gl`, `Cpu`) instead of `Gpu`/`Auto`.
 - `Canvas` has a display-list mode (`render/list.rs`) next to its pixel and record modes, instead of a separate CPU
   executor; widgets did not change.

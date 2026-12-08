@@ -249,6 +249,34 @@ impl Runtime {
         id
     }
 
+    /// Apply a `set_backends` call: pick again, for every window.
+    fn switch_backend(&mut self, el: &ActiveEventLoop) {
+        let Some(list) = backend::take_pending() else {
+            return;
+        };
+        // Let go of every GPU surface before the GPU itself.
+        for win in self.windows.values_mut() {
+            win.output = Output::Cpu(CpuOutput::new(&win.os));
+        }
+        #[cfg(feature = "gpu")]
+        {
+            self.gpu = None;
+        }
+        self.backends = list;
+        self.chosen = None;
+        // The main window picks first; the others follow it.
+        let mut order: Vec<(WindowId, Arc<OsWindow>)> =
+            self.windows.iter().map(|(id, w)| (*id, w.os.clone())).collect();
+        order.sort_by_key(|(id, _)| Some(*id) != self.main_id);
+        for (id, os) in order {
+            let output = self.output_for(el, &os);
+            if let Some(win) = self.windows.get_mut(&id) {
+                win.output = output;
+            }
+            os.request_redraw();
+        }
+    }
+
     fn open_queued(&mut self, el: &ActiveEventLoop) {
         for w in take_queued() {
             self.create_window(el, w);
@@ -266,6 +294,7 @@ impl Runtime {
     /// After click handlers ran: open windows they `show`ed, close windows
     /// they `close`d, and repaint everything (a handler may change any window).
     fn after_handlers(&mut self, el: &ActiveEventLoop) {
+        self.switch_backend(el);
         self.sync_scale();
         self.open_queued(el);
         let closing: Vec<WindowId> = self
@@ -440,6 +469,7 @@ impl ApplicationHandler for Runtime {
     /// Pick up windows passed to the free `show()` while running.
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         if self.main_id.is_some() && !el.exiting() {
+            self.switch_backend(el);
             self.open_queued(el);
         }
         // Run due timers, repaint what they may have changed, and sleep

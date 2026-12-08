@@ -140,6 +140,35 @@ fn main_window() -> Window {
     }
     let win = window.clone();
     resizable.on_change(move |_, on| win.set_resizable(on));
+    // Renderer: pick another while the demo runs. A single choice falls
+    // back to the CPU when it doesn't work here.
+    let renderers: [(&str, &[Backend]); 6] = [
+        ("Auto (GPU first)", &[]),
+        ("Vulkan", &[Backend::Vulkan, Backend::Cpu]),
+        ("Metal", &[Backend::Metal, Backend::Cpu]),
+        ("DirectX 12", &[Backend::Dx12, Backend::Cpu]),
+        ("OpenGL", &[Backend::Gl, Backend::Cpu]),
+        ("CPU", &[Backend::Cpu]),
+    ];
+    let renderer = ComboBox::new(renderers.iter().map(|(name, _)| *name)).selected(0);
+    let drawing = Label::new("Drawing with: …").muted(true);
+    let show_active = {
+        let drawing = drawing.clone();
+        move || {
+            let name = active_backend().map_or("…".to_string(), |b| b.to_string());
+            drawing.set_text(format!("Drawing with: {name}"));
+        }
+    };
+    // The first window picks its backend once it opens; the label follows.
+    after(std::time::Duration::from_millis(200), show_active.clone());
+    renderer.on_change(move |combo| {
+        if let Some(i) = combo.selected_index() {
+            set_backends(renderers[i].1);
+            after(std::time::Duration::from_millis(50), show_active.clone());
+        }
+    });
+    window_options.add(&renderer);
+    window_options.add(&drawing);
     tabs.add_tab("Theme", &appearance);
     tabs.add_tab("Window", &window_options);
     // Hosts for the picked example: its preview and its code, either alone

@@ -39,6 +39,7 @@ run(window, &[Backend::Vulkan, Backend::Metal, Backend::Dx12, Backend::Gl, Backe
 - `Cpu`: our own rasterizer; works everywhere and only redraws what changed.
 - An empty list (`&[]`) means all of them, in that order.
 - `LIMITLESS_UI_BACKEND=gl,cpu` overrides the list without rebuilding; `active_backend()` tells which one is in use.
+- `set_backends(&[Backend::Cpu])` switches every open window while the app runs (the demo has a picker in its Window tab).
 - Backends that fail are reported on stderr with the reason, then the next one is tried.
 
 Both renderers draw the same picture: `src/render/gpu/` has a test comparing them pixel by pixel.
