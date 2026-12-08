@@ -50,6 +50,7 @@ Like WinForms: create a window, create widgets, add them.
   `Calendar` (one day or a from–to range with `pick_range`, optional `bounds`, `Date` math),
   `DatePicker` (a field that opens a `Calendar`, shows the date or range in any `format`).
 - Data: `ListView`, `Table` (sortable, resizable columns) and `TreeView`, which only draw the visible rows.
+- `Table` also has: hiding, moving, freezing, stretching and auto-fitting columns, grouped headers, multi-column and typed sorting, saved layouts; striped rows, grid lines, row numbers, pinned rows, a totals footer, empty/loading text, dragging rows; cell selection, editing, copy (TSV) and CSV export, checkbox/progress/icon cells and cell styles; filtering and search, grouping, tree rows, detail rows, paging, and `TableSource` for millions of rows fetched on demand.
 - `Image` shows RGBA pixels, BMP, PPM/PGM/PAM files, and PNG with the `png` feature.
 - Overlays: `Tooltip::attach(&w, "text")` (or `attach_widget` for any widget), `Menu` (`open_below`, or `attach` for right-click),
   `Dialog` (modal, `on_result`), and `Toast` notifications (six positions, per-toast scale).

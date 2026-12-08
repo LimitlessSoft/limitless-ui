@@ -1498,6 +1498,12 @@ const TABLES: &[Variant] = &[
     ("Selection", table_selection),
     ("Editing", table_editing),
     ("Live Data", table_live),
+    ("Columns", table_columns),
+    ("Look", table_look),
+    ("Cells", table_cells),
+    ("Filter & Group", table_filter_group),
+    ("Tree", table_tree),
+    ("Million Rows", table_million),
 ];
 
 fn table_basic(panel: &Panel) -> &'static str {
@@ -1666,6 +1672,290 @@ table.on_activate(move |t, row| s.set_text(format!("Opened {}", t.cell(row, 1).u
 list.add(&table);
 list.add(&status);
 panel.add_at(&list, 16.0, 16.0);"##
+}
+
+fn table_columns(panel: &Panel) -> &'static str {
+    // Right-click the header to hide columns; drag a title to move it;
+    // Shift+click titles to sort by several; double-click an edge to fit.
+    let table = Table::new(["ID", "Name", "Team", "Score", "Notes"])
+        .rows([
+            ["1", "Ana", "Red", "92", "Captain"],
+            ["2", "Bo", "Blue", "78", ""],
+            ["3", "Cy", "Red", "92", "New this season"],
+            ["4", "Di", "Blue", "85", ""],
+        ])
+        .frozen_columns(1)
+        .column_align(0, Align::End)
+        .column_align(3, Align::End)
+        .column_min_width(1, 80.0)
+        .column_stretch(4, 1.0)
+        .header_group("Player", 1..3)
+        .header_group("Result", 3..5)
+        .width(Sizing::Fixed(420.0))
+        .height(Sizing::Fixed(200.0));
+    table.set_sort_keys([(3, SortOrder::Descending), (1, SortOrder::Ascending)]);
+    panel.add_at(&table, 16.0, 16.0);
+
+    r#"// Right-click the header to hide columns; drag a title to move it;
+// Shift+click titles to sort by several; double-click an edge to fit.
+let table = Table::new(["ID", "Name", "Team", "Score", "Notes"])
+    .rows([
+        ["1", "Ana", "Red", "92", "Captain"],
+        ["2", "Bo", "Blue", "78", ""],
+        ["3", "Cy", "Red", "92", "New this season"],
+        ["4", "Di", "Blue", "85", ""],
+    ])
+    .frozen_columns(1)
+    .column_align(0, Align::End)
+    .column_align(3, Align::End)
+    .column_min_width(1, 80.0)
+    .column_stretch(4, 1.0)
+    .header_group("Player", 1..3)
+    .header_group("Result", 3..5)
+    .width(Sizing::Fixed(420.0))
+    .height(Sizing::Fixed(200.0));
+table.set_sort_keys([(3, SortOrder::Descending), (1, SortOrder::Ascending)]);
+panel.add_at(&table, 16.0, 16.0);"#
+}
+
+fn table_look(panel: &Panel) -> &'static str {
+    let table = Table::new(["Item", "Price"])
+        .rows((1..=40).map(|i| [format!("Item number {i} with a long name"), format!("{}.99", i * 3)]))
+        .striped(true)
+        .grid_lines(GridLines::Both)
+        .row_numbers(true)
+        .row_height(30.0)
+        .column_width(0, 150.0)
+        .column_align(1, Align::End)
+        .footer(|col, values| if col == 1 { Table::sum(col, values) } else { Some("Total".into()) })
+        .row_reorder(true)
+        .width(Sizing::Fixed(340.0))
+        .height(Sizing::Fixed(260.0));
+    table.pin_row(0, true); // stays on top while scrolling
+    let empty = Table::new(["Nothing"])
+        .empty_text("No rows yet")
+        .width(Sizing::Fixed(200.0))
+        .height(Sizing::Fixed(100.0));
+    let row = Stack::horizontal();
+    row.add(&table);
+    row.add(&empty);
+    panel.add_at(&row, 16.0, 16.0);
+
+    r#"let table = Table::new(["Item", "Price"])
+    .rows((1..=40).map(|i| [format!("Item number {i} with a long name"), format!("{}.99", i * 3)]))
+    .striped(true)
+    .grid_lines(GridLines::Both)
+    .row_numbers(true)
+    .row_height(30.0)
+    .column_width(0, 150.0)
+    .column_align(1, Align::End)
+    .footer(|col, values| if col == 1 { Table::sum(col, values) } else { Some("Total".into()) })
+    .row_reorder(true)
+    .width(Sizing::Fixed(340.0))
+    .height(Sizing::Fixed(260.0));
+table.pin_row(0, true); // stays on top while scrolling
+let empty = Table::new(["Nothing"])
+    .empty_text("No rows yet")
+    .width(Sizing::Fixed(200.0))
+    .height(Sizing::Fixed(100.0));
+let row = Stack::horizontal();
+row.add(&table);
+row.add(&empty);
+panel.add_at(&row, 16.0, 16.0);"#
+}
+
+fn table_cells(panel: &Panel) -> &'static str {
+    // Click cells, Shift+click for a block, Ctrl+C reports what would be
+    // copied. Double-click or type to edit.
+    let list = Stack::vertical();
+    let status = Label::new("Select some cells, then Ctrl+C");
+    let table = Table::new(["Task", "Done", "Progress", "Icon"])
+        .rows([
+            ["Design", "true", "100", "check"],
+            ["Build", "false", "60", "code"],
+            ["Test", "false", "15", "info"],
+        ])
+        .selection_unit(SelectionUnit::Cell)
+        .editable(true)
+        .column_kind(1, CellKind::Check)
+        .column_kind(2, CellKind::Progress)
+        .column_kind(3, CellKind::Icon)
+        .cell_style(|_, col, text| {
+            (col == 2 && text.parse::<f64>().is_ok_and(|v| v < 20.0))
+                .then(|| CellStyle::new().background(Color::rgb(0x782828)).bold(true))
+        })
+        .width(Sizing::Fixed(380.0))
+        .height(Sizing::Fixed(150.0));
+    let s = status.clone();
+    table.on_copy(move |_, text| s.set_text(format!("Copied: {}", text.replace('\n', " / "))));
+    list.add(&table);
+    list.add(&status);
+    panel.add_at(&list, 16.0, 16.0);
+
+    r#"// Click cells, Shift+click for a block, Ctrl+C reports what would be
+// copied. Double-click or type to edit.
+let list = Stack::vertical();
+let status = Label::new("Select some cells, then Ctrl+C");
+let table = Table::new(["Task", "Done", "Progress", "Icon"])
+    .rows([
+        ["Design", "true", "100", "check"],
+        ["Build", "false", "60", "code"],
+        ["Test", "false", "15", "info"],
+    ])
+    .selection_unit(SelectionUnit::Cell)
+    .editable(true)
+    .column_kind(1, CellKind::Check)
+    .column_kind(2, CellKind::Progress)
+    .column_kind(3, CellKind::Icon)
+    .cell_style(|_, col, text| {
+        (col == 2 && text.parse::<f64>().is_ok_and(|v| v < 20.0))
+            .then(|| CellStyle::new().background(Color::rgb(0x782828)).bold(true))
+    })
+    .width(Sizing::Fixed(380.0))
+    .height(Sizing::Fixed(150.0));
+let s = status.clone();
+table.on_copy(move |_, text| s.set_text(format!("Copied: {}", text.replace('\n', " / "))));
+list.add(&table);
+list.add(&status);
+panel.add_at(&list, 16.0, 16.0);"#
+}
+
+fn table_filter_group(panel: &Panel) -> &'static str {
+    // Type in the filter fields under the header; click a group to fold it.
+    let table = Table::new(["Name", "Team", "Joined", "Score"])
+        .rows([
+            ["Ana", "Red", "2023-04-01", "92"],
+            ["Bo", "Blue", "2022-11-15", "78"],
+            ["Cy", "Red", "2024-01-20", "64"],
+            ["Di", "Blue", "2021-06-30", "85"],
+            ["Eve", "Green", "2023-09-09", "71"],
+        ])
+        .column_type(2, ColumnType::Date)
+        .column_type(3, ColumnType::Number)
+        .filter_row(true)
+        .group_by(Some(1))
+        .width(Sizing::Fixed(420.0))
+        .height(Sizing::Fixed(260.0));
+    table.group_summary(|_, rows| format!("{} players", rows.len()));
+    panel.add_at(&table, 16.0, 16.0);
+
+    r#"// Type in the filter fields under the header; click a group to fold it.
+let table = Table::new(["Name", "Team", "Joined", "Score"])
+    .rows([
+        ["Ana", "Red", "2023-04-01", "92"],
+        ["Bo", "Blue", "2022-11-15", "78"],
+        ["Cy", "Red", "2024-01-20", "64"],
+        ["Di", "Blue", "2021-06-30", "85"],
+        ["Eve", "Green", "2023-09-09", "71"],
+    ])
+    .column_type(2, ColumnType::Date)
+    .column_type(3, ColumnType::Number)
+    .filter_row(true)
+    .group_by(Some(1))
+    .width(Sizing::Fixed(420.0))
+    .height(Sizing::Fixed(260.0));
+table.group_summary(|_, rows| format!("{} players", rows.len()));
+panel.add_at(&table, 16.0, 16.0);"#
+}
+
+fn table_tree(panel: &Panel) -> &'static str {
+    // Arrows open and close rows; the chevron on "notes.txt" shows details.
+    let table = Table::new(["Name", "Size"])
+        .rows([["src", ""], ["main.rs", "12 KB"], ["ui", ""], ["table.rs", "40 KB"], ["notes.txt", "1 KB"]])
+        .width(Sizing::Fixed(300.0))
+        .height(Sizing::Fixed(220.0));
+    table.set_row_parent(1, Some(0));
+    table.set_row_parent(2, Some(0));
+    table.set_row_parent(3, Some(2));
+    table.set_row_expanded(0, true);
+    table.row_details(|row| (row == 4).then(|| "Plain text file.\nLast changed yesterday.".to_string()));
+    panel.add_at(&table, 16.0, 16.0);
+
+    r#"// Arrows open and close rows; the chevron on "notes.txt" shows details.
+let table = Table::new(["Name", "Size"])
+    .rows([["src", ""], ["main.rs", "12 KB"], ["ui", ""], ["table.rs", "40 KB"], ["notes.txt", "1 KB"]])
+    .width(Sizing::Fixed(300.0))
+    .height(Sizing::Fixed(220.0));
+table.set_row_parent(1, Some(0));
+table.set_row_parent(2, Some(0));
+table.set_row_parent(3, Some(2));
+table.set_row_expanded(0, true);
+table.row_details(|row| (row == 4).then(|| "Plain text file.\nLast changed yesterday.".to_string()));
+panel.add_at(&table, 16.0, 16.0);"#
+}
+
+fn table_million(panel: &Panel) -> &'static str {
+    // Rows come from a source on demand: only the visible ones are asked for.
+    struct Squares;
+    impl TableSource for Squares {
+        fn row_count(&self) -> usize {
+            1_000_000
+        }
+        fn cell(&self, row: usize, col: usize) -> String {
+            match col {
+                0 => row.to_string(),
+                _ => (row as u64 * row as u64).to_string(),
+            }
+        }
+    }
+    let list = Stack::vertical();
+    let page = Label::new("Page 1");
+    let table = Table::with_source(["n", "n²"], Squares)
+        .page_size(Some(100_000))
+        .column_align(1, Align::End)
+        .width(Sizing::Fixed(300.0))
+        .height(Sizing::Fixed(220.0));
+    let p = page.clone();
+    table.on_page_change(move |t, n| p.set_text(format!("Page {} of {}", n + 1, t.page_count())));
+    let buttons = Stack::horizontal();
+    let prev = Button::new("Previous");
+    let t = table.clone();
+    prev.on_click(move |_| t.set_page(t.page().saturating_sub(1)));
+    let next = Button::new("Next");
+    let t = table.clone();
+    next.on_click(move |_| t.set_page(t.page() + 1));
+    buttons.add(&prev);
+    buttons.add(&next);
+    buttons.add(&page);
+    list.add(&buttons);
+    list.add(&table);
+    panel.add_at(&list, 16.0, 16.0);
+
+    r#"// Rows come from a source on demand: only the visible ones are asked for.
+struct Squares;
+impl TableSource for Squares {
+    fn row_count(&self) -> usize {
+        1_000_000
+    }
+    fn cell(&self, row: usize, col: usize) -> String {
+        match col {
+            0 => row.to_string(),
+            _ => (row as u64 * row as u64).to_string(),
+        }
+    }
+}
+let list = Stack::vertical();
+let page = Label::new("Page 1");
+let table = Table::with_source(["n", "n²"], Squares)
+    .page_size(Some(100_000))
+    .column_align(1, Align::End)
+    .width(Sizing::Fixed(300.0))
+    .height(Sizing::Fixed(220.0));
+let p = page.clone();
+table.on_page_change(move |t, n| p.set_text(format!("Page {} of {}", n + 1, t.page_count())));
+let buttons = Stack::horizontal();
+let prev = Button::new("Previous");
+let t = table.clone();
+prev.on_click(move |_| t.set_page(t.page().saturating_sub(1)));
+let next = Button::new("Next");
+let t = table.clone();
+next.on_click(move |_| t.set_page(t.page() + 1));
+buttons.add(&prev);
+buttons.add(&next);
+buttons.add(&page);
+list.add(&buttons);
+list.add(&table);
+panel.add_at(&list, 16.0, 16.0);"#
 }
 
 fn table_live(panel: &Panel) -> &'static str {
