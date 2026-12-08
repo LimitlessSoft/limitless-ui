@@ -32,8 +32,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: bench
-          # Only develop/master runs save; PRs restore from their base branch.
-          save-if: ${{ github.event_name != 'pull_request' }}
 
       - name: Run
         run: |
