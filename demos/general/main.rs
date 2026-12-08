@@ -163,10 +163,11 @@ fn main_window() -> Window {
     };
     // The first window picks its backend once it opens; the label follows.
     after(std::time::Duration::from_millis(200), show_active.clone());
+    let show_after_pick = show_active.clone();
     renderer.on_change(move |combo| {
         if let Some(i) = combo.selected_index() {
             set_backends(renderers[i].1);
-            after(std::time::Duration::from_millis(50), show_active.clone());
+            after(std::time::Duration::from_millis(50), show_after_pick.clone());
         }
     });
     // Vsync: off draws as fast as possible (see the FPS on Charts > Live Chart).
@@ -176,6 +177,17 @@ fn main_window() -> Window {
     rendering.add(&renderer);
     rendering.add(&vsync_switch);
     rendering.add(&drawing);
+    // Pretend the GPU died (a driver reset): the windows move to the next
+    // backend, or the CPU.
+    let lose = Button::new("Simulate GPU loss");
+    {
+        let show_active = show_active.clone();
+        lose.on_click(move |_| {
+            simulate_gpu_loss();
+            after(std::time::Duration::from_millis(100), show_active.clone());
+        });
+    }
+    rendering.add(&lose);
     tabs.add_tab("Rendering", &rendering);
     // Hosts for the picked example: its preview and its code, either alone
     // or, for examples with several variants, as matching tab panels.

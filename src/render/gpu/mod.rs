@@ -39,6 +39,9 @@ pub(crate) struct Gpu {
     format: wgpu::TextureFormat,
     /// Adapter name, for messages.
     pub(crate) name: String,
+    /// Set (from wgpu's threads) when the device is lost or reports an
+    /// error nothing handled: the GPU can't be trusted to draw any more.
+    failed: std::sync::Arc<std::sync::Mutex<Option<String>>>,
 }
 
 /// One window's GPU surface.
@@ -139,6 +142,17 @@ impl Gpu {
         format: wgpu::TextureFormat,
         name: String,
     ) -> Gpu {
+        // Without these, wgpu panics on errors; report them instead, so
+        // the runtime can switch to another backend.
+        let failed = std::sync::Arc::new(std::sync::Mutex::new(None::<String>));
+        let f = failed.clone();
+        device.set_device_lost_callback(move |reason, msg| {
+            f.lock().unwrap().get_or_insert(format!("GPU device lost ({reason:?}): {msg}"));
+        });
+        let f = failed.clone();
+        device.on_uncaptured_error(std::sync::Arc::new(move |e: wgpu::Error| {
+            f.lock().unwrap().get_or_insert(format!("GPU error: {e}"));
+        }));
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("limitless-ui"),
             source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
@@ -246,7 +260,19 @@ impl Gpu {
             list: DisplayList::default(),
             format,
             name,
+            failed,
         }
+    }
+
+    /// Why this GPU stopped working, if it did.
+    pub(crate) fn failure(&self) -> Option<String> {
+        self.failed.lock().unwrap().clone()
+    }
+
+    /// Make the device lost, as a driver reset would (for testing the
+    /// fallback).
+    pub(crate) fn lose(&self) {
+        self.device.destroy();
     }
 
     /// A surface for another window on the same GPU.
@@ -611,6 +637,17 @@ mod tests {
 
     fn bg(c: &mut Canvas) {
         c.clear(Color::rgb(0x202830));
+    }
+
+    #[test]
+    fn device_loss_is_reported_not_panicked() {
+        for (backend, g) in gpus() {
+            assert_eq!(g.failure(), None, "{backend}");
+            g.lose();
+            let _ = g.device.poll(wgpu::PollType::wait_indefinitely());
+            let why = g.failure().expect("loss reported");
+            assert!(why.contains("lost"), "{backend}: {why}");
+        }
     }
 
     #[test]

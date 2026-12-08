@@ -274,6 +274,28 @@ impl Runtime {
         id
     }
 
+    /// The GPU stopped working (device lost, driver error): move every
+    /// window to the next backend in the list, or the CPU.
+    fn check_gpu(&mut self) {
+        #[cfg(feature = "gpu")]
+        {
+            let Some(gpu) = &self.gpu else { return };
+            if backend::take_simulated_loss() {
+                gpu.lose();
+            }
+            let Some(why) = gpu.failure() else { return };
+            let lost = self.chosen.unwrap_or(Backend::Cpu);
+            let next = backend::after(&self.backends, lost);
+            eprintln!("limitless-ui: {lost} stopped working ({why}); switching to {}", next[0]);
+            // Not this GPU again: stops a broken one from being picked.
+            self.gpu = None;
+            backend::set_backends(&next);
+            self.redraw_all();
+        }
+        #[cfg(not(feature = "gpu"))]
+        backend::take_simulated_loss();
+    }
+
     /// Apply a `set_backends` call: pick again, for every window.
     fn switch_backend(&mut self, el: &ActiveEventLoop) {
         let Some(list) = backend::take_pending() else {
@@ -319,6 +341,7 @@ impl Runtime {
     /// After click handlers ran: open windows they `show`ed, close windows
     /// they `close`d, and repaint everything (a handler may change any window).
     fn after_handlers(&mut self, el: &ActiveEventLoop) {
+        self.check_gpu();
         self.switch_backend(el);
         self.apply_vsync();
         self.sync_scale();
@@ -509,6 +532,7 @@ impl ApplicationHandler for Runtime {
     /// Pick up windows passed to the free `show()` while running.
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         if self.main_id.is_some() && !el.exiting() {
+            self.check_gpu();
             self.switch_backend(el);
             self.apply_vsync();
             self.open_queued(el);

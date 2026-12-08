@@ -123,6 +123,31 @@ pub fn set_backends(backends: &[Backend]) {
     PENDING.with(|p| *p.borrow_mut() = Some(list));
 }
 
+/// The backends to fall back to when `lost` stops working: those after it
+/// in `order`, always ending with the CPU.
+pub(crate) fn after(order: &[Backend], lost: Backend) -> Vec<Backend> {
+    let mut rest: Vec<Backend> = order.iter().skip_while(|&&b| b != lost).skip(1).copied().collect();
+    if !rest.contains(&Backend::Cpu) {
+        rest.push(Backend::Cpu);
+    }
+    rest
+}
+
+thread_local! {
+    static SIMULATE_LOSS: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Act as if the GPU stopped working (a driver reset, say), to see the
+/// windows move to the next backend. Does nothing when drawing with the CPU.
+#[doc(hidden)]
+pub fn simulate_gpu_loss() {
+    SIMULATE_LOSS.with(|s| s.set(true));
+}
+
+pub(crate) fn take_simulated_loss() -> bool {
+    SIMULATE_LOSS.with(|s| s.replace(false))
+}
+
 /// A switch asked for with `set_backends`, if any.
 pub(crate) fn take_pending() -> Option<Vec<Backend>> {
     PENDING.with(|p| p.borrow_mut().take())
@@ -154,5 +179,13 @@ mod tests {
             assert_eq!(order(&[]), Backend::ALL.to_vec());
             assert_eq!(order(&[Backend::Gl, Backend::Cpu]), vec![Backend::Gl, Backend::Cpu]);
         }
+    }
+
+    #[test]
+    fn fallback_takes_the_rest_and_ends_with_cpu() {
+        use Backend::*;
+        assert_eq!(after(&[Vulkan, Gl, Cpu], Vulkan), vec![Gl, Cpu]);
+        assert_eq!(after(&[Vulkan, Gl], Gl), vec![Cpu]);
+        assert_eq!(after(&[Gl, Vulkan], Gl), vec![Vulkan, Cpu]);
     }
 }
