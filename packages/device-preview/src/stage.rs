@@ -1,7 +1,7 @@
 //! The widget that draws a device with the app on it.
 
 use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use limitless_ui::base::geometry::{Point, Rect, Size};
 use limitless_ui::prelude::*;
@@ -14,11 +14,32 @@ const FRAME: Color = Color::rgb(0x0B0C0E);
 const FRAME_EDGE: Color = Color::rgb(0x4A4D55);
 /// Space kept around the device.
 const MARGIN: f32 = 16.0;
+/// The height of the name over the device.
+const NAME: f32 = 22.0;
 /// Small devices are not drawn larger than this.
-const LARGEST_ZOOM: f32 = 1.5;
+pub const LARGEST_ZOOM: f32 = 1.5;
+
+/// What happened on a device.
+#[derive(Clone, Copy, Debug)]
+pub enum Event {
+    /// The mouse went down on it, or beside it.
+    Pressed,
+    /// Back would leave the app.
+    BackOut,
+    /// The app or Ctrl+Plus changed the UI scale.
+    Scale(f32),
+}
 
 #[derive(Clone)]
 pub struct Stage(Rc<Inner>);
+
+pub struct WeakStage(Weak<Inner>);
+
+impl WeakStage {
+    pub fn upgrade(&self) -> Option<Stage> {
+        self.0.upgrade().map(Stage)
+    }
+}
 
 struct Inner {
     base: WidgetBase,
@@ -34,10 +55,11 @@ struct Inner {
     field: Cell<Option<usize>>,
     /// How the last frame was drawn.
     shown: Cell<Shown>,
-    on_back_out: RefCell<Box<dyn Fn()>>,
+    /// The device's name shows over it; `true` if it is the selected one.
+    named: Cell<Option<bool>>,
+    listener: RefCell<Rc<dyn Fn(Event)>>,
     /// The UI scale the last frame was drawn at.
     scale: Cell<f32>,
-    on_scale: RefCell<Box<dyn Fn(f32)>>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -48,10 +70,11 @@ struct Shown {
 }
 
 impl Stage {
-    pub fn new(app: Window, device: Device) -> Self {
+    /// Runs the app whose main window `build` makes.
+    pub fn new(build: &dyn Fn() -> Window, device: Device) -> Self {
         let stage = Stage(Rc::new(Inner {
             base: WidgetBase::default(),
-            app: Simulator::new(app),
+            app: Simulator::new(build),
             device: Cell::new(device),
             turned: Cell::new(false),
             keyboard: Cell::new(true),
@@ -59,12 +82,26 @@ impl Stage {
             keys: Cell::new(Keys::default()),
             field: Cell::new(None),
             shown: Cell::new(Shown::default()),
-            on_back_out: RefCell::new(Box::new(|| {})),
+            named: Cell::new(None),
+            listener: RefCell::new(Rc::new(|_| {})),
             scale: Cell::new(1.0),
-            on_scale: RefCell::new(Box::new(|_| {})),
         }));
-        stage.0.app.take_right_clicks(&stage);
+        let this = stage.downgrade();
+        stage.0.app.take_right_clicks(&stage, move || {
+            if let Some(stage) = this.upgrade() {
+                stage.tell(Event::Pressed);
+            }
+        });
         stage
+    }
+
+    pub fn downgrade(&self) -> WeakStage {
+        WeakStage(Rc::downgrade(&self.0))
+    }
+
+    /// Whether `other` is this same stage.
+    pub fn is(&self, other: &Stage) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
     }
 
     pub fn device(&self) -> Device {
@@ -95,14 +132,57 @@ impl Stage {
         self.0.shown.get().keys.is_some()
     }
 
-    /// Run `f` when Back would leave the app.
-    pub fn on_back_out(&self, f: impl Fn() + 'static) {
-        *self.0.on_back_out.borrow_mut() = Box::new(f);
+    /// Run `f` when something happens on the device.
+    pub fn listen(&self, f: impl Fn(Event) + 'static) {
+        *self.0.listener.borrow_mut() = Rc::new(f);
     }
 
-    /// Run `f` when the UI scale changed, by the app or with Ctrl+Plus.
-    pub fn on_scale(&self, f: impl Fn(f32) + 'static) {
-        *self.0.on_scale.borrow_mut() = Box::new(f);
+    fn tell(&self, event: Event) {
+        let listener = self.0.listener.borrow().clone();
+        listener(event);
+    }
+
+    /// Show the device's name over it: `Some(true)` if it is the selected one.
+    pub fn set_named(&self, named: Option<bool>) {
+        self.0.named.set(named);
+    }
+
+    /// How large the device is with its frame, in its logical pixels.
+    pub fn outer_size(&self) -> Size {
+        let device = self.device();
+        let (w, h) = device.size(self.is_turned());
+        Size::new(w + 2.0 * device.bezel(), h + 2.0 * device.bezel())
+    }
+
+    /// The room this widget takes in addition, however large the device
+    /// is drawn.
+    pub fn around(&self) -> Size {
+        match self.0.named.get() {
+            Some(_) => Size::new(MARGIN, MARGIN + NAME),
+            None => Size::new(2.0 * MARGIN, 2.0 * MARGIN),
+        }
+    }
+
+    /// The name, cut to the width there is.
+    fn paint_name(&self, canvas: &mut Canvas, frame_top: f32, selected: bool) {
+        let theme = theme::current();
+        let r = self.rect();
+        let device = self.device();
+        let (w, h) = device.size(self.is_turned());
+        let mut name = device.name.to_string();
+        if !Device::all().any(|d| d == device) {
+            name = format!("{name} {w:.0} x {h:.0}");
+        }
+        let fits = |canvas: &Canvas, s: &str| canvas.text().measure(s, 13.0).w <= r.w - 4.0;
+        if !fits(canvas, &name) {
+            while !name.is_empty() && !fits(canvas, &format!("{name}…")) {
+                name.pop();
+            }
+            name = format!("{}…", name.trim_end());
+        }
+        let used = canvas.text().measure(&name, 13.0);
+        let at = Point::new(r.x + (r.w - used.w) / 2.0, frame_top - NAME + (NAME - used.h) / 2.0 - 2.0);
+        canvas.draw_text(&name, at, 13.0, if selected { theme.accent } else { theme.text_dim });
     }
 
     /// Back closes the keyboard, then whatever is open in the app.
@@ -110,7 +190,7 @@ impl Stage {
         if self.0.shown.get().keys.is_some() {
             self.0.dismissed.set(true);
         } else if !self.0.app.back() {
-            (self.0.on_back_out.borrow())();
+            self.tell(Event::BackOut);
         }
     }
 
@@ -135,11 +215,11 @@ impl Stage {
     fn place(&self, keyboard: bool) -> Shown {
         let (device, turned, r) = (self.device(), self.is_turned(), self.rect());
         let (w, h) = device.size(turned);
-        let bezel = device.bezel();
-        let (all_w, all_h) = (w + 2.0 * bezel, h + 2.0 * bezel);
-        let room = Size::new((r.w - 2.0 * MARGIN).max(1.0), (r.h - 2.0 * MARGIN).max(1.0));
-        let zoom = (room.w / all_w).min(room.h / all_h).min(LARGEST_ZOOM);
-        let origin = Point::new(r.x + (r.w - w * zoom) / 2.0, r.y + (r.h - h * zoom) / 2.0);
+        let (all, around) = (self.outer_size(), self.around());
+        let room = Size::new((r.w - around.w).max(1.0), (r.h - around.h).max(1.0));
+        let zoom = (room.w / all.w).min(room.h / all.h).min(LARGEST_ZOOM);
+        let name = around.h - around.w;
+        let origin = Point::new(r.x + (r.w - w * zoom) / 2.0, r.y + (r.h + name - h * zoom) / 2.0);
         let (left, top, right, bottom) = device.bars(turned);
         let height = device.keyboard(turned);
         let screen = Screen {
@@ -252,7 +332,7 @@ impl Widget for Stage {
         }
         let scale = scale::scale();
         if self.0.scale.replace(scale) != scale {
-            (self.0.on_scale.borrow())(scale);
+            self.tell(Event::Scale(scale));
             request_frame(); // the controls may be drawn already
         }
         let device = self.device();
@@ -290,8 +370,14 @@ impl Widget for Stage {
             round_off(c, inside, device.corners);
             // Covers a part of a pixel the app may have drawn too far.
             c.stroke_rounded_rect(inside.inset(-1.0), device.corners + 1.0, 1.0, FRAME);
-            c.stroke_rounded_rect(outside, device.corners + bezel, 1.5, FRAME_EDGE);
+            let edge = if self.0.named.get() == Some(true) { theme::current().accent } else { FRAME_EDGE };
+            // At least a pixel or so wide, however small the device is drawn.
+            let width = if edge == FRAME_EDGE { 1.5 } else { (2.0 / zoom).max(1.5) };
+            c.stroke_rounded_rect(outside, device.corners + bezel, width, edge);
         });
+        if let Some(selected) = self.0.named.get() {
+            self.paint_name(canvas, outside.y * zoom, selected);
+        }
     }
 
     fn click(&self, press: Point, release: Point, out: &mut Vec<Action>) {
@@ -311,6 +397,7 @@ impl Widget for Stage {
             return None;
         }
         self.focus(); // key presses go to the app
+        self.tell(Event::Pressed);
         let app = self.0.shown.get().screen.rect.contains(at) && self.on_keyboard(at).is_none();
         (app && !self.0.app.has_closed()).then(|| self.0.app.drag_start(at))
     }
@@ -351,7 +438,7 @@ fn round_off(canvas: &mut Canvas, r: Rect, radius: f32) {
             Point::new(if right { x } else { x - 2.0 }, if low { y } else { y - 2.0 }),
             Size::new(radius + 2.0, radius + 2.0),
         );
-        canvas.keyed(corner, ("device corner", right, low), |c| {
+        canvas.keyed(corner, ("device corner", right, low, radius.to_bits()), |c| {
             c.fill_shape(corner, FRAME, |p| (p.x - center.x).hypot(p.y - center.y) > radius);
         });
     }

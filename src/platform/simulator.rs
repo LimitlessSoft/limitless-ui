@@ -16,17 +16,52 @@ use crate::platform::view::{After, Host, Insets, View};
 use crate::render::canvas::Canvas;
 use crate::ui::chrome::{Decorations, Edge};
 use crate::ui::widget::{on_drag_release, Cursor, DragFn, Key, TextKind, Widget};
-use crate::ui::window::{take_queued, Window};
+use crate::ui::window::{take_queued_by, Window};
 use crate::ui::{animation, scale, theme, timer};
 
 thread_local! {
-    static SIMULATORS: Cell<usize> = const { Cell::new(0) };
+    /// The simulators there are.
+    static SIMULATORS: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
+    /// The number the last one got.
+    static LAST: Cell<u64> = const { Cell::new(0) };
+    static RUNNING: Cell<Owner> = const { Cell::new(Owner(None)) };
 }
 
 /// Whether an app is being simulated. Then the UI scale, and windows passed
 /// to `show`, are for the device instead of the desktop.
 pub(crate) fn active() -> bool {
-    SIMULATORS.with(Cell::get) > 0
+    SIMULATORS.with(|s| !s.borrow().is_empty())
+}
+
+/// Which simulated app code belongs to, if any: several may run at once,
+/// and each one's timers and windows are its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Owner(Option<u64>);
+
+/// Whose code is running now.
+pub(crate) fn owner() -> Owner {
+    RUNNING.with(Cell::get)
+}
+
+impl Owner {
+    /// Its app was simulated and no longer is.
+    pub(crate) fn is_gone(self) -> bool {
+        self.0.is_some_and(|id| !SIMULATORS.with(|s| s.borrow().contains(&id)))
+    }
+
+    /// What runs until the result is dropped is this owner's.
+    pub(crate) fn enter(self) -> Entered {
+        Entered(RUNNING.with(|r| r.replace(self)))
+    }
+}
+
+#[must_use]
+pub(crate) struct Entered(Owner);
+
+impl Drop for Entered {
+    fn drop(&mut self) {
+        RUNNING.with(|r| r.set(self.0));
+    }
 }
 
 /// The screen of a simulated device, and where it is drawn.
@@ -53,6 +88,7 @@ pub struct Screen {
 pub struct Simulator(Rc<Inner>);
 
 struct Inner {
+    id: u64,
     view: RefCell<View>,
     screen: Cell<Screen>,
     /// The main window closed: the app ended.
@@ -63,7 +99,8 @@ struct Inner {
 
 impl Drop for Inner {
     fn drop(&mut self) {
-        SIMULATORS.with(|n| n.set(n.get() - 1));
+        // Not there anymore if the thread is ending.
+        let _ = SIMULATORS.try_with(|s| s.borrow_mut().retain(|id| *id != self.id));
     }
 }
 
@@ -100,14 +137,30 @@ impl Host for Screen {
 }
 
 impl Simulator {
-    pub fn new(main: Window) -> Self {
-        SIMULATORS.with(|n| n.set(n.get() + 1));
+    /// Runs the app whose main window `build` makes, until the last handle
+    /// is dropped. That also ends the app's timers.
+    pub fn new(build: impl FnOnce() -> Window) -> Self {
+        let id = LAST.with(|last| {
+            last.set(last.get() + 1);
+            last.get()
+        });
+        SIMULATORS.with(|s| s.borrow_mut().push(id));
+        let main = {
+            let _running = Owner(Some(id)).enter();
+            build()
+        };
         Simulator(Rc::new(Inner {
+            id,
             view: RefCell::new(View::new(main)),
             screen: Cell::new(Screen { zoom: 1.0, ..Screen::default() }),
             closed: Cell::new(false),
             frame: Cell::new(None),
         }))
+    }
+
+    /// Call before running any of the app's code.
+    fn enter(&self) -> Entered {
+        Owner(Some(self.0.id)).enter()
     }
 
     /// Whether the app closed its main window, which ends it.
@@ -122,6 +175,7 @@ impl Simulator {
 
     /// Lay the app out on `screen`, once per frame, and draw it there.
     pub fn paint(&self, canvas: &mut Canvas, screen: Screen) {
+        let _running = self.enter();
         let frame = Some(animation::frames_drawn());
         let old = self.0.screen.replace(screen);
         if self.0.frame.replace(frame) != frame || old != screen {
@@ -155,6 +209,7 @@ impl Simulator {
     /// The button went down at `at`: returns what follows it until it is
     /// let go. Call from `Widget::drag_start`.
     pub fn drag_start(&self, at: Point) -> DragFn {
+        let _running = self.enter();
         let screen = self.0.screen.get();
         if screen.touch {
             self.touch(TouchPhase::Started, at);
@@ -164,6 +219,7 @@ impl Simulator {
                 let sim = Rc::downgrade(&self.0);
                 timer::after(due.saturating_duration_since(Instant::now()), move || {
                     let Some(sim) = sim.upgrade().map(Simulator) else { return };
+                    let _running = sim.enter();
                     let after = sim.0.view.borrow_mut().hold(&sim.0.screen.get(), Instant::now());
                     sim.settle(after);
                 });
@@ -179,6 +235,7 @@ impl Simulator {
             if screen.touch {
                 sim.touch(TouchPhase::Ended, end.get());
             } else {
+                let _running = sim.enter();
                 let after = sim.0.view.borrow_mut().release(&screen);
                 sim.settle(after);
             }
@@ -190,6 +247,7 @@ impl Simulator {
             if screen.touch {
                 sim.touch(TouchPhase::Moved, at);
             } else {
+                let _running = sim.enter();
                 sim.0.view.borrow_mut().pointer_moved(&screen, (at.x, at.y));
             }
         })
@@ -198,6 +256,7 @@ impl Simulator {
     /// The mouse is over the device at `at`, or not over it. A finger
     /// doesn't hover.
     pub fn hover(&self, at: Option<Point>) {
+        let _running = self.enter();
         let screen = self.0.screen.get();
         let mut view = self.0.view.borrow_mut();
         if screen.touch || view.drag.is_some() {
@@ -215,6 +274,7 @@ impl Simulator {
 
     /// The pointer shape wanted at `at`.
     pub fn cursor_at(&self, at: Point) -> Option<Cursor> {
+        let _running = self.enter();
         let screen = self.0.screen.get();
         let s = Host::scale(&screen);
         let view = self.0.view.borrow();
@@ -223,6 +283,7 @@ impl Simulator {
 
     /// The wheel turned by `delta` over `at`.
     pub fn scroll(&self, at: Point, delta: f32) -> bool {
+        let _running = self.enter();
         let s = Host::scale(&self.0.screen.get());
         let view = self.0.view.borrow();
         view.window.hide_tooltip();
@@ -230,11 +291,13 @@ impl Simulator {
     }
 
     /// Let a right-click on `widget`, which shows the device, open the
-    /// context menu of what is there in the app.
-    pub fn take_right_clicks(&self, widget: &dyn Widget) {
+    /// context menu of what is there in the app, after running `first`.
+    pub fn take_right_clicks(&self, widget: &dyn Widget, first: impl Fn() + 'static) {
         let sim = Rc::downgrade(&self.0);
         widget.base().set_context(Some(Rc::new(move |_, at| {
             let Some(sim) = sim.upgrade().map(Simulator) else { return };
+            first();
+            let _running = sim.enter();
             let screen = sim.0.screen.get();
             let opened = {
                 let mut view = sim.0.view.borrow_mut();
@@ -251,6 +314,7 @@ impl Simulator {
 
     /// A key press, or a key of the on-screen keyboard.
     pub fn key(&self, key: &Key) {
+        let _running = self.enter();
         let window = self.0.view.borrow().window.clone();
         window.hide_tooltip();
         window.dispatch_key(key);
@@ -261,6 +325,7 @@ impl Simulator {
     /// The Back button. Returns false on the first page, where it leaves
     /// the app.
     pub fn back(&self) -> bool {
+        let _running = self.enter();
         let handled = self.0.view.borrow_mut().back();
         self.settle(After::Handlers);
         handled
@@ -280,6 +345,7 @@ impl Simulator {
     }
 
     fn touch(&self, phase: TouchPhase, at: Point) {
+        let _running = self.enter();
         let after = self.0.view.borrow_mut().touch(&self.0.screen.get(), 0, phase, (at.x, at.y));
         self.settle(after);
     }
@@ -291,7 +357,7 @@ impl Simulator {
         }
         let screen = self.0.screen.get();
         let mut view = self.0.view.borrow_mut();
-        for window in take_queued() {
+        for window in take_queued_by(owner()) {
             view.push_page(&screen, window);
         }
         if view.close_pages(&screen) {
@@ -304,6 +370,8 @@ impl Simulator {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
+
     use crate::render::text::Text;
     use crate::ui::container::Container;
     use crate::ui::widget::{take_drag_release, Sizing};
@@ -350,7 +418,7 @@ mod tests {
             let n = clicks.clone();
             button.on_click(move |_| n.set(n.get() + 1));
             window.add(&button);
-            let sim = Simulator::new(window);
+            let sim = Simulator::new(|| window);
             let screen = Screen { touch, ..PHONE };
             let pixels = draw(&sim, screen);
             for (i, p) in pixels.iter().enumerate() {
@@ -378,7 +446,7 @@ mod tests {
         let view = ScrollView::new(&list);
         let window = Window::new("app");
         window.add(&view);
-        let sim = Simulator::new(window);
+        let sim = Simulator::new(|| window);
         draw(&sim, PHONE);
         drag(&sim, &[(80.0, 150.0), (80.0, 140.0), (80.0, 120.0)]);
         // Twice as far as the pointer went, as it is drawn at half size.
@@ -391,7 +459,7 @@ mod tests {
         let button = Button::new("Open");
         button.on_click(|_| crate::ui::window::show(Window::new("second")));
         main.add(&button);
-        let sim = Simulator::new(main.clone());
+        let sim = Simulator::new(|| main.clone());
         draw(&sim, PHONE);
         drag(&sim, &[(55.0, 45.0)]);
         assert_eq!(sim.title(), "second");
@@ -413,7 +481,7 @@ mod tests {
         page.add(&rest);
         let window = Window::new("app");
         window.add(&page);
-        let sim = Simulator::new(window);
+        let sim = Simulator::new(|| window);
         draw(&sim, PHONE);
         assert_eq!(sim.typing(), None);
         drag(&sim, &[(60.0, 45.0)]);
@@ -430,7 +498,7 @@ mod tests {
         let window = Window::new("app");
         let page = Stack::vertical().width(Sizing::Fill);
         window.add(&page);
-        let sim = Simulator::new(window);
+        let sim = Simulator::new(|| window);
         scale::set_scale(2.0);
         draw(&sim, PHONE);
         scale::set_scale(1.0);
@@ -443,14 +511,44 @@ mod tests {
         let button = Button::new("Menu");
         Menu::new().item(MenuItem::new("One")).attach(&button);
         window.add(&button);
-        let sim = Simulator::new(window.clone());
+        let sim = Simulator::new(|| window.clone());
         let device = Stack::vertical();
-        sim.take_right_clicks(&device);
+        sim.take_right_clicks(&device, || {});
         draw(&sim, PHONE);
         let open = device.base().context().expect("listens for right-clicks");
         open(&Window::new("preview"), Point::new(55.0, 45.0));
         assert!(window.top_layer().is_some());
         assert!(sim.back(), "closes the menu");
         assert!(window.top_layer().is_none());
+    }
+
+    #[test]
+    fn timers_and_windows_stay_with_their_app() {
+        let ticks = Rc::new(Cell::new(0));
+        let build = |name: &'static str| {
+            let ticks = ticks.clone();
+            move || {
+                timer::every(Duration::from_millis(10), move || {
+                    ticks.set(ticks.get() + 1);
+                    crate::ui::window::show(Window::new(name));
+                });
+                Window::new("main")
+            }
+        };
+        let (a, b) = (Simulator::new(build("from a")), Simulator::new(build("from b")));
+        let start = Instant::now();
+        timer::run_due(start + Duration::from_millis(15));
+        // Not in the order they were made.
+        draw(&b, PHONE);
+        draw(&a, PHONE);
+        assert_eq!((a.title(), b.title()), ("from a".into(), "from b".into()));
+        assert_eq!(ticks.get(), 2);
+        // One app ends: its timer does too.
+        drop(b);
+        assert!(active());
+        timer::run_due(start + Duration::from_millis(200));
+        assert_eq!(ticks.get(), 3);
+        assert_eq!(Rc::strong_count(&ticks), 2, "let go of");
+        assert_eq!(owner(), Owner(None));
     }
 }

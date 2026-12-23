@@ -62,16 +62,21 @@ What differs on a phone:
 ```sh
 cargo run -p limitless-device-preview --example demo              # the demo on a phone, on your desktop
 cargo run -p limitless-device-preview --example demo -- ipad-mini # on another device, or a size: 600x900
+cargo run -p limitless-device-preview --example demo -- pixel-9,ipad-mini,laptop # side by side; `all` for every device
 ```
 
 `packages/device-preview` shows an app on simulated phones, foldables, tablets and computer screens: with their size, system bars and
 camera cutout, an on-screen keyboard, Back, rotation, themes and UI scale. The mouse acts as a finger. It is the same app and the same
 input code as on a device, not an emulator, so it needs no Android SDK and starts at once. In your own app, call its `run` in place of
-`limitless_ui::run`; the app then opens on a device when `LIMITLESS_UI_DEVICE` names one, and as always otherwise:
+`limitless_ui::run`, with a function that builds the main window. The app then opens on the devices `LIMITLESS_UI_DEVICE` names, and as
+always otherwise:
 
 ```rust
-limitless_device_preview::run(window, &[Backend::Vulkan, Backend::Gl, Backend::Cpu]) // LIMITLESS_UI_DEVICE=pixel-9 cargo run
+limitless_device_preview::run(main_window, &[Backend::Vulkan, Backend::Gl, Backend::Cpu]) // LIMITLESS_UI_DEVICE=pixel-9,laptop cargo run
 ```
+
+Side by side, all devices are drawn at the same scale. Each runs its own copy of the app, so you can be on a different page on each. The
+controls and your keyboard are for the one you clicked last. The copies share the theme, the UI scale and whatever the app keeps in statics.
 
 It shows layout and touch. It can't show what only the real system has: its keyboard's suggestions, its fonts, graphics drivers, speed, or
 going to the background. How much the system bars cover is approximate. Every window the app opens is a page on the device, also on the
@@ -262,8 +267,8 @@ makes a worktree off `origin/develop` next to this checkout.
 - [x] GPU renderer (wgpu: Vulkan, Metal, DX12, OpenGL) behind the same `Canvas` API, picked in `run` (see Rendering)
 - [x] Touch, and Android (see Android)
 - [x] On-screen keyboard on Android
-- [x] Device preview: the app on simulated phones and tablets
-- [ ] Device preview: several devices side by side, and screenshots of all of them
+- [x] Device preview: the app on simulated phones and tablets, one or several side by side
+- [ ] Device preview: screenshots of all devices
 - [ ] iOS
 - [ ] Shaping (HarfBuzz/rustybuzz) for complex scripts
 - [ ] Accessibility tree (AccessKit)
