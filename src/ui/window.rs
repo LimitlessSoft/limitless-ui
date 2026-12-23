@@ -26,7 +26,7 @@ use std::error::Error;
 use crate::platform::backend::Backend;
 use std::rc::{Rc, Weak};
 
-use crate::base::geometry::{Point, Size};
+use crate::base::geometry::{Point, Rect, Size};
 use crate::platform::runtime;
 use crate::ui::chrome::Decorations;
 use crate::ui::container::Container;
@@ -374,6 +374,53 @@ impl Window {
     /// Another handle to the focused widget, if any.
     pub(crate) fn focused(&self) -> Option<Box<dyn Widget>> {
         self.0.focused.borrow().as_ref().map(|w| w.clone_box())
+    }
+
+    /// The widget being typed into: the focused one, also while a press
+    /// that may give focus back to it is held.
+    pub(crate) fn typing_in(&self) -> Option<Box<dyn Widget>> {
+        self.focused().or_else(|| self.0.press_focus.borrow().as_ref().map(|w| w.clone_box()))
+    }
+
+    /// Scroll `widget` and everything it is in so that `area` of it shows.
+    pub(crate) fn scroll_to_show(&self, widget: &WidgetBase, area: Rect) {
+        fn show(at: &dyn Widget, widget: &WidgetBase, area: Rect) -> bool {
+            let mut found = std::ptr::eq(at.base(), widget);
+            if let (false, Some(container)) = (found, at.as_container()) {
+                container.children().for_each(|child| found = found || show(child, widget, area));
+            }
+            if found {
+                at.scroll_to_show(area);
+            }
+            found
+        }
+        if !show(&self.0.content, widget, area) {
+            for (layer, _) in self.layers() {
+                show(layer.as_ref(), widget, area);
+            }
+        }
+    }
+
+    /// Whether all of `area`, inside `widget`, shows in the last layout: in
+    /// `free` and in every container it is in.
+    pub(crate) fn shows_area(&self, widget: &WidgetBase, area: Rect, free: Rect) -> bool {
+        // From the top of what shows of `at` to its bottom, if `widget` is
+        // in it.
+        fn visible(at: &dyn Widget, widget: &WidgetBase, (top, bottom): (f32, f32)) -> Option<(f32, f32)> {
+            let r = at.rect();
+            let part = (top.max(r.y), bottom.min(r.y + r.h));
+            if std::ptr::eq(at.base(), widget) {
+                return Some(part);
+            }
+            let mut found = None;
+            at.as_container()?.children().for_each(|child| found = found.or_else(|| visible(child, widget, part)));
+            found
+        }
+        let all = (free.y, free.y + free.h);
+        let part = visible(&self.0.content, widget, all)
+            .or_else(|| self.layers().iter().find_map(|(layer, _)| visible(layer.as_ref(), widget, all)));
+        // Half a pixel of rounding doesn't matter.
+        part.is_some_and(|(top, bottom)| top <= area.y + 0.5 && bottom >= area.y + area.h - 0.5)
     }
 
     pub(crate) fn is_focused(&self, base: &WidgetBase) -> bool {

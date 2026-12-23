@@ -17,7 +17,9 @@ on:
       - .github/workflows/release.yml
       - tools/release/**
       - tools/android.sh
+      - tools/android-java.sh
       - demos/android/**
+      - src/platform/android/**
   workflow_dispatch:
 
 concurrency:
@@ -188,6 +190,9 @@ jobs:
           echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
       - name: Install cargo-ndk
         run: cargo install --locked cargo-ndk@4.1.2
+
+      - name: The compiled Java class is up to date
+        run: tools/android-java.sh --check
 
       # Android installs an update only if it has the same key as the version
       # before, so a release never falls back to the debug key.

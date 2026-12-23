@@ -9,7 +9,7 @@ use crate::render::text::Text;
 use crate::ui::icons::{self, Icon};
 use crate::ui::finger;
 use crate::ui::theme;
-use crate::ui::widget::{Action, Constraints, Cursor, Input, Key, Widget, WidgetBase};
+use crate::ui::widget::{Action, Constraints, Cursor, Input, Key, TextInput, Widget, WidgetBase};
 use crate::ui::widgets::{Axis, IconPosition};
 
 const PAD_X: f32 = 12.0;
@@ -703,6 +703,10 @@ impl ComboBox {
                 self.0.query.borrow_mut().pop();
                 list.filter_changed();
             }
+            Key::Edit(edit) if searchable => {
+                edit.apply_to(&mut self.0.query.borrow_mut());
+                list.filter_changed();
+            }
             Key::Text(s) => {
                 // Jump to the next item starting with the typed letter.
                 let current = match list.0.rows.borrow().get(list.0.highlighted.get()) {
@@ -825,6 +829,16 @@ impl Widget for ComboBox {
             _ => return false,
         }
         true
+    }
+
+    /// The search text, while the list is open.
+    fn text_input(&self) -> Option<TextInput> {
+        if !self.is_enabled() || !self.0.searchable.get() || !self.is_open() {
+            return None;
+        }
+        let text = self.0.query.borrow().clone();
+        let end = text.len();
+        Some(TextInput { text, selection: end..end, area: self.rect(), ..TextInput::default() })
     }
 
     fn focusable(&self) -> bool {

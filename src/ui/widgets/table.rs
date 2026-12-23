@@ -8,7 +8,7 @@ use crate::render::text::Text;
 use crate::ui::modifiers;
 use crate::ui::theme;
 use crate::ui::widget::{
-    Action, Constraints, Cursor, DragFn, Input, Key, Sizing, Widget, WidgetBase,
+    Action, Constraints, Cursor, DragFn, Input, Key, Sizing, TextInput, Widget, WidgetBase,
 };
 use crate::ui::widgets::editor::Editor;
 use crate::ui::widgets::rows::{self, rect, Rows, SelectionMode, BORDER, PAD_X, PAD_Y};
@@ -896,6 +896,13 @@ impl Widget for Table {
             },
         }
         true
+    }
+
+    fn text_input(&self) -> Option<TextInput> {
+        if self.0.editing.get().is_some() {
+            return self.0.editor.text_input();
+        }
+        self.0.data_state.text_input()
     }
 
     fn blur(&self) {

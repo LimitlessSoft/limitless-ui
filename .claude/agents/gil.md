@@ -60,6 +60,7 @@ added, renamed or removed.
 | `tools/bench/` | `compare.py` (PR comparison), `update_readme.py` (charts on `bench-data`). |
 | `tools/worktree.sh` | New worktree off `origin/develop`. |
 | `tools/android.sh` | Build the demo for Android, install it on the phone or emulator and open it (starts an emulator if none is connected). |
+| `tools/android-java.sh` | Compile `src/platform/android/TextInput.java` (what the on-screen keyboard types into) into the `text_input.dex` the library contains; run after changing it, commit both. `--check` in CI. |
 
 ## Rules
 

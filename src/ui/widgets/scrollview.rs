@@ -451,7 +451,11 @@ impl ScrollView {
     /// Scroll just enough to show `widget` (somewhere inside the content),
     /// as placed by the last layout. Does nothing if it is already shown.
     pub fn scroll_into_view(&self, widget: &dyn Widget) {
-        let (r, view) = (widget.rect(), self.0.view.get());
+        self.show_area(widget.rect());
+    }
+
+    fn show_area(&self, r: Rect) {
+        let view = self.0.view.get();
         let o = self.offset();
         let fit = |pos: f32, len: f32, start: f32, room: f32, off: f32| {
             if pos < start {
@@ -792,6 +796,10 @@ impl Widget for ScrollView {
         self.clamp();
         // At the end already: let a scrollable parent have the wheel.
         self.offset() != before
+    }
+
+    fn scroll_to_show(&self, area: Rect) {
+        self.show_area(area);
     }
 
     fn as_container(&self) -> Option<&dyn Container> {

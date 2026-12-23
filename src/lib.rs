@@ -43,7 +43,7 @@ pub mod prelude {
     };
     pub use crate::ui::timer::{after, every, every_frame, Timer};
     pub use crate::ui::widget::{
-        Action, Align, Constraints, Cursor, DragFn, Input, Key, Sizing, Widget, WidgetBase,
+        Action, Align, Constraints, Cursor, DragFn, Input, Key, Sizing, TextEdit, TextInput, TextKind, Widget, WidgetBase,
     };
     pub use crate::ui::modifiers::{self, Modifiers};
     pub use crate::ui::widgets::{

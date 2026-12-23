@@ -21,6 +21,8 @@ pub use winit::platform::android::activity::AndroidApp;
 
 use crate::platform::runtime::Insets;
 
+pub(crate) mod keyboard;
+
 thread_local! {
     static APP: RefCell<Option<AndroidApp>> = const { RefCell::new(None) };
 }
@@ -47,11 +49,13 @@ fn with_activity<T>(f: impl FnOnce(&mut Env, &JObject) -> jni::errors::Result<T>
     .ok()
 }
 
-/// How much of each edge of the screen the status bar, the navigation bar
-/// and camera cutouts cover, in physical pixels.
+/// How much of each edge of the screen the status bar, the navigation bar,
+/// camera cutouts and the keyboard cover, in physical pixels.
 pub(crate) fn insets() -> Insets {
     /// `WindowInsets.Type`: systemBars() | displayCutout().
-    const COVERED: i32 = 0b1000_0111;
+    const BARS: i32 = 0b1000_0111;
+    /// `WindowInsets.Type`: ime().
+    const KEYBOARD: i32 = 0b1000;
     let sdk = AndroidApp::sdk_version();
     with_activity(|env, activity| {
         let window = env.call_method(activity, jni_str!("getWindow"), jni_sig!("()Landroid/view/Window;"), &[])?.l()?;
@@ -64,21 +68,28 @@ pub(crate) fn insets() -> Insets {
         }
         // Android 11 added `getInsets`; before that there is one getter an edge.
         if sdk >= 30 {
-            let covered = env
-                .call_method(&all, jni_str!("getInsets"), jni_sig!("(I)Landroid/graphics/Insets;"), &[JValue::Int(COVERED)])?
-                .l()?;
+            let mut covered = |what: i32| {
+                env.call_method(&all, jni_str!("getInsets"), jni_sig!("(I)Landroid/graphics/Insets;"), &[JValue::Int(what)])?
+                    .l()
+            };
+            let (bars, keyboard) = (covered(BARS)?, covered(KEYBOARD)?);
             Ok(Insets {
-                left: env.get_field(&covered, jni_str!("left"), jni_sig!("I"))?.i()? as f32,
-                top: env.get_field(&covered, jni_str!("top"), jni_sig!("I"))?.i()? as f32,
-                right: env.get_field(&covered, jni_str!("right"), jni_sig!("I"))?.i()? as f32,
-                bottom: env.get_field(&covered, jni_str!("bottom"), jni_sig!("I"))?.i()? as f32,
+                left: env.get_field(&bars, jni_str!("left"), jni_sig!("I"))?.i()? as f32,
+                top: env.get_field(&bars, jni_str!("top"), jni_sig!("I"))?.i()? as f32,
+                right: env.get_field(&bars, jni_str!("right"), jni_sig!("I"))?.i()? as f32,
+                bottom: env.get_field(&bars, jni_str!("bottom"), jni_sig!("I"))?.i()? as f32,
+                keyboard: env.get_field(&keyboard, jni_str!("bottom"), jni_sig!("I"))?.i()? as f32,
             })
         } else {
+            // The bottom one includes the keyboard; the "stable" one doesn't.
+            let bottom = env.call_method(&all, jni_str!("getSystemWindowInsetBottom"), jni_sig!("()I"), &[])?.i()?;
+            let bars = env.call_method(&all, jni_str!("getStableInsetBottom"), jni_sig!("()I"), &[])?.i()?;
             Ok(Insets {
                 left: env.call_method(&all, jni_str!("getSystemWindowInsetLeft"), jni_sig!("()I"), &[])?.i()? as f32,
                 top: env.call_method(&all, jni_str!("getSystemWindowInsetTop"), jni_sig!("()I"), &[])?.i()? as f32,
                 right: env.call_method(&all, jni_str!("getSystemWindowInsetRight"), jni_sig!("()I"), &[])?.i()? as f32,
-                bottom: env.call_method(&all, jni_str!("getSystemWindowInsetBottom"), jni_sig!("()I"), &[])?.i()? as f32,
+                bottom: bottom.min(bars) as f32,
+                keyboard: bottom as f32,
             })
         }
     })

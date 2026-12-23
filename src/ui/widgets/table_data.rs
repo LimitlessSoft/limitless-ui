@@ -18,7 +18,7 @@ use crate::render::canvas::Canvas;
 use crate::ui::icons::{self, Icon};
 use crate::ui::modifiers;
 use crate::ui::theme;
-use crate::ui::widget::{Align, Key};
+use crate::ui::widget::{Align, Key, TextInput};
 use crate::ui::widgets::rows::{self, rect, Rows, PAD_X};
 use crate::ui::widgets::table::{compare, SortOrder, Table};
 use crate::ui::widgets::table_columns::Span;
@@ -730,6 +730,14 @@ impl State {
         shown.iter().find(|s| at.x >= s.left && at.x < s.x + s.w).map(|s| s.col)
     }
 
+    /// The filter row field being typed in, for on-screen keyboards.
+    pub fn text_input(&self) -> Option<TextInput> {
+        let col = self.filter_focus.get()?;
+        let text = self.filters.borrow().get(col).cloned().unwrap_or_default();
+        let end = text.len();
+        Some(TextInput { text, selection: end..end, area: self.filter_rect.get(), ..TextInput::default() })
+    }
+
     /// Focus left the table: stop typing in the filter row.
     pub fn blur(&self) {
         self.filter_focus.set(None);
@@ -1333,6 +1341,10 @@ impl Table {
             match key {
                 Key::Text(t) => {
                     field.extend(t.chars().filter(|c| !c.is_control()));
+                    true
+                }
+                Key::Edit(edit) => {
+                    edit.apply_to(field);
                     true
                 }
                 Key::Backspace => field.pop().is_some(),
