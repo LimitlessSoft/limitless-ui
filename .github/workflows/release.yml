@@ -51,6 +51,13 @@ jobs:
             exit 1
           fi
 
+      # xz unpacks Zig; the rest is a virtual screen and a font to start the
+      # demo with.
+      - name: System packages
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xz-utils xvfb xauth fonts-dejavu-core libx11-6 libx11-xcb1 libxcursor1 libxi6 libxkbcommon-x11-0
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-unknown-linux-gnu
@@ -76,10 +83,7 @@ jobs:
           tar -C dist -czf "dist/$name.tar.gz" "$name"
 
       - name: Check that it starts
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq xvfb xauth fonts-dejavu-core libx11-6 libx11-xcb1 libxcursor1 libxi6 libxkbcommon-x11-0
-          xvfb-run -a tools/release/smoke.sh "dist/limitless-ui-demo-$VERSION-linux-x86_64/limitless-ui-demo"
+        run: xvfb-run -a tools/release/smoke.sh "dist/limitless-ui-demo-$VERSION-linux-x86_64/limitless-ui-demo"
 
       - uses: actions/upload-artifact@v4
         with:
