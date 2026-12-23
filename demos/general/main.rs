@@ -25,10 +25,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.first().is_some_and(|a| a == "--gpu-audit") {
         std::process::exit(gpu_audit::run(&args[1..]));
     }
+    // `general "Live Chart"` opens that example right away.
+    start(args.first().map(String::as_str))
+}
+
+/// Open the demo, showing the example called `open`, if any. The Android
+/// app (demos/android) starts here too.
+pub fn start(open: Option<&str>) -> Result<(), Box<dyn std::error::Error>> {
     // Draw with the GPU when there is one (Vulkan, then Metal or DX12,
     // then OpenGL), else with the CPU. LIMITLESS_UI_BACKEND=cpu overrides.
-    // `general "Live Chart"` opens that example right away.
-    run(main_window(args.first().map(String::as_str)), &[Backend::Vulkan, Backend::Metal, Backend::Dx12, Backend::Gl, Backend::Cpu])
+    run(main_window(open), &[Backend::Vulkan, Backend::Metal, Backend::Dx12, Backend::Gl, Backend::Cpu])
 }
 
 /// Build the demo's main window with all its content, showing the
@@ -218,6 +224,8 @@ fn main_window(open: Option<&str>) -> Window {
         .min_width(200.0)
         .indent(12.0)
         .height(Sizing::Fill);
+    // Phones are narrow: start as a strip of icons that open their section.
+    menu.set_collapsed(cfg!(any(target_os = "android", target_os = "ios")));
     // The example buttons act as one group: turning one on turns the others off.
     let picked: Group = Default::default();
     for (i, (title, icon, list)) in examples().into_iter().enumerate() {

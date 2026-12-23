@@ -392,6 +392,9 @@ pub(crate) fn select_by_drag(widget: &dyn Widget, editor: &Rc<Editor>, at: Point
     if !widget.rect().contains(at) || modifiers_shift() {
         return None; // Shift+press: the click extends the selection
     }
+    if crate::ui::finger::swiping() {
+        return None; // a swipe scrolls; holding still first selects
+    }
     let moved = Rc::new(std::cell::Cell::new(false));
     {
         let moved = moved.clone();

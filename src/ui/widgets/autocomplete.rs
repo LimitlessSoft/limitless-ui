@@ -6,9 +6,11 @@ use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
 use crate::ui::icons::Icon;
+use crate::ui::finger;
 use crate::ui::theme;
 use crate::ui::widget::{Action, Constraints, Cursor, Input, Key, Widget, WidgetBase};
 use crate::ui::widgets::editor::Editor;
+use crate::ui::widgets::Axis;
 
 /// Horizontal padding of a suggestion's text.
 const PAD_X: f32 = 12.0;
@@ -732,7 +734,7 @@ impl Widget for List {
     }
 
     fn scroll(&self, at: Point, delta: f32) -> bool {
-        if !self.rect().contains(at) {
+        if !self.rect().contains(at) || finger::axis() == Some(Axis::Horizontal) {
             return false;
         }
         // Clamped on the next layout.

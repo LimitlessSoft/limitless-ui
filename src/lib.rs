@@ -11,6 +11,8 @@ pub mod platform;
 pub mod render;
 pub mod ui;
 
+#[cfg(target_os = "android")]
+pub use platform::android;
 pub use ui::icons::set_icons;
 pub use ui::scale::set_scale;
 pub use ui::theme::{clear_overrides, override_theme, remove_override, set_theme};

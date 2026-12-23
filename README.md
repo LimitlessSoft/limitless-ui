@@ -6,7 +6,7 @@ A GUI toolkit that draws every pixel itself. No GTK, Qt or native widgets.
 
 | Layer | Source |
 |---|---|
-| Window, input events | `winit` (Wayland/X11, Win32, Cocoa) |
+| Window, input events | `winit` (Wayland/X11, Win32, Cocoa, Android) |
 | Raw pixel buffer | `softbuffer` (`&mut [u32]`, never draws) |
 | GPU access (optional) | `wgpu` (Vulkan, Metal, DX12, OpenGL; never draws on its own) |
 | Glyph bitmaps | `ab_glyph` |
@@ -26,6 +26,35 @@ If no font is found, point it at one:
 ```sh
 LIMITLESS_UI_FONT=/path/to/font.ttf cargo run --example general
 ```
+
+## Android
+
+```sh
+tools/android.sh          # build, install and open the demo on the connected phone or emulator
+tools/android.sh --log    # the same, then print what the app prints
+```
+
+The demo app (`demos/android/`) is the general demo, page for page; the script lists what it needs at the top. An app of your own is a
+`cdylib` whose `android_main` hands over the app Android started and then calls `run` as `main` would:
+
+```rust
+#[no_mangle]
+fn android_main(app: limitless_ui::android::AndroidApp) {
+    limitless_ui::android::init(app);
+    run(window, &[Backend::Vulkan, Backend::Gl, Backend::Cpu]).unwrap();
+}
+```
+
+What differs on a phone:
+
+- The window fills the screen, minus the status bar, navigation bar and camera cutout. It has no title bar, whatever its `Decorations`.
+- `show(window)` opens a page over the current one. Back closes an open menu, popup or dialog, then the page, then puts the app in the background.
+- Not there yet: the on-screen keyboard (a hardware keyboard works), the system clipboard, pinch to zoom.
+- After the CPU has drawn into the window, Android keeps the GPU out of it until the app has been in the background once.
+- On devices where wgpu's OpenGL can't do sRGB (the emulator), it draws in 16-bit color. Vulkan is not affected.
+
+Touch works on any touchscreen, not just on Android: tap to click, swipe to scroll (it keeps going when let go), swipe sideways to drag a
+slider, hold for the context menu, or hold and then move to drag or select text.
 
 ## Rendering
 
@@ -167,12 +196,18 @@ git push origin v0.1.0
 | `limitless-ui-demo-<tag>-linux-x86_64.tar.gz` | glibc 2.28 or newer, Wayland or X11 |
 | `limitless-ui-demo-<tag>-windows-x86_64.zip` | 64-bit Windows 10 and 11, nothing to install |
 | `limitless-ui-demo-<tag>-macos-universal.zip` | macOS 11 or newer, Apple Silicon and Intel |
+| `limitless-ui-demo-<tag>-android.apk` | Android 8 or newer, 64-bit ARM phones and x86_64 emulators |
 
 - The release notes are `tools/release/notes.md` (how to run the demo) followed by GitHub's
   generated list of changes.
 - A tag with a suffix (`v0.2.0-rc.1`) becomes a pre-release.
-- Every binary is started once on its platform before anything is published, and nothing is
-  published unless all three pass.
+- Every desktop binary is started once on its platform before anything is published. The Android
+  app is built and its signature checked, but not started: our runners have no emulator. Nothing
+  is published unless all four pass.
+- The Android app is signed with our own key, from the repository secrets
+  `ANDROID_KEYSTORE_BASE64` (the keystore file, base64) and `ANDROID_KEYSTORE_PASSWORD`. Without
+  them a tag fails. Keep a copy of the key: Android refuses an update signed with another one.
+  Builds that aren't published use a debug key.
 - A manual run (Actions tab), or a PR that changes the release setup, builds the same files as
   workflow artifacts without publishing.
 - The binaries aren't signed with a paid certificate. Windows SmartScreen: **More info > Run
@@ -199,6 +234,9 @@ makes a worktree off `origin/develop` next to this checkout.
 - [ ] Borders/strokes, shadows
 - [x] Dirty-region redraw (only changed 32x32 tiles are repainted; `LIMITLESS_UI_FULL_REDRAW=1` turns it off)
 - [x] GPU renderer (wgpu: Vulkan, Metal, DX12, OpenGL) behind the same `Canvas` API, picked in `run` (see Rendering)
+- [x] Touch, and Android (see Android)
+- [ ] On-screen keyboard and text input on Android
+- [ ] iOS
 - [ ] Shaping (HarfBuzz/rustybuzz) for complex scripts
 - [ ] Accessibility tree (AccessKit)
 - [ ] The DSL

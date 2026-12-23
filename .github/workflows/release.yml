@@ -1,7 +1,7 @@
 name: Release
 
 # Builds the demo (demos/general) as ready-to-run binaries for Linux, Windows
-# and macOS. Pushing a version tag (v0.1.0) publishes them as a GitHub release;
+# and macOS, and as an Android app. Pushing a version tag (v0.1.0) publishes them as a GitHub release;
 # v0.1.0-rc.1 becomes a pre-release. Manual runs, and PRs that touch the release
 # setup, build the same files as workflow artifacts without publishing.
 #
@@ -16,6 +16,8 @@ on:
     paths:
       - .github/workflows/release.yml
       - tools/release/**
+      - tools/android.sh
+      - demos/android/**
   workflow_dispatch:
 
 concurrency:
@@ -165,11 +167,72 @@ jobs:
           path: dist/*.zip
           if-no-files-found: error
 
-  # Only when all three builds passed, so a release is never missing a platform.
+  # Built but not started: our runners have no emulator.
+  android:
+    name: Android
+    runs-on: limitless-public
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install the Android SDK
+        run: |
+          export ANDROID_HOME="$RUNNER_TEMP/android-sdk"
+          tools/release/android-sdk.sh
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+      - name: Install cargo-ndk
+        run: cargo install --locked cargo-ndk@4.1.2
+
+      # Android installs an update only if it has the same key as the version
+      # before, so a release never falls back to the debug key.
+      - name: Release key
+        if: github.ref_type == 'tag'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "::error::The secrets ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD are not set."
+            exit 1
+          fi
+          (umask 077 && base64 -d <<< "$KEYSTORE_BASE64" > "$RUNNER_TEMP/release.keystore")
+          echo "ANDROID_KEYSTORE=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
+
+      - name: Build
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ github.ref_type == 'tag' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+        run: tools/android.sh --build-only
+
+      - name: Package
+        run: |
+          apk="dist/limitless-ui-demo-$VERSION-android.apk"
+          mkdir -p dist
+          cp target/android/limitless-ui-demo.apk "$apk"
+          "$ANDROID_HOME"/build-tools/*/zipalign -c -P 16 4 "$apk"
+          "$ANDROID_HOME"/build-tools/*/apksigner verify --print-certs "$apk"
+
+      # The runner is our own machine and is used again.
+      - name: Remove the key and the SDK
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/release.keystore" "$RUNNER_TEMP/android-sdk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-android
+          path: dist/*.apk
+          if-no-files-found: error
+
+  # Only when all four builds passed, so a release is never missing a platform.
   publish:
     name: Publish release
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: [linux, windows, macos]
+    needs: [linux, windows, macos, android]
     runs-on: limitless-public
     permissions:
       contents: write

@@ -8,6 +8,7 @@ use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
 use crate::ui::animation::{ease_out, request_frame};
+use crate::ui::finger;
 use crate::ui::theme;
 use crate::ui::widget::{on_drag_release, Action, Constraints, DragFn, Input, Sizing, Widget, WidgetBase};
 
@@ -1614,7 +1615,8 @@ impl Widget for Chart {
 
     /// The wheel zooms into the categories around the pointer.
     fn scroll(&self, at: Point, delta: f32) -> bool {
-        if !self.0.zoomable.get() {
+        // Zooming is for the wheel; a finger is scrolling the page.
+        if !self.0.zoomable.get() || finger::swiping() {
             return false;
         }
         let Some(f) = self.0.last.borrow().clone() else { return false };
