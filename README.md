@@ -168,6 +168,8 @@ git push origin v0.1.0
 | `limitless-ui-demo-<tag>-windows-x86_64.zip` | 64-bit Windows 10 and 11, nothing to install |
 | `limitless-ui-demo-<tag>-macos-universal.zip` | macOS 11 or newer, Apple Silicon and Intel |
 
+- The release notes are `tools/release/notes.md` (how to run the demo) followed by GitHub's
+  generated list of changes.
 - A tag with a suffix (`v0.2.0-rc.1`) becomes a pre-release.
 - Every binary is started once on its platform before anything is published, and nothing is
   published unless all three pass.
