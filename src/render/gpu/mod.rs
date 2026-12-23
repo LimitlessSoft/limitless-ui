@@ -898,6 +898,16 @@ mod tests {
             c.with_opacity(0.5, |c| c.fill_rect(r(20.0, 50.0, 60.0, 60.0), Color::rgb(0x00FF00)));
             c.with_clip(r(0.0, 80.0, 150.0, 40.0), |c| c.fill_rounded_rect(r(10.0, 70.0, 200.0, 80.0), 20.0, Color::rgb(0xAA00AA)));
         });
+        check("scaled", g, |c| {
+            bg(c);
+            c.with_scale(0.7, |c| {
+                c.fill_rounded_rect(r(20.0, 20.0, 200.0, 90.0), 14.0, Color::rgb(0x3366FF));
+                c.with_clip(r(40.0, 30.0, 120.0, 60.0), |c| {
+                    c.draw_text("Scaled text", Point::new(30.0, 40.0), 24.0, Color::rgb(0xFFFFFF));
+                    c.with_scale(2.0, |c| c.fill_circle(Point::new(70.0, 30.0), 12.0, Color::rgb(0xFF8800)));
+                });
+            });
+        });
         check("arcs", g, |c| {
             bg(c);
             c.fill_circle(Point::new(40.0, 40.0), 25.0, Color::rgb(0xFF0000));

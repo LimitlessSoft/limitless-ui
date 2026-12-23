@@ -19,7 +19,7 @@ use jni::{jni_sig, jni_str, Env, JavaVM};
 
 pub use winit::platform::android::activity::AndroidApp;
 
-use crate::platform::runtime::Insets;
+use crate::platform::view::Insets;
 
 pub(crate) mod keyboard;
 

@@ -10,23 +10,23 @@ use std::time::{Duration, Instant};
 use softbuffer::{Context, Surface};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
-use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent};
+use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key as OsKey, ModifiersState, NamedKey};
 use winit::window::{CursorIcon, ResizeDirection, Window as OsWindow, WindowId};
 
-use crate::base::geometry::{Point, Rect, Size};
+use crate::base::geometry::Size;
 #[cfg(target_os = "android")]
 use crate::platform::android::keyboard::Keyboard;
 use crate::platform::backend::{self, Backend};
-use crate::platform::touch::{Fling, Lift, Mode, Move, Touch};
+use crate::platform::simulator;
+use crate::platform::view::{After, Host, Insets, View};
 use crate::render::frame::{Frame, PxRect};
 use crate::render::text::Text;
-use crate::ui::chrome::{ChromeButton, Edge, Hit};
-use crate::ui::{finger, scale, theme};
-use crate::ui::widgets::Axis;
-use crate::ui::widget::{self, Action, Constraints, Cursor, DragFn, Input, Key, Widget, WidgetClone};
-use crate::ui::window::{take_queued, Layer, PressTarget, Window, WindowIcon};
+use crate::ui::chrome::{Decorations, Edge};
+use crate::ui::widget::Key;
+use crate::ui::window::{take_queued, Window, WindowIcon};
+use crate::ui::{scale, theme};
 
 pub(crate) fn run(main: Window, backends: &[Backend]) -> Result<(), Box<dyn Error>> {
     let text = Text::load_default()?;
@@ -68,42 +68,16 @@ pub(crate) fn run(main: Window, backends: &[Backend]) -> Result<(), Box<dyn Erro
 
 /// Everything one OS window needs.
 struct WinState {
-    window: Window,
+    /// The window, the pages below it (only where `ONE_WINDOW`), and what
+    /// the pointer does in them.
+    view: View,
     /// Whether the OS window currently has OS decorations.
     os_decorations: bool,
     os: Arc<OsWindow>,
     /// Where the pictures go: the CPU path or the GPU.
     output: Output,
-    input: Input,
     /// Shift/Ctrl/Alt/Super currently held.
     modifiers: ModifiersState,
-    /// A drag in progress (from mouse down until release).
-    drag: Option<DragFn>,
-    /// The layer (popup, menu, dialog) the held mouse button went down
-    /// in; `None` for the window's content.
-    press_layer: Option<Box<dyn Widget>>,
-    /// The pointer shape currently shown.
-    cursor: CursorIcon,
-    /// A custom title bar button held down (from press until release).
-    chrome_pressed: Option<ChromeButton>,
-    /// When the custom title bar was last clicked, to spot double-clicks.
-    last_caption_click: Option<Instant>,
-    /// Pointer position in physical pixels, to recompute `input.mouse`
-    /// when the scale changes.
-    cursor_px: Option<(f32, f32)>,
-    /// The finger on the screen.
-    touch: Option<Touch>,
-    /// Scrolling that goes on after the finger let go.
-    fling: Option<Fling>,
-    /// Pages below `window`, the main one first. Only where an app has a
-    /// single OS window (`ONE_WINDOW`).
-    under: Vec<Window>,
-    /// The covered edges the last frame was drawn for.
-    insets: Insets,
-    /// Where the last frame's contents went.
-    place: Place,
-    /// Bring what is typed into back into view with the next frame.
-    show_field: bool,
 }
 
 /// How a window is drawn.
@@ -161,353 +135,63 @@ fn refresh_interval(os: &OsWindow) -> Duration {
 /// Logical pixels one wheel notch scrolls.
 const WHEEL_STEP: f32 = 40.0;
 
-/// Two title bar clicks closer together than this maximize the window.
-const DOUBLE_CLICK: Duration = Duration::from_millis(400);
-
 /// Phones give an app one window, filling the screen: windows passed to
 /// `show()` open as pages in it, one over the other.
 const ONE_WINDOW: bool = cfg!(any(target_os = "android", target_os = "ios"));
 
-impl WinState {
-    /// Physical pixels per logical pixel: the OS (HiDPI) factor times the UI scale.
+impl Host for OsWindow {
+    /// The OS (HiDPI) factor times the UI scale.
     fn scale(&self) -> f32 {
-        self.os.scale_factor() as f32 * scale::scale()
+        // In the device preview, the UI scale is the previewed app's.
+        let ui = if simulator::active() { 1.0 } else { scale::scale() };
+        self.scale_factor() as f32 * ui
     }
 
     fn logical_size(&self) -> Size {
-        let size = self.os.inner_size();
-        let s = self.scale();
+        let size = self.inner_size();
+        let s = Host::scale(self);
         Size::new(size.width as f32 / s, size.height as f32 / s)
     }
 
-    /// What part of the window (title bar, edge, content) `at` is over.
-    fn hit(&self, at: Point) -> Hit {
-        self.window.decorations_now().hit(
-            at,
-            self.logical_size(),
-            self.os.is_maximized(),
-            self.window.is_resizable(),
-        )
+    fn request_redraw(&self) {
+        OsWindow::request_redraw(self);
     }
 
-    fn set_cursor(&mut self, cursor: CursorIcon) {
-        if cursor != self.cursor {
-            self.cursor = cursor;
-            self.os.set_cursor(cursor);
-        }
+    fn set_cursor(&self, cursor: CursorIcon) {
+        OsWindow::set_cursor(self, cursor);
+    }
+
+    fn decorations(&self, window: &Window) -> Decorations {
+        window.decorations_now()
+    }
+
+    fn is_maximized(&self) -> bool {
+        OsWindow::is_maximized(self)
     }
 
     fn toggle_maximized(&self) {
-        self.os.set_maximized(!self.os.is_maximized());
+        self.set_maximized(!OsWindow::is_maximized(self));
     }
 
-    /// The pointer moved to `x`, `y` (physical pixels).
-    fn pointer_moved(&mut self, (x, y): (f32, f32)) {
-        self.cursor_px = Some((x, y));
-        let s = self.scale();
-        let at = Point::new(x / s, y / s);
-        self.input.mouse = Some(at);
-        if let Some(drag) = self.drag.as_mut() {
-            drag(at);
-            self.window.pointer_moved(None);
-        } else if self.chrome_pressed.is_none() {
-            let hit = self.hit(at);
-            let cursor = match hit {
-                Hit::Resize(edge) => resize_icon(edge),
-                Hit::Content => icon(self.window.cursor_at(at).unwrap_or_default()),
-                Hit::Caption | Hit::Button(_) => CursorIcon::Default,
-            };
-            self.set_cursor(cursor);
-            self.window
-                .pointer_moved((hit == Hit::Content).then_some(at));
-        }
-        self.os.request_redraw();
+    fn minimize(&self) {
+        self.set_minimized(true);
     }
 
-    fn pointer_left(&mut self) {
-        self.cursor_px = None;
-        self.input.mouse = None;
-        self.window.pointer_moved(None);
-        self.os.request_redraw();
+    fn drag_window(&self) {
+        let _ = OsWindow::drag_window(self);
     }
 
-    /// The left button went down (or a finger did what counts as that).
-    fn press(&mut self) {
-        // Presses on our own title bar, buttons and edges.
-        let hit = self.input.mouse.map_or(Hit::Content, |at| self.hit(at));
-        self.window.hide_tooltip();
-        self.press_layer = None;
-        if hit != Hit::Content {
-            // Outside the content: just close open popups and menus.
-            if self.window.close_transient_layers() {
-                self.os.request_redraw();
-                return;
-            }
-        } else if let Some(at) = self.input.mouse {
-            // A toast takes the press (and goes away); an open
-            // popup takes presses inside it, a press anywhere else
-            // just closes it; a dialog takes them all.
-            if self.window.toasts().press(at) {
-                self.os.request_redraw();
-                return;
-            }
-            match self.window.press_target(at) {
-                PressTarget::Content => {}
-                PressTarget::Blocked => {
-                    self.os.request_redraw();
-                    return;
-                }
-                PressTarget::Layer(layer, kind) => {
-                    if kind == Layer::Modal {
-                        self.window.drop_focus_for_press();
-                    }
-                    self.input.pressed_at = Some(at);
-                    self.drag = layer.drag_start(at);
-                    self.press_layer = Some(layer);
-                    self.os.request_redraw();
-                    return;
-                }
-            }
-        }
-        match hit {
-            Hit::Resize(edge) => {
-                let _ = self.os.drag_resize_window(resize_direction(edge));
-                return;
-            }
-            Hit::Caption => {
-                let now = Instant::now();
-                let double = self
-                    .last_caption_click
-                    .is_some_and(|t| now.duration_since(t) < DOUBLE_CLICK);
-                if double && self.window.is_resizable() {
-                    self.last_caption_click = None;
-                    self.toggle_maximized();
-                } else {
-                    self.last_caption_click = Some(now);
-                    let _ = self.os.drag_window();
-                }
-                return;
-            }
-            Hit::Button(button) => {
-                self.chrome_pressed = Some(button);
-                self.os.request_redraw();
-                return;
-            }
-            Hit::Content => {}
-        }
-        self.input.pressed_at = self.input.mouse;
-        // Clicking anywhere drops focus; a text box under the
-        // pointer takes it back when the click completes.
-        self.window.drop_focus_for_press();
-        let _ = widget::take_drag_release(); // a leftover from an odd release
-        if let Some(at) = self.input.mouse {
-            self.drag = self.window.content().drag_start(at);
-        }
-        self.os.request_redraw();
-    }
-
-    /// `press` for a finger at `at`.
-    fn press_at(&mut self, at: Point) {
-        let s = self.scale();
-        self.cursor_px = Some((at.x * s, at.y * s));
-        self.input.mouse = Some(at);
-        self.input.pressed_at = None; // only shown so far
-        self.press();
-    }
-
-    /// The finger just turned out to be swiping, `by` so far, and is now at
-    /// `px`. Up and down scrolls what is under it if that can scroll, else
-    /// drags it; sideways it is the other way around, so sliders and the
-    /// like work inside something that scrolls.
-    fn swipe(&mut self, axis: Axis, by: f32, px: (f32, f32)) {
-        let Some(start) = self.touch.as_ref().map(|t| t.start) else {
-            return;
-        };
-        self.input.pressed_at = None;
-        let mut mode = Mode::Done;
-        if axis == Axis::Vertical && self.starts_scrolling(start, axis, by) {
-            mode = Mode::Scroll(axis);
-        } else {
-            finger::along(axis, || self.press_at(start));
-            if self.drag.is_some() {
-                mode = Mode::Drag;
-                self.pointer_moved(px);
-            } else {
-                // Nothing to drag: take the press back.
-                self.input.pressed_at = None;
-                self.press_layer = None;
-                self.chrome_pressed = None;
-                self.window.settle_focus();
-                if axis == Axis::Horizontal && self.starts_scrolling(start, axis, by) {
-                    mode = Mode::Scroll(axis);
-                }
-            }
-        }
-        if mode != Mode::Drag {
-            self.pointer_left();
-        }
-        if let Some(touch) = &mut self.touch {
-            touch.set_mode(mode);
-        }
-        self.os.request_redraw();
-    }
-
-    /// Scroll what is at `at`, if it can scroll along `axis` at all: at its
-    /// end it doesn't move, but the finger may still turn around.
-    fn starts_scrolling(&self, at: Point, axis: Axis, by: f32) -> bool {
-        finger::along(axis, || {
-            if self.window.scroll(at, by) {
-                return true;
-            }
-            let back = -0.5 * by.signum();
-            let turns = self.window.scroll(at, back);
-            if turns {
-                self.window.scroll(at, -back);
-            }
-            turns
-        })
-    }
-
-    /// Show `window` over the current page (where apps have one window).
-    fn push_page(&mut self, window: Window) {
-        self.under.push(std::mem::replace(&mut self.window, window));
-        self.forget_pointer();
-    }
-
-    /// Another page is showing: what the pointer was doing is over.
-    fn forget_pointer(&mut self) {
-        self.drag = None;
-        let _ = widget::take_drag_release();
-        self.press_layer = None;
-        self.chrome_pressed = None;
-        self.touch = None;
-        self.fling = None;
-        self.cursor_px = None;
-        self.input = Input::default();
-        self.os.request_redraw();
+    fn drag_edge(&self, edge: Edge) {
+        let _ = self.drag_resize_window(resize_direction(edge));
     }
 }
 
-/// Drop the pages that asked to close; the one below the top one shows
-/// next. Returns true if the main (first) one did: then everything closes.
-fn close_pages(window: &mut Window, under: &mut Vec<Window>) -> bool {
-    if under.first().unwrap_or(window).close_requested() {
-        return true;
-    }
-    under.retain(|w| !w.close_requested());
-    if window.close_requested() {
-        if let Some(below) = under.pop() {
-            *window = below;
-        }
-    }
-    false
-}
-
-/// Space kept between what is typed into and the keyboard.
-const FIELD_MARGIN: f32 = 8.0;
-
-/// Where a window's contents go.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct Place {
-    /// For the page, or the dialog open over it.
-    page: Rect,
-    /// How far the page (or dialog) is moved up from there.
-    pan: f32,
-    /// What the on-screen keyboard leaves free, for everything else.
-    free: Rect,
-    /// The page ignores the keyboard, instead of being fitted into `free`.
-    ignores_keyboard: bool,
-}
-
-/// Lay out everything in `window`.
-fn lay_out(text: &Text, window: &Window, place: Place) {
-    window.begin_layout();
-    let page_at = Point::new(place.page.x, place.page.y - place.pan);
-    let page_size = Size::new(place.page.w, place.page.h);
-    let free = Constraints::loose(Size::new(place.free.w, place.free.h));
-    let layers = window.layers();
-    let dialog = layers.iter().rposition(|(_, kind)| *kind == Layer::Modal);
-    let origin = if dialog.is_none() { page_at } else { place.page.origin() };
-    window.content().layout(text, origin, Constraints::tight(page_size));
-    // Popups, menus and dialogs, bottom to top, then toasts and the
-    // tooltip. They get all the room there is and place themselves.
-    for (i, (layer, _)) in layers.iter().enumerate() {
-        if dialog == Some(i) {
-            layer.layout(text, page_at, Constraints::loose(page_size));
-        } else {
-            layer.layout(text, place.free.origin(), free);
-        }
-    }
-    window.toasts().layout(text, place.free.origin(), free);
-    window.tooltip().layout(text, place.free.origin(), free);
-}
-
-/// Lay out `window` so that what is typed into shows. `area` is all the
-/// room, `free` what the keyboard leaves of it. The page is fitted into
-/// `free`; where that squeezes the field out, it keeps its size and moves up
-/// instead. Returns what it settled on.
-fn lay_out_showing_field(text: &Text, window: &Window, area: Rect, free: Rect) -> Place {
-    let fitted = Place { page: free, free, ..Place::default() };
-    let whole = Place { page: area, free, ignores_keyboard: true, ..Place::default() };
-    // Lay out as `place` says, scroll to the field, and see where it is.
-    let field_in = |place: Place| {
-        lay_out(text, window, place);
-        let widget = window.typing_in()?;
-        window.scroll_to_show(widget.base(), widget.text_input()?.area);
-        lay_out(text, window, place);
-        let field = widget.text_input()?.area;
-        Some((field, window.shows_area(widget.base(), field, place.page)))
-    };
-    let height = if area == free { None } else { field_in(whole).map(|(field, _)| field.h) };
-    match (field_in(fitted), height) {
-        (Some((field, shows)), Some(height)) if !shows || field.h < height - 0.5 => {}
-        _ => return fitted,
-    }
-    let Some((field, _)) = field_in(whole) else {
-        return whole;
-    };
-    let below = field.y + field.h + FIELD_MARGIN - (free.y + free.h);
-    // Rather show its top than its bottom.
-    let place = Place { pan: below.min(field.y - area.y).max(0.0), ..whole };
-    lay_out(text, window, place);
-    place
-}
-
-/// How much of each edge of the window the system covers (status bar,
-/// camera cutout), in physical pixels.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct Insets {
-    pub(crate) left: f32,
-    pub(crate) top: f32,
-    pub(crate) right: f32,
-    pub(crate) bottom: f32,
-    /// How much the on-screen keyboard covers, from the bottom edge up.
-    pub(crate) keyboard: f32,
-}
-
-impl Insets {
-    fn now() -> Insets {
-        #[cfg(target_os = "android")]
-        return crate::platform::android::insets();
-        #[cfg(not(target_os = "android"))]
-        Insets::default()
-    }
-
-    /// `area` (logical pixels, `scale` physical ones each) without the
-    /// covered edges.
-    fn inside(&self, area: Rect, scale: f32) -> Rect {
-        let (l, t) = (self.left / scale, self.top / scale);
-        let (r, b) = (self.right / scale, self.bottom / scale);
-        Rect::new(
-            Point::new(area.x + l, area.y + t),
-            Size::new((area.w - l - r).max(0.0), (area.h - t - b).max(0.0)),
-        )
-    }
-
-    /// These, with the keyboard covering the bottom edge too.
-    fn with_keyboard(&self) -> Insets {
-        Insets { bottom: self.bottom.max(self.keyboard), ..*self }
-    }
+/// How much of the screen the system covers now.
+fn insets_now() -> Insets {
+    #[cfg(target_os = "android")]
+    return crate::platform::android::insets();
+    #[cfg(not(target_os = "android"))]
+    Insets::default()
 }
 
 struct Runtime {
@@ -627,24 +311,11 @@ impl Runtime {
         self.windows.insert(
             id,
             WinState {
-                window,
+                view: View::new(window),
                 os_decorations,
                 os,
                 output,
-                input: Input::default(),
                 modifiers: ModifiersState::empty(),
-                drag: None,
-                press_layer: None,
-                cursor: CursorIcon::Default,
-                chrome_pressed: None,
-                last_caption_click: None,
-                cursor_px: None,
-                touch: None,
-                fling: None,
-                under: Vec::new(),
-                insets: Insets::default(),
-                place: Place::default(),
-                show_field: false,
             },
         );
         id
@@ -704,9 +375,12 @@ impl Runtime {
     }
 
     fn open_queued(&mut self, el: &ActiveEventLoop) {
+        if simulator::active() {
+            return; // they open in the simulated device
+        }
         for w in take_queued() {
             match self.main_id.and_then(|id| self.windows.get_mut(&id)) {
-                Some(main) if ONE_WINDOW => main.push_page(w),
+                Some(main) if ONE_WINDOW => main.view.push_page(&*main.os, w),
                 _ => {
                     self.create_window(el, w);
                 }
@@ -736,11 +410,7 @@ impl Runtime {
             .windows
             .iter_mut()
             .filter_map(|(id, w)| {
-                let shown = w.window.clone();
-                let close = close_pages(&mut w.window, &mut w.under);
-                if !w.window.same(&shown) {
-                    w.forget_pointer();
-                }
+                let close = w.view.close_pages(&*w.os);
                 close.then_some(*id)
             })
             .collect();
@@ -753,10 +423,7 @@ impl Runtime {
     /// The UI scale may have changed: keep pointer positions in step with it.
     fn sync_scale(&mut self) {
         for w in self.windows.values_mut() {
-            if let Some((x, y)) = w.cursor_px {
-                let s = w.scale();
-                w.input.mouse = Some(Point::new(x / s, y / s));
-            }
+            w.view.sync_scale(&*w.os);
         }
     }
 
@@ -814,29 +481,20 @@ impl Runtime {
             }
         }
 
-        // A let-go swipe scrolls on, a bit further every frame.
-        if let Some(fling) = &mut win.fling {
-            let by = fling.step(Instant::now());
-            let moved = finger::along(fling.axis, || win.window.scroll(fling.at, by));
-            if moved && !fling.done() {
-                crate::ui::animation::request_frame();
-            } else {
-                win.fling = None;
-            }
-        }
+        win.view.step_fling();
 
-        if win.window.take_icon_changed() {
+        if win.view.window.take_icon_changed() {
             win.os
-                .set_window_icon(win.window.icon_ref().as_ref().and_then(to_os_icon));
+                .set_window_icon(win.view.window.icon_ref().as_ref().and_then(to_os_icon));
         }
 
         // Apply `set_decorations` / `set_resizable` calls to the OS window,
         // and theme changes to windows that follow the theme's decorations.
-        let system = win.window.decorations_now().is_system();
-        if win.window.take_chrome_changed() || system != win.os_decorations {
+        let system = win.view.window.decorations_now().is_system();
+        if win.view.window.take_chrome_changed() || system != win.os_decorations {
             win.os_decorations = system;
             win.os.set_decorations(system);
-            let resizable = win.window.is_resizable();
+            let resizable = win.view.window.is_resizable();
             win.os.set_resizable(resizable);
             if resizable {
                 // winit (Wayland) locks min = max = the current size when
@@ -845,74 +503,32 @@ impl Runtime {
                 win.os.set_min_inner_size(None::<LogicalSize<f64>>);
                 win.os.set_max_inner_size(None::<LogicalSize<f64>>);
             }
-            win.chrome_pressed = None;
+            win.view.chrome_pressed = None;
         }
 
         // Animations read the clock once per frame, so the record and
         // redraw passes below draw the same picture.
         crate::ui::animation::begin_frame(Instant::now());
         crate::ui::timer::run_frame_fns();
-        let scale = win.scale();
-        let logical = win.logical_size();
-        let maximized = win.os.is_maximized();
-        let decorations = win.window.decorations_now();
-        let insets = Insets::now();
-        if insets != win.insets {
-            win.insets = insets;
-            win.show_field = true;
-        }
-        let content = decorations.content_rect(logical, maximized);
-        let area = win.insets.inside(content, scale);
-        let free = win.insets.with_keyboard().inside(content, scale);
-
-        // Once in place, the field may be scrolled away from.
-        if std::mem::take(&mut win.show_field) {
-            win.place = lay_out_showing_field(&self.text, &win.window, area, free);
-        } else {
-            let page = if win.place.ignores_keyboard { area } else { free };
-            win.place = Place { page, free, ..win.place };
-            lay_out(&self.text, &win.window, win.place);
-        }
-        let root = win.window.content();
-        let layers = win.window.layers();
-        let overlays: [Box<dyn Widget>; 2] = [
-            win.window.toasts().clone_box(),
-            win.window.tooltip().clone_box(),
-        ];
-        // Only what gets the pointer should look hovered.
-        let owner = win.window.pointer_owner(win.input.mouse);
-        let input_for = |who: Option<usize>| {
-            let mut input = win.input;
-            if owner != who {
-                input.mouse = None;
-            }
-            input
-        };
+        let scale = Host::scale(&*win.os);
+        let logical = win.os.logical_size();
+        let maximized = OsWindow::is_maximized(&win.os);
+        let decorations = win.view.window.decorations_now();
+        win.view.lay_out(&self.text, decorations.content_rect(logical, maximized), insets_now(), scale);
 
         let (width, height) = (size.width as usize, size.height as usize);
-        let window = &win.window;
-        let (input, chrome_pressed) = (&win.input, win.chrome_pressed);
+        let view = &win.view;
         let paint = |canvas: &mut crate::render::canvas::Canvas| {
             canvas.clear(theme::current().background);
-            canvas.with_clip(area, |c| {
-                root.paint(c, &input_for(None));
-                for (i, (layer, _)) in layers.iter().enumerate() {
-                    layer.paint(c, &input_for(Some(i)));
-                }
-                for overlay in &overlays {
-                    overlay.paint(c, input);
-                }
-                // A dragged accordion item follows the pointer above all.
-                crate::ui::widgets::paint_drag_ghost(window, c);
-            });
+            view.paint(canvas);
             decorations.paint(
                 canvas,
-                window.title(),
+                view.window.title(),
                 logical,
                 maximized,
-                window.is_resizable(),
-                input.mouse,
-                chrome_pressed,
+                view.window.is_resizable(),
+                view.input.mouse,
+                view.chrome_pressed,
             );
         };
         match &mut win.output {
@@ -942,206 +558,24 @@ impl Runtime {
 }
 
 impl Runtime {
-    /// The left button was let go: finish a drag, or click.
-    fn release(&mut self, el: &ActiveEventLoop, id: WindowId) {
-        let Some(win) = self.windows.get_mut(&id) else {
-            return;
-        };
-        // A title bar button acts if released over the same button.
-        if let Some(button) = win.chrome_pressed.take() {
-            let over = win.input.mouse.map(|at| win.hit(at));
-            if over == Some(Hit::Button(button)) {
-                match button {
-                    ChromeButton::Minimize => win.os.set_minimized(true),
-                    ChromeButton::Maximize => win.toggle_maximized(),
-                    ChromeButton::Close => {
-                        self.close(el, id);
-                        return;
-                    }
-                }
-            }
-            win.os.request_redraw();
-            return;
-        }
-        // A finished drag is not also a click, unless the widget
-        // that started it says it never really started.
-        if let Some(drag) = win.drag.take() {
-            drop(drag);
-            let release = widget::take_drag_release();
-            let click = release.is_some_and(|f| f(win.input.mouse));
-            if !click {
-                win.input.pressed_at = None;
-                win.press_layer = None;
-                win.window.settle_focus();
-                win.os.request_redraw();
-                return;
-            }
-        }
-        let mut actions: Vec<Action> = Vec::new();
-        if let (Some(press), Some(release)) = (win.input.pressed_at.take(), win.input.mouse)
-        {
-            match win.press_layer.take() {
-                Some(layer) => layer.click(press, release, &mut actions),
-                None => win.window.content().click(press, release, &mut actions),
-            }
-        }
-        if actions.is_empty() {
-            win.window.settle_focus();
-            win.os.request_redraw();
-            return;
-        }
-        // The tree is no longer borrowed, so handlers may change it.
-        let window = win.window.clone();
-        for action in actions {
-            action();
-        }
-        window.settle_focus();
-        self.after_handlers(el);
-    }
-
-    /// Open the context menu of the widget under the pointer, if it has one.
-    /// Returns whether it did.
-    fn context_menu(&mut self, el: &ActiveEventLoop, id: WindowId) -> bool {
-        let Some(win) = self.windows.get_mut(&id) else {
-            return false;
-        };
-        // Right-click: open the context menu of the widget under
-        // the pointer, if it has one.
-        let Some(at) = win.input.mouse else {
-            return false;
-        };
-        if win.drag.is_some() || win.chrome_pressed.is_some() || win.hit(at) != Hit::Content {
-            return false;
-        }
-        win.window.hide_tooltip();
-        match win.window.context_at(at) {
-            Some(open) => {
-                let window = win.window.clone();
-                open(&window, at);
-                self.after_handlers(el);
-                true
-            }
-            None => {
-                win.os.request_redraw();
-                false
-            }
+    /// Do what is left to do after window `id` handled input.
+    fn after(&mut self, el: &ActiveEventLoop, id: WindowId, after: After) {
+        match after {
+            After::Nothing => {}
+            After::Handlers => self.after_handlers(el),
+            After::Close => self.close(el, id),
         }
     }
 
-    /// A finger touched the screen, moved or was lifted. Only the first
-    /// finger counts.
-    fn touch(&mut self, el: &ActiveEventLoop, id: WindowId, event: winit::event::Touch) {
-        let Some(win) = self.windows.get_mut(&id) else {
-            return;
-        };
+    /// Fingers held still long enough do something (see `View::hold`).
+    fn hold(&mut self, el: &ActiveEventLoop) {
         let now = Instant::now();
-        let px = (event.location.x as f32, event.location.y as f32);
-        let s = win.scale();
-        let at = Point::new(px.0 / s, px.1 / s);
-        if event.phase == TouchPhase::Started {
-            if win.touch.is_none() {
-                // A finger that stops the scrolling does nothing else.
-                let stopped = win.fling.take().is_some();
-                win.touch = Some(Touch::new(event.id, at, now, !stopped));
-                if !stopped {
-                    // Show what is under it as pressed. The press itself
-                    // waits until it turns out not to be a swipe.
-                    win.cursor_px = Some(px);
-                    win.input.mouse = Some(at);
-                    win.input.pressed_at = Some(at);
-                }
-                win.os.request_redraw();
-            }
-            return;
+        let mut ran = false;
+        for w in self.windows.values_mut() {
+            ran |= w.view.hold(&*w.os, now) == After::Handlers;
         }
-        let Some(touch) = win.touch.as_mut().filter(|t| t.id == event.id) else {
-            return;
-        };
-        match event.phase {
-            TouchPhase::Started => {}
-            TouchPhase::Moved => {
-                let start = touch.start;
-                match touch.moved(at, now) {
-                    Move::Nothing => {}
-                    Move::Swipe(axis, by) => win.swipe(axis, by, px),
-                    Move::Scroll(axis, by) => {
-                        if finger::along(axis, || win.window.scroll(start, by)) {
-                            win.os.request_redraw();
-                        }
-                    }
-                    Move::Drag => win.pointer_moved(px),
-                }
-            }
-            TouchPhase::Ended | TouchPhase::Cancelled => {
-                let (start, lift) = (touch.start, touch.lifted(now));
-                win.touch = None;
-                let cancelled = event.phase == TouchPhase::Cancelled;
-                match lift {
-                    Lift::Tap if !cancelled => {
-                        win.press_at(start);
-                        self.release(el, id);
-                        #[cfg(target_os = "android")]
-                        self.sync_keyboard(true);
-                    }
-                    Lift::Drop => self.release(el, id),
-                    Lift::Fling(axis, speed) if !cancelled => {
-                        win.fling = Some(Fling::new(start, axis, speed, now));
-                    }
-                    _ => {}
-                }
-                // No finger, no pointer: nothing stays hovered.
-                if let Some(win) = self.windows.get_mut(&id) {
-                    win.input.pressed_at = None;
-                    win.pointer_left();
-                }
-            }
-        }
-    }
-
-    /// Fingers held still long enough open the context menu of what is
-    /// under them, or else act as the mouse with its button held.
-    fn held_fingers(&mut self, el: &ActiveEventLoop) {
-        let now = Instant::now();
-        let held: Vec<(WindowId, Point)> = self
-            .windows
-            .iter()
-            .filter_map(|(id, w)| {
-                let touch = w.touch.as_ref()?;
-                (touch.hold_due()? <= now).then_some((*id, touch.start))
-            })
-            .collect();
-        for (id, at) in held {
-            let Some(win) = self.windows.get_mut(&id) else { continue };
-            if let Some(touch) = &mut win.touch {
-                touch.set_mode(Mode::Drag);
-            }
-            win.input.mouse = Some(at);
-            // Outside an open popup, holding just closes it, as a tap does.
-            let outside = win.window.top_layer().is_some_and(|(layer, _)| !layer.rect().contains(at));
-            let menu = !outside && self.context_menu(el, id);
-            let Some(win) = self.windows.get_mut(&id) else { continue };
-            if menu {
-                if let Some(touch) = &mut win.touch {
-                    touch.set_mode(Mode::Done);
-                }
-                win.input.pressed_at = None;
-                win.pointer_left();
-            } else {
-                win.press_at(at);
-            }
-        }
-    }
-
-    /// Keep the on-screen keyboard in step with the focused widget. `tapped`:
-    /// a tap just ended.
-    #[cfg(target_os = "android")]
-    fn sync_keyboard(&mut self, tapped: bool) {
-        let Some(win) = self.main_id.and_then(|id| self.windows.get_mut(&id)) else {
-            return;
-        };
-        if self.keyboard.sync(&win.window, tapped) {
-            win.show_field = true;
-            win.os.request_redraw();
+        if ran {
+            self.after_handlers(el);
         }
     }
 
@@ -1152,16 +586,26 @@ impl Runtime {
         let Some(win) = self.windows.get_mut(&id) else {
             return;
         };
-        if win.window.top_layer().is_some() {
-            win.window.dispatch_key(&Key::Escape);
-        } else if !win.under.is_empty() {
-            win.window.close();
+        if win.view.back() {
+            self.after_handlers(el);
         } else {
             crate::platform::android::move_to_back();
-            return;
         }
-        self.after_handlers(el);
     }
+
+    /// Keep the on-screen keyboard in step with the focused widget. `tapped`:
+    /// a tap just ended.
+    #[cfg(target_os = "android")]
+    fn sync_keyboard(&mut self, tapped: bool) {
+        let Some(win) = self.main_id.and_then(|id| self.windows.get_mut(&id)) else {
+            return;
+        };
+        if self.keyboard.sync(&win.view.window, tapped) {
+            win.view.show_field = true;
+            win.os.request_redraw();
+        }
+    }
+
 }
 
 impl ApplicationHandler for Runtime {
@@ -1200,8 +644,8 @@ impl ApplicationHandler for Runtime {
         self.unpresented.clear();
         for win in self.windows.values_mut() {
             win.output = Output::None;
-            win.touch = None;
-            win.fling = None;
+            win.view.touch = None;
+            win.view.fling = None;
         }
     }
 
@@ -1212,9 +656,9 @@ impl ApplicationHandler for Runtime {
             let Some(win) = self.main_id.and_then(|id| self.windows.get_mut(&id)) else {
                 return;
             };
-            win.window.hide_tooltip();
-            win.window.dispatch_key(&key);
-            win.show_field = true; // the caret moved
+            win.view.window.hide_tooltip();
+            win.view.window.dispatch_key(&key);
+            win.view.show_field = true; // the caret moved
             self.after_handlers(el);
             self.sync_keyboard(false);
         }
@@ -1227,13 +671,13 @@ impl ApplicationHandler for Runtime {
             self.switch_backend(el);
             self.apply_vsync();
             self.open_queued(el);
-            self.held_fingers(el);
+            self.hold(el);
             #[cfg(target_os = "android")]
             self.sync_keyboard(false);
             // The system bars or the keyboard came, went or moved.
             #[cfg(target_os = "android")]
             for w in self.windows.values() {
-                if w.insets != Insets::now() {
+                if w.view.insets != insets_now() {
                     w.os.request_redraw();
                 }
             }
@@ -1257,7 +701,7 @@ impl ApplicationHandler for Runtime {
             }
             false
         });
-        let held = self.windows.values().filter_map(|w| w.touch.as_ref()?.hold_due());
+        let held = self.windows.values().filter_map(|w| w.view.hold_due());
         let next = next.into_iter().chain(self.paced.values().copied()).chain(held).min();
         el.set_control_flow(match next {
             Some(at) => ControlFlow::WaitUntil(at),
@@ -1275,19 +719,22 @@ impl ApplicationHandler for Runtime {
                 win.os.request_redraw();
             }
             WindowEvent::CursorMoved { position, .. } => {
-                win.pointer_moved((position.x as f32, position.y as f32));
+                win.view.pointer_moved(&*win.os, (position.x as f32, position.y as f32));
             }
-            WindowEvent::CursorLeft { .. } => win.pointer_left(),
+            WindowEvent::CursorLeft { .. } => win.view.pointer_left(&*win.os),
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
                 button: MouseButton::Left,
                 ..
-            } => win.press(),
+            } => win.view.press(&*win.os),
             WindowEvent::MouseInput {
                 state: ElementState::Released,
                 button: MouseButton::Left,
                 ..
-            } => self.release(el, id),
+            } => {
+                let after = win.view.release(&*win.os);
+                self.after(el, id, after);
+            }
             WindowEvent::ModifiersChanged(modifiers) => {
                 let m = modifiers.state();
                 win.modifiers = m;
@@ -1322,8 +769,8 @@ impl ApplicationHandler for Runtime {
                 let Some(key) = to_key(&event, win.modifiers) else {
                     return;
                 };
-                win.window.hide_tooltip();
-                win.window.dispatch_key(&key);
+                win.view.window.hide_tooltip();
+                win.view.window.dispatch_key(&key);
                 self.after_handlers(el);
             }
             WindowEvent::MouseWheel { delta, .. } if win.modifiers.control_key() => {
@@ -1339,22 +786,22 @@ impl ApplicationHandler for Runtime {
                 self.after_handlers(el);
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                let Some(at) = win.input.mouse else {
+                let Some(at) = win.view.input.mouse else {
                     return;
                 };
                 let dy = match delta {
                     MouseScrollDelta::LineDelta(_, y) => y * WHEEL_STEP,
-                    MouseScrollDelta::PixelDelta(p) => p.y as f32 / win.scale(),
+                    MouseScrollDelta::PixelDelta(p) => p.y as f32 / Host::scale(&*win.os),
                 };
-                win.window.hide_tooltip();
-                if win.window.scroll(at, dy) {
+                win.view.window.hide_tooltip();
+                if win.view.window.scroll(at, dy) {
                     win.os.request_redraw();
                 }
             }
             WindowEvent::Focused(false) => {
-                win.window.hide_tooltip();
-                win.window.settle_focus();
-                if win.window.close_transient_layers() {
+                win.view.window.hide_tooltip();
+                win.view.window.settle_focus();
+                if win.view.window.close_transient_layers() {
                     win.os.request_redraw();
                 }
             }
@@ -1363,9 +810,21 @@ impl ApplicationHandler for Runtime {
                 button: MouseButton::Right,
                 ..
             } => {
-                self.context_menu(el, id);
+                if win.view.context_menu(&*win.os) {
+                    self.after_handlers(el);
+                }
             }
-            WindowEvent::Touch(touch) => self.touch(el, id, touch),
+            WindowEvent::Touch(touch) => {
+                let px = (touch.location.x as f32, touch.location.y as f32);
+                let after = win.view.touch(&*win.os, touch.id, touch.phase, px);
+                let tapped = win.view.take_tapped();
+                self.after(el, id, after);
+                #[cfg(target_os = "android")]
+                if tapped {
+                    self.sync_keyboard(true);
+                }
+                let _ = tapped;
+            }
             WindowEvent::RedrawRequested => self.redraw(id),
             _ => {}
         }
@@ -1476,28 +935,6 @@ fn to_key(event: &KeyEvent, modifiers: ModifiersState) -> Option<Key> {
     (!text.is_empty()).then_some(Key::Text(text))
 }
 
-fn icon(cursor: Cursor) -> CursorIcon {
-    match cursor {
-        Cursor::Arrow => CursorIcon::Default,
-        Cursor::Text => CursorIcon::Text,
-        Cursor::ResizeColumn => CursorIcon::ColResize,
-        Cursor::ResizeRow => CursorIcon::RowResize,
-    }
-}
-
-fn resize_icon(edge: Edge) -> CursorIcon {
-    match edge {
-        Edge::N => CursorIcon::NResize,
-        Edge::S => CursorIcon::SResize,
-        Edge::E => CursorIcon::EResize,
-        Edge::W => CursorIcon::WResize,
-        Edge::NE => CursorIcon::NeResize,
-        Edge::NW => CursorIcon::NwResize,
-        Edge::SE => CursorIcon::SeResize,
-        Edge::SW => CursorIcon::SwResize,
-    }
-}
-
 fn resize_direction(edge: Edge) -> ResizeDirection {
     match edge {
         Edge::N => ResizeDirection::North,
@@ -1508,106 +945,5 @@ fn resize_direction(edge: Edge) -> ResizeDirection {
         Edge::NW => ResizeDirection::NorthWest,
         Edge::SE => ResizeDirection::SouthEast,
         Edge::SW => ResizeDirection::SouthWest,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::ui::container::Container;
-    use crate::ui::widget::Sizing;
-    use crate::ui::widgets::{ScrollView, Stack, TextBox};
-
-    #[test]
-    fn closing_a_page_shows_the_one_below() {
-        let (main, second, third) = (Window::new("main"), Window::new("2"), Window::new("3"));
-        let mut under = vec![main.clone(), second.clone()];
-        let mut top = third.clone();
-        assert!(!close_pages(&mut top, &mut under));
-        assert!(top.same(&third), "nothing asked to close");
-
-        // One in the middle and the top one at once.
-        second.close();
-        third.close();
-        assert!(!close_pages(&mut top, &mut under));
-        assert!(top.same(&main) && under.is_empty());
-
-        main.close();
-        assert!(close_pages(&mut top, &mut under), "the main one quits");
-    }
-
-    #[test]
-    fn closing_the_main_page_quits_from_under_others() {
-        let main = Window::new("main");
-        let mut under = vec![main.clone()];
-        main.close();
-        assert!(close_pages(&mut Window::new("2"), &mut under));
-    }
-
-    /// A page 400 x 800 of which a keyboard leaves the upper half, with
-    /// `field` focused.
-    fn with_keyboard(content: &dyn Widget, field: &dyn Widget) -> (Window, Place) {
-        let text = Text::from_bytes(include_bytes!("../../tests/fonts/DejaVuSans.ttf").to_vec()).unwrap();
-        let window = Window::new("test");
-        window.add(content);
-        let area = Rect::new(Point::ZERO, Size::new(400.0, 800.0));
-        let free = Rect::new(Point::ZERO, Size::new(400.0, 400.0));
-        lay_out(&text, &window, Place { page: area, free: area, ..Place::default() });
-        field.focus();
-        let place = lay_out_showing_field(&text, &window, area, free);
-        (window, place)
-    }
-
-    #[test]
-    fn a_page_that_fits_shrinks_for_the_keyboard() {
-        let (page, field) = (Stack::vertical(), TextBox::new());
-        let rest = ScrollView::new(&Stack::vertical());
-        page.add(&field);
-        page.add(&rest);
-        let (_, place) = with_keyboard(&page, &field);
-        assert!(!place.ignores_keyboard);
-        assert!(rest.rect().y + rest.rect().h <= 400.0, "{:?}", rest.rect());
-    }
-
-    #[test]
-    fn a_page_that_does_not_fit_moves_up() {
-        let page = Stack::vertical().spacing(0.0);
-        let (above, field) = (Stack::vertical().height(Sizing::Fixed(600.0)), TextBox::new());
-        page.add(&above);
-        page.add(&field);
-        let (_, place) = with_keyboard(&page, &field);
-        assert!(place.ignores_keyboard && place.pan > 0.0);
-        let r = field.rect();
-        assert!(r.y >= 0.0 && r.y + r.h + FIELD_MARGIN <= 400.5, "{r:?}");
-        // Already above the keyboard: stays where it is.
-        let page = Stack::vertical().spacing(0.0);
-        let (field, below) = (TextBox::new(), Stack::vertical().height(Sizing::Fixed(600.0)));
-        page.add(&field);
-        page.add(&below);
-        let (_, place) = with_keyboard(&page, &field);
-        assert_eq!(place.pan, 0.0);
-    }
-
-    #[test]
-    fn a_scrolled_page_scrolls_to_the_field() {
-        let list = Stack::vertical();
-        let fields: Vec<TextBox> = (0..30).map(|_| TextBox::new()).collect();
-        fields.iter().for_each(|f| list.add(f));
-        let view = ScrollView::new(&list);
-        let (_, place) = with_keyboard(&view, &fields[15]);
-        assert!(!place.ignores_keyboard, "scrolling was enough");
-        let r = fields[15].rect();
-        assert!(r.y >= 0.0 && r.y + r.h <= 400.5, "{r:?}");
-        assert!(view.offset().y > 0.0);
-    }
-
-    #[test]
-    fn insets_shrink_the_content() {
-        let insets = Insets { left: 0.0, top: 100.0, right: 20.0, bottom: 50.0, keyboard: 0.0 };
-        let area = insets.inside(Rect::new(Point::ZERO, Size::new(400.0, 800.0)), 2.0);
-        assert_eq!((area.x, area.y, area.w, area.h), (0.0, 50.0, 390.0, 725.0));
-        // More covered than there is: empty, not negative.
-        let area = insets.inside(Rect::new(Point::ZERO, Size::new(5.0, 5.0)), 1.0);
-        assert_eq!((area.w, area.h), (0.0, 0.0));
     }
 }

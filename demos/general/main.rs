@@ -39,7 +39,7 @@ pub fn start(open: Option<&str>) -> Result<(), Box<dyn std::error::Error>> {
 
 /// Build the demo's main window with all its content, showing the
 /// example called `open` (any case), if any.
-fn main_window(open: Option<&str>) -> Window {
+pub fn main_window(open: Option<&str>) -> Window {
     let window = Window::new("limitless-ui")
         .decorations(Decorations::Custom(TitleBar::new()))
         .icon(app_icon());

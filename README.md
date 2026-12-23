@@ -57,6 +57,26 @@ What differs on a phone:
 - After the CPU has drawn into the window, Android keeps the GPU out of it until the app has been in the background once.
 - On devices where wgpu's OpenGL can't do sRGB (the emulator), it draws in 16-bit color. Vulkan is not affected.
 
+### Without a phone: the device preview
+
+```sh
+cargo run -p limitless-device-preview --example demo              # the demo on a phone, on your desktop
+cargo run -p limitless-device-preview --example demo -- ipad-mini # on another device, or a size: 600x900
+```
+
+`packages/device-preview` shows an app on simulated phones, foldables, tablets and computer screens: with their size, system bars and
+camera cutout, an on-screen keyboard, Back, rotation, themes and UI scale. The mouse acts as a finger. It is the same app and the same
+input code as on a device, not an emulator, so it needs no Android SDK and starts at once. In your own app, call its `run` in place of
+`limitless_ui::run`; the app then opens on a device when `LIMITLESS_UI_DEVICE` names one, and as always otherwise:
+
+```rust
+limitless_device_preview::run(window, &[Backend::Vulkan, Backend::Gl, Backend::Cpu]) // LIMITLESS_UI_DEVICE=pixel-9 cargo run
+```
+
+It shows layout and touch. It can't show what only the real system has: its keyboard's suggestions, its fonts, graphics drivers, speed, or
+going to the background. How much the system bars cover is approximate. Every window the app opens is a page on the device, also on the
+computer screens.
+
 Touch works on any touchscreen, not just on Android: tap to click, swipe to scroll (it keeps going when let go), swipe sideways to drag a
 slider, hold for the context menu, or hold and then move to drag or select text.
 
@@ -242,6 +262,8 @@ makes a worktree off `origin/develop` next to this checkout.
 - [x] GPU renderer (wgpu: Vulkan, Metal, DX12, OpenGL) behind the same `Canvas` API, picked in `run` (see Rendering)
 - [x] Touch, and Android (see Android)
 - [x] On-screen keyboard on Android
+- [x] Device preview: the app on simulated phones and tablets
+- [ ] Device preview: several devices side by side, and screenshots of all of them
 - [ ] iOS
 - [ ] Shaping (HarfBuzz/rustybuzz) for complex scripts
 - [ ] Accessibility tree (AccessKit)

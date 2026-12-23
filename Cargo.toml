@@ -5,7 +5,7 @@ edition = "2021"
 description = "A GUI toolkit that draws every pixel itself."
 license-file = "LICENSE.md"
 
-# Themes and icon sets ship as separate packages in packages/.
+# Themes, icon sets and the device preview ship as separate packages in packages/.
 [workspace]
 members = [".", "packages/*", "demos/android"]
 

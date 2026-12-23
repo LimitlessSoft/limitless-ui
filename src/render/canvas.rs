@@ -341,6 +341,16 @@ impl<'a> Canvas<'a> {
         self.clip = old;
     }
 
+    /// Run `draw` with everything it draws `factor` times larger, measured
+    /// from the canvas's top-left corner: a point at (x, y) lands where
+    /// (x * factor, y * factor) is outside. Text and shapes stay sharp.
+    pub fn with_scale(&mut self, factor: f32, draw: impl FnOnce(&mut Self)) {
+        let old = self.scale;
+        self.scale = old * factor;
+        draw(self);
+        self.scale = old;
+    }
+
     /// Run `draw` with everything it draws faded by `opacity` (0..=1),
     /// on top of any fade already active.
     pub fn with_opacity(&mut self, opacity: f32, draw: impl FnOnce(&mut Self)) {
