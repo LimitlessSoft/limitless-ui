@@ -49,7 +49,11 @@ What differs on a phone:
 
 - The window fills the screen, minus the status bar, navigation bar and camera cutout. It has no title bar, whatever its `Decorations`.
 - `show(window)` opens a page over the current one. Back closes an open menu, popup or dialog, then the page, then puts the app in the background.
-- Not there yet: the on-screen keyboard (a hardware keyboard works), the system clipboard, pinch to zoom.
+- The on-screen keyboard opens while a text field has focus, with suggestions, correction and swipe typing, and shows the keys that fit: numbers
+  for a `NumberBox`, nothing corrected in passwords and code. The page is fitted into what the keyboard leaves free; if the field doesn't fit,
+  the page moves up instead. A widget of your own gets the keyboard by returning its text from `Widget::text_input` and handling
+  `Key::Text`, `Key::Backspace` and `Key::Edit`.
+- Not there yet: the system clipboard, pinch to zoom, emoji (they are typed, but drawn as a box).
 - After the CPU has drawn into the window, Android keeps the GPU out of it until the app has been in the background once.
 - On devices where wgpu's OpenGL can't do sRGB (the emulator), it draws in 16-bit color. Vulkan is not affected.
 
@@ -235,7 +239,7 @@ makes a worktree off `origin/develop` next to this checkout.
 - [x] Dirty-region redraw (only changed 32x32 tiles are repainted; `LIMITLESS_UI_FULL_REDRAW=1` turns it off)
 - [x] GPU renderer (wgpu: Vulkan, Metal, DX12, OpenGL) behind the same `Canvas` API, picked in `run` (see Rendering)
 - [x] Touch, and Android (see Android)
-- [ ] On-screen keyboard and text input on Android
+- [x] On-screen keyboard on Android
 - [ ] iOS
 - [ ] Shaping (HarfBuzz/rustybuzz) for complex scripts
 - [ ] Accessibility tree (AccessKit)

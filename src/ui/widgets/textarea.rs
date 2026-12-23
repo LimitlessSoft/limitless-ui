@@ -1,11 +1,11 @@
 use std::ops::Range;
 use std::rc::Rc;
 
-use crate::base::geometry::{Point, Size};
+use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
 use crate::ui::syntax::Syntax;
-use crate::ui::widget::{self, Action, Constraints, Cursor, DragFn, Input, Key, Widget, WidgetBase};
+use crate::ui::widget::{self, Action, Constraints, Cursor, DragFn, Input, Key, TextInput, Widget, WidgetBase};
 use crate::ui::widgets::editor::Editor;
 
 /// A multi-line text input. Long lines scroll sideways, or with
@@ -378,6 +378,15 @@ impl Widget for TextArea {
 
     fn key(&self, key: &Key) -> bool {
         self.0.key(key)
+    }
+
+    fn text_input(&self) -> Option<TextInput> {
+        self.0.text_input()
+    }
+
+    /// All that is ever asked for is the caret.
+    fn scroll_to_show(&self, _area: Rect) {
+        self.0.show_caret();
     }
 
     fn focusable(&self) -> bool {

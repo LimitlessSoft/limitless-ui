@@ -8,7 +8,7 @@ use crate::render::text::Text;
 use crate::ui::icons::Icon;
 use crate::ui::finger;
 use crate::ui::theme;
-use crate::ui::widget::{Action, Constraints, Cursor, Input, Key, Widget, WidgetBase};
+use crate::ui::widget::{Action, Constraints, Cursor, Input, Key, TextInput, Widget, WidgetBase};
 use crate::ui::widgets::editor::Editor;
 use crate::ui::widgets::Axis;
 
@@ -560,6 +560,10 @@ impl Widget for AutoComplete {
             _ => return self.0.editor.key(key),
         }
         true
+    }
+
+    fn text_input(&self) -> Option<TextInput> {
+        self.0.editor.text_input()
     }
 
     fn blur(&self) {

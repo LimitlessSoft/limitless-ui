@@ -7,7 +7,7 @@ use crate::render::text::Text;
 use crate::ui::modifiers;
 use crate::ui::finger;
 use crate::ui::theme;
-use crate::ui::widget::{Action, Align, Constraints, Cursor, Input, Key, Widget, WidgetBase};
+use crate::ui::widget::{Action, Align, Constraints, Cursor, Input, Key, TextEdit, TextInput, TextKind, Widget, WidgetBase};
 use crate::ui::widgets::editor::Editor;
 
 /// Width of the up/down button column.
@@ -257,6 +257,22 @@ impl NumberBox {
         }
     }
 
+    /// `s` without the characters no number has.
+    fn numeric(&self, s: &str) -> String {
+        let hex = self.0.hex.get();
+        s.chars()
+            .filter(|c| {
+                c.is_ascii_digit()
+                    || matches!(c, '-' | '+')
+                    || if hex {
+                        c.is_ascii_hexdigit() || matches!(c, 'x' | 'X')
+                    } else {
+                        matches!(c, '.' | ',' | 'e' | 'E')
+                    }
+            })
+            .collect()
+    }
+
     /// Digits after the point actually used (none in hex).
     fn places(&self) -> usize {
         if self.0.hex.get() { 0 } else { self.0.decimals.get() }
@@ -437,26 +453,23 @@ impl Widget for NumberBox {
             // Undo typing; with nothing to undo, leave Escape to the window.
             Key::Escape if self.text() != self.format(self.get()) => self.show_value(),
             Key::Text(s) => {
-                let hex = self.0.hex.get();
-                let s: String = s
-                    .chars()
-                    .filter(|c| {
-                        c.is_ascii_digit()
-                            || matches!(c, '-' | '+')
-                            || if hex {
-                                c.is_ascii_hexdigit() || matches!(c, 'x' | 'X')
-                            } else {
-                                matches!(c, '.' | ',' | 'e' | 'E')
-                            }
-                    })
-                    .collect();
+                let s = self.numeric(s);
                 if !s.is_empty() {
                     self.0.editor.key(&Key::Text(s));
                 }
             }
+            Key::Edit(edit) => {
+                self.0.editor.key(&Key::Edit(TextEdit { text: self.numeric(&edit.text), ..edit.clone() }));
+            }
             other => return self.0.editor.key(other),
         }
         true
+    }
+
+    fn text_input(&self) -> Option<TextInput> {
+        // Keyboards for numbers have no A to F.
+        let kind = if self.0.hex.get() { TextKind::Code } else { TextKind::Number };
+        Some(TextInput { kind, ..self.0.editor.text_input()? })
     }
 
     fn blur(&self) {

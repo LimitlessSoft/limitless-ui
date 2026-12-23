@@ -1,4 +1,5 @@
 use std::cell::{Cell, RefCell};
+use std::ops::Range;
 use std::rc::{Rc, Weak};
 
 use crate::base::geometry::{Point, Rect, Size};
@@ -117,6 +118,58 @@ pub enum Key {
     Undo,
     /// Ctrl+Y or Ctrl+Shift+Z (Command+Shift+Z on macOS).
     Redo,
+    /// An on-screen keyboard changed the text in a way no other key does,
+    /// e.g. corrected a word. Only sent to widgets with a `text_input`.
+    Edit(TextEdit),
+}
+
+/// Replaces a part of a widget's text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TextEdit {
+    /// The bytes to replace.
+    pub range: Range<usize>,
+    /// What to put there.
+    pub text: String,
+    /// The bytes selected afterwards; empty for just the caret.
+    pub selection: Range<usize>,
+}
+
+impl TextEdit {
+    /// Make the change in `text`. For widgets whose caret is always at the
+    /// end, which don't need `selection`.
+    pub(crate) fn apply_to(&self, text: &mut String) {
+        if text.get(self.range.clone()).is_some() {
+            text.replace_range(self.range.clone(), &self.text);
+        }
+    }
+}
+
+/// What is typed into a widget: decides the keys an on-screen keyboard
+/// shows and whether it corrects words.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TextKind {
+    /// One line of text.
+    #[default]
+    Line,
+    /// Many lines of text.
+    Lines,
+    /// Code: many lines, taken as typed.
+    Code,
+    Number,
+    /// Not shown and not remembered.
+    Password,
+}
+
+/// The text of a widget one can type into, for on-screen keyboards.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TextInput {
+    pub kind: TextKind,
+    pub text: String,
+    /// The selected bytes; empty at the caret when there are none.
+    pub selection: Range<usize>,
+    /// What to keep in view while typing: the field, or the caret's line in
+    /// a tall one. In window coordinates.
+    pub area: Rect,
 }
 
 /// Follows the pointer during a drag: called with its position on every
@@ -309,6 +362,16 @@ pub trait Widget: WidgetClone {
     fn key(&self, _key: &Key) -> bool {
         false
     }
+
+    /// What can be typed into this widget right now. While a widget that
+    /// returns `Some` has focus, phones show their keyboard.
+    fn text_input(&self) -> Option<TextInput> {
+        None
+    }
+
+    /// Scroll, if this widget can, so that `area` inside it shows (in window
+    /// coordinates).
+    fn scroll_to_show(&self, _area: Rect) {}
 
     /// Focus moved away from this widget (to another one, or to none).
     fn blur(&self) {}

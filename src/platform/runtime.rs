@@ -16,6 +16,8 @@ use winit::keyboard::{Key as OsKey, ModifiersState, NamedKey};
 use winit::window::{CursorIcon, ResizeDirection, Window as OsWindow, WindowId};
 
 use crate::base::geometry::{Point, Rect, Size};
+#[cfg(target_os = "android")]
+use crate::platform::android::keyboard::Keyboard;
 use crate::platform::backend::{self, Backend};
 use crate::platform::touch::{Fling, Lift, Mode, Move, Touch};
 use crate::render::frame::{Frame, PxRect};
@@ -34,7 +36,9 @@ pub(crate) fn run(main: Window, backends: &[Backend]) -> Result<(), Box<dyn Erro
     let event_loop = {
         use winit::platform::android::EventLoopBuilderExtAndroid;
         let app = crate::platform::android::app().ok_or("call limitless_ui::android::init(app) before run")?;
-        EventLoop::builder().with_android_app(app).build()?
+        let event_loop = EventLoop::builder().with_android_app(app).build()?;
+        Keyboard::wake_with(event_loop.create_proxy());
+        event_loop
     };
     event_loop.set_control_flow(ControlFlow::Wait);
     let mut rt = Runtime {
@@ -50,6 +54,8 @@ pub(crate) fn run(main: Window, backends: &[Backend]) -> Result<(), Box<dyn Erro
         #[cfg(feature = "gpu")]
         unpresented: HashMap::new(),
         suspended: false,
+        #[cfg(target_os = "android")]
+        keyboard: Keyboard::default(),
     };
     event_loop.run_app(&mut rt)?;
     // The process outlives the app's window, but winit allows one event
@@ -94,6 +100,10 @@ struct WinState {
     under: Vec<Window>,
     /// The covered edges the last frame was drawn for.
     insets: Insets,
+    /// Where the last frame's contents went.
+    place: Place,
+    /// Bring what is typed into back into view with the next frame.
+    show_field: bool,
 }
 
 /// How a window is drawn.
@@ -393,6 +403,76 @@ fn close_pages(window: &mut Window, under: &mut Vec<Window>) -> bool {
     false
 }
 
+/// Space kept between what is typed into and the keyboard.
+const FIELD_MARGIN: f32 = 8.0;
+
+/// Where a window's contents go.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Place {
+    /// For the page, or the dialog open over it.
+    page: Rect,
+    /// How far the page (or dialog) is moved up from there.
+    pan: f32,
+    /// What the on-screen keyboard leaves free, for everything else.
+    free: Rect,
+    /// The page ignores the keyboard, instead of being fitted into `free`.
+    ignores_keyboard: bool,
+}
+
+/// Lay out everything in `window`.
+fn lay_out(text: &Text, window: &Window, place: Place) {
+    window.begin_layout();
+    let page_at = Point::new(place.page.x, place.page.y - place.pan);
+    let page_size = Size::new(place.page.w, place.page.h);
+    let free = Constraints::loose(Size::new(place.free.w, place.free.h));
+    let layers = window.layers();
+    let dialog = layers.iter().rposition(|(_, kind)| *kind == Layer::Modal);
+    let origin = if dialog.is_none() { page_at } else { place.page.origin() };
+    window.content().layout(text, origin, Constraints::tight(page_size));
+    // Popups, menus and dialogs, bottom to top, then toasts and the
+    // tooltip. They get all the room there is and place themselves.
+    for (i, (layer, _)) in layers.iter().enumerate() {
+        if dialog == Some(i) {
+            layer.layout(text, page_at, Constraints::loose(page_size));
+        } else {
+            layer.layout(text, place.free.origin(), free);
+        }
+    }
+    window.toasts().layout(text, place.free.origin(), free);
+    window.tooltip().layout(text, place.free.origin(), free);
+}
+
+/// Lay out `window` so that what is typed into shows. `area` is all the
+/// room, `free` what the keyboard leaves of it. The page is fitted into
+/// `free`; where that squeezes the field out, it keeps its size and moves up
+/// instead. Returns what it settled on.
+fn lay_out_showing_field(text: &Text, window: &Window, area: Rect, free: Rect) -> Place {
+    let fitted = Place { page: free, free, ..Place::default() };
+    let whole = Place { page: area, free, ignores_keyboard: true, ..Place::default() };
+    // Lay out as `place` says, scroll to the field, and see where it is.
+    let field_in = |place: Place| {
+        lay_out(text, window, place);
+        let widget = window.typing_in()?;
+        window.scroll_to_show(widget.base(), widget.text_input()?.area);
+        lay_out(text, window, place);
+        let field = widget.text_input()?.area;
+        Some((field, window.shows_area(widget.base(), field, place.page)))
+    };
+    let height = if area == free { None } else { field_in(whole).map(|(field, _)| field.h) };
+    match (field_in(fitted), height) {
+        (Some((field, shows)), Some(height)) if !shows || field.h < height - 0.5 => {}
+        _ => return fitted,
+    }
+    let Some((field, _)) = field_in(whole) else {
+        return whole;
+    };
+    let below = field.y + field.h + FIELD_MARGIN - (free.y + free.h);
+    // Rather show its top than its bottom.
+    let place = Place { pan: below.min(field.y - area.y).max(0.0), ..whole };
+    lay_out(text, window, place);
+    place
+}
+
 /// How much of each edge of the window the system covers (status bar,
 /// camera cutout), in physical pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -401,6 +481,8 @@ pub(crate) struct Insets {
     pub(crate) top: f32,
     pub(crate) right: f32,
     pub(crate) bottom: f32,
+    /// How much the on-screen keyboard covers, from the bottom edge up.
+    pub(crate) keyboard: f32,
 }
 
 impl Insets {
@@ -420,6 +502,11 @@ impl Insets {
             Point::new(area.x + l, area.y + t),
             Size::new((area.w - l - r).max(0.0), (area.h - t - b).max(0.0)),
         )
+    }
+
+    /// These, with the keyboard covering the bottom edge too.
+    fn with_keyboard(&self) -> Insets {
+        Insets { bottom: self.bottom.max(self.keyboard), ..*self }
     }
 }
 
@@ -444,6 +531,8 @@ struct Runtime {
     unpresented: HashMap<WindowId, Instant>,
     /// In the background, with no surfaces to draw into (Android).
     suspended: bool,
+    #[cfg(target_os = "android")]
+    keyboard: Keyboard,
 }
 
 impl Runtime {
@@ -554,6 +643,8 @@ impl Runtime {
                 fling: None,
                 under: Vec::new(),
                 insets: Insets::default(),
+                place: Place::default(),
+                show_field: false,
             },
         );
         id
@@ -765,30 +856,29 @@ impl Runtime {
         let logical = win.logical_size();
         let maximized = win.os.is_maximized();
         let decorations = win.window.decorations_now();
-        win.insets = Insets::now();
-        let area = win.insets.inside(decorations.content_rect(logical, maximized), scale);
-
-        win.window.begin_layout();
-        let root = win.window.content();
-        root.layout(
-            &self.text,
-            area.origin(),
-            Constraints::tight(Size::new(area.w, area.h)),
-        );
-        // Popups, menus and dialogs, bottom to top, then toasts and the
-        // tooltip. They get the whole content area and place themselves.
-        let loose = Constraints::loose(Size::new(area.w, area.h));
-        let layers = win.window.layers();
-        for (layer, _) in &layers {
-            layer.layout(&self.text, area.origin(), loose);
+        let insets = Insets::now();
+        if insets != win.insets {
+            win.insets = insets;
+            win.show_field = true;
         }
+        let content = decorations.content_rect(logical, maximized);
+        let area = win.insets.inside(content, scale);
+        let free = win.insets.with_keyboard().inside(content, scale);
+
+        // Once in place, the field may be scrolled away from.
+        if std::mem::take(&mut win.show_field) {
+            win.place = lay_out_showing_field(&self.text, &win.window, area, free);
+        } else {
+            let page = if win.place.ignores_keyboard { area } else { free };
+            win.place = Place { page, free, ..win.place };
+            lay_out(&self.text, &win.window, win.place);
+        }
+        let root = win.window.content();
+        let layers = win.window.layers();
         let overlays: [Box<dyn Widget>; 2] = [
             win.window.toasts().clone_box(),
             win.window.tooltip().clone_box(),
         ];
-        for overlay in &overlays {
-            overlay.layout(&self.text, area.origin(), loose);
-        }
         // Only what gets the pointer should look hovered.
         let owner = win.window.pointer_owner(win.input.mouse);
         let input_for = |who: Option<usize>| {
@@ -990,6 +1080,8 @@ impl Runtime {
                     Lift::Tap if !cancelled => {
                         win.press_at(start);
                         self.release(el, id);
+                        #[cfg(target_os = "android")]
+                        self.sync_keyboard(true);
                     }
                     Lift::Drop => self.release(el, id),
                     Lift::Fling(axis, speed) if !cancelled => {
@@ -1037,6 +1129,19 @@ impl Runtime {
             } else {
                 win.press_at(at);
             }
+        }
+    }
+
+    /// Keep the on-screen keyboard in step with the focused widget. `tapped`:
+    /// a tap just ended.
+    #[cfg(target_os = "android")]
+    fn sync_keyboard(&mut self, tapped: bool) {
+        let Some(win) = self.main_id.and_then(|id| self.windows.get_mut(&id)) else {
+            return;
+        };
+        if self.keyboard.sync(&win.window, tapped) {
+            win.show_field = true;
+            win.os.request_redraw();
         }
     }
 
@@ -1100,6 +1205,21 @@ impl ApplicationHandler for Runtime {
         }
     }
 
+    /// The on-screen keyboard did something.
+    #[cfg(target_os = "android")]
+    fn user_event(&mut self, el: &ActiveEventLoop, _: ()) {
+        while let Some(key) = self.keyboard.next_key() {
+            let Some(win) = self.main_id.and_then(|id| self.windows.get_mut(&id)) else {
+                return;
+            };
+            win.window.hide_tooltip();
+            win.window.dispatch_key(&key);
+            win.show_field = true; // the caret moved
+            self.after_handlers(el);
+            self.sync_keyboard(false);
+        }
+    }
+
     /// Pick up windows passed to the free `show()` while running.
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         if self.main_id.is_some() && !el.exiting() {
@@ -1108,7 +1228,9 @@ impl ApplicationHandler for Runtime {
             self.apply_vsync();
             self.open_queued(el);
             self.held_fingers(el);
-            // The system bars came, went or moved.
+            #[cfg(target_os = "android")]
+            self.sync_keyboard(false);
+            // The system bars or the keyboard came, went or moved.
             #[cfg(target_os = "android")]
             for w in self.windows.values() {
                 if w.insets != Insets::now() {
@@ -1392,6 +1514,9 @@ fn resize_direction(edge: Edge) -> ResizeDirection {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::container::Container;
+    use crate::ui::widget::Sizing;
+    use crate::ui::widgets::{ScrollView, Stack, TextBox};
 
     #[test]
     fn closing_a_page_shows_the_one_below() {
@@ -1419,9 +1544,66 @@ mod tests {
         assert!(close_pages(&mut Window::new("2"), &mut under));
     }
 
+    /// A page 400 x 800 of which a keyboard leaves the upper half, with
+    /// `field` focused.
+    fn with_keyboard(content: &dyn Widget, field: &dyn Widget) -> (Window, Place) {
+        let text = Text::from_bytes(include_bytes!("../../tests/fonts/DejaVuSans.ttf").to_vec()).unwrap();
+        let window = Window::new("test");
+        window.add(content);
+        let area = Rect::new(Point::ZERO, Size::new(400.0, 800.0));
+        let free = Rect::new(Point::ZERO, Size::new(400.0, 400.0));
+        lay_out(&text, &window, Place { page: area, free: area, ..Place::default() });
+        field.focus();
+        let place = lay_out_showing_field(&text, &window, area, free);
+        (window, place)
+    }
+
+    #[test]
+    fn a_page_that_fits_shrinks_for_the_keyboard() {
+        let (page, field) = (Stack::vertical(), TextBox::new());
+        let rest = ScrollView::new(&Stack::vertical());
+        page.add(&field);
+        page.add(&rest);
+        let (_, place) = with_keyboard(&page, &field);
+        assert!(!place.ignores_keyboard);
+        assert!(rest.rect().y + rest.rect().h <= 400.0, "{:?}", rest.rect());
+    }
+
+    #[test]
+    fn a_page_that_does_not_fit_moves_up() {
+        let page = Stack::vertical().spacing(0.0);
+        let (above, field) = (Stack::vertical().height(Sizing::Fixed(600.0)), TextBox::new());
+        page.add(&above);
+        page.add(&field);
+        let (_, place) = with_keyboard(&page, &field);
+        assert!(place.ignores_keyboard && place.pan > 0.0);
+        let r = field.rect();
+        assert!(r.y >= 0.0 && r.y + r.h + FIELD_MARGIN <= 400.5, "{r:?}");
+        // Already above the keyboard: stays where it is.
+        let page = Stack::vertical().spacing(0.0);
+        let (field, below) = (TextBox::new(), Stack::vertical().height(Sizing::Fixed(600.0)));
+        page.add(&field);
+        page.add(&below);
+        let (_, place) = with_keyboard(&page, &field);
+        assert_eq!(place.pan, 0.0);
+    }
+
+    #[test]
+    fn a_scrolled_page_scrolls_to_the_field() {
+        let list = Stack::vertical();
+        let fields: Vec<TextBox> = (0..30).map(|_| TextBox::new()).collect();
+        fields.iter().for_each(|f| list.add(f));
+        let view = ScrollView::new(&list);
+        let (_, place) = with_keyboard(&view, &fields[15]);
+        assert!(!place.ignores_keyboard, "scrolling was enough");
+        let r = fields[15].rect();
+        assert!(r.y >= 0.0 && r.y + r.h <= 400.5, "{r:?}");
+        assert!(view.offset().y > 0.0);
+    }
+
     #[test]
     fn insets_shrink_the_content() {
-        let insets = Insets { left: 0.0, top: 100.0, right: 20.0, bottom: 50.0 };
+        let insets = Insets { left: 0.0, top: 100.0, right: 20.0, bottom: 50.0, keyboard: 0.0 };
         let area = insets.inside(Rect::new(Point::ZERO, Size::new(400.0, 800.0)), 2.0);
         assert_eq!((area.x, area.y, area.w, area.h), (0.0, 50.0, 390.0, 725.0));
         // More covered than there is: empty, not negative.
