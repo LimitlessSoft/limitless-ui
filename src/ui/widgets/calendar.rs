@@ -11,6 +11,7 @@ use crate::render::canvas::Canvas;
 use crate::render::text::Text;
 use crate::ui::icons::{self, Icon};
 use crate::ui::modifiers;
+use crate::ui::finger;
 use crate::ui::theme::{self, Theme};
 use crate::ui::widget::{Action, Constraints, Input, Key, Widget, WidgetBase};
 use super::checkbox::faded;
@@ -1816,7 +1817,8 @@ impl Widget for Calendar {
     }
 
     fn scroll(&self, at: Point, delta: f32) -> bool {
-        if !self.rect().contains(at) || delta == 0.0 {
+        // Months are for the wheel; a finger is scrolling the page.
+        if finger::swiping() || !self.rect().contains(at) || delta == 0.0 {
             return false;
         }
         // Wheel up: the month before, like scrolling back in time.

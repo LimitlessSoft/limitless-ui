@@ -456,7 +456,8 @@ impl Widget for Label {
     }
 
     fn drag_start(&self, at: Point) -> Option<DragFn> {
-        if !self.0.selectable.get() || !self.rect().contains(at) {
+        // A swipe scrolls; holding still first selects.
+        if !self.0.selectable.get() || !self.rect().contains(at) || crate::ui::finger::swiping() {
             return None;
         }
         let moved = Rc::new(Cell::new(false));

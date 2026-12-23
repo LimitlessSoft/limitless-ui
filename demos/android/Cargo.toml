@@ -1,0 +1,17 @@
+[package]
+name = "limitless-ui-demo-android"
+version = "0.1.0"
+edition = "2021"
+description = "The general demo as an Android app. Build and run it with tools/android.sh."
+license-file = "../../LICENSE.md"
+publish = false
+
+# Android loads the app as a native library.
+[lib]
+crate-type = ["cdylib"]
+doc = false
+
+[target.'cfg(target_os = "android")'.dependencies]
+limitless-ui = { path = "../.." }
+limitless-theme-light = { path = "../../packages/theme-light" }
+limitless-themes = { path = "../../packages/themes" }

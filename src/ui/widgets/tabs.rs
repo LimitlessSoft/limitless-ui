@@ -11,9 +11,10 @@ use crate::ui::animation::{ease_out, request_frame};
 use crate::ui::container::{ChildData, Children, Container};
 use crate::ui::icons::{self, Icon};
 use crate::ui::modifiers;
+use crate::ui::finger;
 use crate::ui::theme;
 use crate::ui::widget::{self, Action, Constraints, Cursor, DragFn, Input, Key, Sizing, Widget, WidgetBase};
-use crate::ui::widgets::{Badge, Menu, MenuItem};
+use crate::ui::widgets::{Axis, Badge, Menu, MenuItem};
 
 const TAB_PAD_X: f32 = 14.0;
 const TAB_PAD_Y: f32 = 8.0;
@@ -1111,6 +1112,10 @@ impl Widget for TabPanel {
     /// content it goes to the shown tab only.
     fn scroll(&self, at: Point, delta: f32) -> bool {
         if self.0.strip.get().contains(at) {
+            let along = if self.is_vertical() { Axis::Vertical } else { Axis::Horizontal };
+            if finger::axis().is_some_and(|a| a != along) {
+                return false;
+            }
             let before = self.0.scroll.get();
             self.scroll_by(-delta);
             return self.0.scroll.get() != before;

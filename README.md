@@ -6,7 +6,7 @@ A GUI toolkit that draws every pixel itself. No GTK, Qt or native widgets.
 
 | Layer | Source |
 |---|---|
-| Window, input events | `winit` (Wayland/X11, Win32, Cocoa) |
+| Window, input events | `winit` (Wayland/X11, Win32, Cocoa, Android) |
 | Raw pixel buffer | `softbuffer` (`&mut [u32]`, never draws) |
 | GPU access (optional) | `wgpu` (Vulkan, Metal, DX12, OpenGL; never draws on its own) |
 | Glyph bitmaps | `ab_glyph` |
@@ -26,6 +26,35 @@ If no font is found, point it at one:
 ```sh
 LIMITLESS_UI_FONT=/path/to/font.ttf cargo run --example general
 ```
+
+## Android
+
+```sh
+tools/android.sh          # build, install and open the demo on the connected phone or emulator
+tools/android.sh --log    # the same, then print what the app prints
+```
+
+The demo app (`demos/android/`) is the general demo, page for page; the script lists what it needs at the top. An app of your own is a
+`cdylib` whose `android_main` hands over the app Android started and then calls `run` as `main` would:
+
+```rust
+#[no_mangle]
+fn android_main(app: limitless_ui::android::AndroidApp) {
+    limitless_ui::android::init(app);
+    run(window, &[Backend::Vulkan, Backend::Gl, Backend::Cpu]).unwrap();
+}
+```
+
+What differs on a phone:
+
+- The window fills the screen, minus the status bar, navigation bar and camera cutout. It has no title bar, whatever its `Decorations`.
+- `show(window)` opens a page over the current one. Back closes an open menu, popup or dialog, then the page, then puts the app in the background.
+- Not there yet: the on-screen keyboard (a hardware keyboard works), the system clipboard, pinch to zoom.
+- After the CPU has drawn into the window, Android keeps the GPU out of it until the app has been in the background once.
+- On devices where wgpu's OpenGL can't do sRGB (the emulator), it draws in 16-bit color. Vulkan is not affected.
+
+Touch works on any touchscreen, not just on Android: tap to click, swipe to scroll (it keeps going when let go), swipe sideways to drag a
+slider, hold for the context menu, or hold and then move to drag or select text.
 
 ## Rendering
 
@@ -197,6 +226,9 @@ makes a worktree off `origin/develop` next to this checkout.
 - [ ] Borders/strokes, shadows
 - [x] Dirty-region redraw (only changed 32x32 tiles are repainted; `LIMITLESS_UI_FULL_REDRAW=1` turns it off)
 - [x] GPU renderer (wgpu: Vulkan, Metal, DX12, OpenGL) behind the same `Canvas` API, picked in `run` (see Rendering)
+- [x] Touch, and Android (see Android)
+- [ ] On-screen keyboard and text input on Android
+- [ ] iOS
 - [ ] Shaping (HarfBuzz/rustybuzz) for complex scripts
 - [ ] Accessibility tree (AccessKit)
 - [ ] The DSL

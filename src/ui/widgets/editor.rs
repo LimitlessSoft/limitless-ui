@@ -16,9 +16,11 @@ use crate::render::canvas::Canvas;
 use crate::render::text::Text;
 use crate::ui::clipboard;
 use crate::ui::icons::{self, Icon};
+use crate::ui::finger;
 use crate::ui::modifiers;
 use crate::ui::syntax::{Span, Syntax};
 use crate::ui::theme;
+use crate::ui::widgets::Axis;
 use crate::ui::widget::{Align, Constraints, Key, WidgetBase};
 
 const PAD_X: f32 = 10.0;
@@ -1689,10 +1691,10 @@ impl Editor {
     pub(crate) fn scroll_wheel(&self, delta: f32) -> bool {
         let (before, max) = (self.scroll.get(), self.max_scroll());
         let mut s = before;
-        if max.y > 0.0 && !(modifiers::current().shift && max.x > 0.0) {
-            s.y = (s.y - delta).clamp(0.0, max.y);
-        } else {
-            s.x = (s.x - delta).clamp(0.0, max.x);
+        match finger::scroll_axis(max.x > 0.0, max.y > 0.0) {
+            Some(Axis::Vertical) => s.y = (s.y - delta).clamp(0.0, max.y),
+            Some(Axis::Horizontal) => s.x = (s.x - delta).clamp(0.0, max.x),
+            None => return false,
         }
         self.scroll.set(s);
         s != before

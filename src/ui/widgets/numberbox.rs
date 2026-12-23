@@ -5,6 +5,7 @@ use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
 use crate::ui::modifiers;
+use crate::ui::finger;
 use crate::ui::theme;
 use crate::ui::widget::{Action, Align, Constraints, Cursor, Input, Key, Widget, WidgetBase};
 use crate::ui::widgets::editor::Editor;
@@ -411,7 +412,8 @@ impl Widget for NumberBox {
     }
 
     fn scroll(&self, at: Point, delta: f32) -> bool {
-        if delta == 0.0 || !self.rect().contains(at) || !self.has_focus() || !self.is_enabled() {
+        // Steps are for the wheel; a finger is scrolling the page.
+        if finger::swiping() || delta == 0.0 || !self.rect().contains(at) || !self.has_focus() || !self.is_enabled() {
             return false;
         }
         self.step_by(delta.signum() as f64 * self.arrow_steps());

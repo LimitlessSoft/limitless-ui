@@ -97,7 +97,7 @@ pub fn run(args: &[String]) -> i32 {
     for (theme_name, theme) in &themes {
         set_theme(theme());
         let mut pages_shown: Vec<(String, Window, Option<Box<dyn Fn()>>)> = Vec::new();
-        for (_, _, list) in crate::examples() {
+        for (_, _, list) in super::examples() {
             for (page, _, variants) in list {
                 // Each variant on its own, then the whole demo window
                 // showing the page (menu, tabs, code view).
@@ -124,7 +124,7 @@ pub fn run(args: &[String]) -> i32 {
                             window.add(&host);
                             window
                         }
-                        None => crate::main_window(Some(page)),
+                        None => super::main_window(Some(page)),
                     };
                     pages_shown.push((name, window, None));
                 }
@@ -181,7 +181,7 @@ pub fn run(args: &[String]) -> i32 {
                     }
                 }
             }
-            crate::stop_page_timers();
+            super::stop_page_timers();
         }
     }
     println!(

@@ -649,8 +649,12 @@ impl Window {
         self.0.icon_changed.replace(false)
     }
 
-    /// The decorations in effect: the window's own, or the theme's.
+    /// The decorations in effect: the window's own, or the theme's. Phones
+    /// have no title bars.
     pub(crate) fn decorations_now(&self) -> Decorations {
+        if cfg!(any(target_os = "android", target_os = "ios")) {
+            return Decorations::System;
+        }
         self.0
             .decorations
             .borrow()

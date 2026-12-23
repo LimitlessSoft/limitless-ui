@@ -54,6 +54,10 @@ const FONT_CANDIDATES: &[&str] = &[
     // macOS
     "/System/Library/Fonts/Supplemental/Arial.ttf",
     "/Library/Fonts/Arial.ttf",
+    // Android
+    "/system/fonts/Roboto-Regular.ttf",
+    "/system/fonts/NotoSans-Regular.ttf",
+    "/system/fonts/DroidSans.ttf",
 ];
 
 impl Text {
