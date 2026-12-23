@@ -55,6 +55,8 @@ added, renamed or removed.
 | `.github/workflows/bench-pr.yml` | Advisory base-vs-PR benchmark comparison. |
 | `.github/workflows/benchmarks.yml` | Nightly benchmarks on `master`, history on the `bench-data` branch. |
 | `.github/workflows/pr-source.yml` | `from-develop`: fails PRs into `master` that don't come from `develop`. |
+| `.github/workflows/release.yml` | On a `v*` tag: demo binaries for Linux, Windows and macOS as a GitHub release. Windows/macOS build on GitHub-hosted runners. |
+| `tools/release/` | `smoke.sh` (does a built binary start), `headless.sh` (run something in an invisible Wayland session, no root), `Info.plist` (macOS app bundle). |
 | `tools/bench/` | `compare.py` (PR comparison), `update_readme.py` (charts on `bench-data`). |
 | `tools/worktree.sh` | New worktree off `origin/develop`. |
 

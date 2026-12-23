@@ -116,6 +116,7 @@ and return `Some(self)` from `Widget::as_container()`.
 ## CI
 
 CI runs on our own **ci-runners** host machines (self-hosted runners), not GitHub-hosted runners.
+The one exception is the Windows and macOS release builds, since our runners are Linux only.
 Jobs use `runs-on: limitless-public`: the repo is public, and only the org's "Public" runner
 group accepts public repos (the `limitless-runners` group does not), so it has one runner and
 jobs run one at a time.
@@ -149,6 +150,31 @@ They use the font committed in `tests/fonts/`, so every machine measures the sam
 
 To add a benchmark file: add `benches/<name>.rs` with a `[[bench]]` entry in `Cargo.toml`,
 then add `<name>` to the `suite` list in both workflows.
+
+## Releases
+
+`.github/workflows/release.yml` builds the demo as ready-to-run binaries and publishes them as a
+GitHub release, with a `SHA256SUMS` file, when a version tag is pushed. The tag must match
+`version` in `Cargo.toml`:
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+| File | Runs on |
+|---|---|
+| `limitless-ui-demo-<tag>-linux-x86_64.tar.gz` | glibc 2.28 or newer, Wayland or X11 |
+| `limitless-ui-demo-<tag>-windows-x86_64.zip` | 64-bit Windows 10 and 11, nothing to install |
+| `limitless-ui-demo-<tag>-macos-universal.zip` | macOS 11 or newer, Apple Silicon and Intel |
+
+- A tag with a suffix (`v0.2.0-rc.1`) becomes a pre-release.
+- Every binary is started once on its platform before anything is published, and nothing is
+  published unless all three pass.
+- A manual run (Actions tab), or a PR that changes the release setup, builds the same files as
+  workflow artifacts without publishing.
+- The binaries aren't signed with a paid certificate. Windows SmartScreen: **More info > Run
+  anyway**. macOS: try to open it once, then **System Settings > Privacy & Security > Open Anyway**.
 
 ## Branches
 
