@@ -1551,7 +1551,7 @@ mod tests {
 
     #[test]
     fn submenus_open_after_a_hover_delay_and_survive_aiming() {
-        use std::time::Instant;
+        
         let Ok(text) = Text::load_default() else { return };
         let window = Window::new("test");
         let sub = Menu::new()
@@ -1567,7 +1567,7 @@ mod tests {
         menu.layout(&text, Point::ZERO, loose);
         let rows = menu.0.rows.borrow().clone();
         let center = |r: Rect| Point::new(r.x + r.w / 2.0, r.y + r.h / 2.0);
-        let later = || timer::run_due(Instant::now() + Duration::from_secs(1));
+        let later = || timer::run_due(crate::ui::animation::now() + Duration::from_secs(1));
 
         // Hovering highlights at once, but the submenu waits.
         menu.pointer_at(Some(center(rows[1])));

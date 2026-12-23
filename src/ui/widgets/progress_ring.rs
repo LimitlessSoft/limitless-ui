@@ -3,9 +3,10 @@ use std::f32::consts::TAU;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use crate::ui::animation::FrameClock;
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
-use crate::render::canvas::Canvas;
+use crate::render::canvas::{Arc, Canvas};
 use crate::render::text::Text;
 use crate::ui::animation::request_frame;
 use crate::ui::theme;
@@ -205,30 +206,20 @@ impl Widget for ProgressRing {
         let (cx, cy) = (area.x + d / 2.0, area.y + d / 2.0);
         let sw = self.stroke().min(d / 2.0);
         let radius = d / 2.0 - sw / 2.0;
-        let dist = |p: Point| ((p.x - cx).powi(2) + (p.y - cy).powi(2)).sqrt();
+        let center = Point::new(cx, cy);
 
         let track = self.0.track_color.get().unwrap_or(theme.border);
-        canvas.fill_shape(area, track, |p| (dist(p) - radius).abs() <= sw / 2.0);
+        canvas.fill_arc(Arc::ring(center, radius, sw), track);
 
         let spin = self.0.indeterminate.get().map(|start| {
             request_frame();
-            start.elapsed()
+            start.frame_elapsed()
         });
         let value = self.0.value.shown();
         let (a0, sweep) = arc(value, spin);
         let color = self.0.color.get().unwrap_or_else(|| self.0.kind.get().color());
         if sweep > 0.0 {
-            let end = |a: f32| Point::new(cx + radius * a.cos(), cy + radius * a.sin());
-            let (head, tail) = (end(a0), end(a0 + sweep));
-            let cap = |p: Point, q: Point| {
-                (p.x - q.x).powi(2) + (p.y - q.y).powi(2) <= (sw / 2.0).powi(2)
-            };
-            let full = sweep >= TAU - 1e-4;
-            canvas.fill_shape(area, color, |p| {
-                let on_ring = (dist(p) - radius).abs() <= sw / 2.0;
-                let in_arc = full || ((p.y - cy).atan2(p.x - cx) - a0).rem_euclid(TAU) <= sweep;
-                (on_ring && in_arc) || cap(p, head) || cap(p, tail)
-            });
+            canvas.fill_arc(Arc::stroke(center, radius, sw, a0, sweep).with_round_caps(), color);
         }
 
         if self.0.show_label.get() && spin.is_none() {

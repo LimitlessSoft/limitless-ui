@@ -1,9 +1,11 @@
 use limitless_ui::prelude::*;
 
+mod apps_pages;
 mod buttons_pages;
 mod chart_pages;
 mod overlay_pages;
 mod display_pages;
+mod gpu_audit;
 use display_pages::portrait;
 mod layout_pages;
 mod dates_pages;
@@ -17,6 +19,21 @@ use chart_pages::CHART_PAGES;
 use power_pages::*;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // `general --gpu-audit`: compare GPU and CPU drawing of every example
+    // offscreen, then quit (see gpu_audit.rs).
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "--gpu-audit") {
+        std::process::exit(gpu_audit::run(&args[1..]));
+    }
+    // Draw with the GPU when there is one (Vulkan, then Metal or DX12,
+    // then OpenGL), else with the CPU. LIMITLESS_UI_BACKEND=cpu overrides.
+    // `general "Live Chart"` opens that example right away.
+    run(main_window(args.first().map(String::as_str)), &[Backend::Vulkan, Backend::Metal, Backend::Dx12, Backend::Gl, Backend::Cpu])
+}
+
+/// Build the demo's main window with all its content, showing the
+/// example called `open` (any case), if any.
+fn main_window(open: Option<&str>) -> Window {
     let window = Window::new("limitless-ui")
         .decorations(Decorations::Custom(TitleBar::new()))
         .icon(app_icon());
@@ -134,6 +151,53 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     resizable.on_change(move |_, on| win.set_resizable(on));
     tabs.add_tab("Theme", &appearance);
     tabs.add_tab("Window", &window_options);
+    // Renderer: pick another while the demo runs. A single choice falls
+    // back to the CPU when it doesn't work here.
+    let renderers: [(&str, &[Backend]); 6] = [
+        ("Auto (GPU first)", &[]),
+        ("Vulkan", &[Backend::Vulkan, Backend::Cpu]),
+        ("Metal", &[Backend::Metal, Backend::Cpu]),
+        ("DirectX 12", &[Backend::Dx12, Backend::Cpu]),
+        ("OpenGL", &[Backend::Gl, Backend::Cpu]),
+        ("CPU", &[Backend::Cpu]),
+    ];
+    let renderer = ComboBox::new(renderers.iter().map(|(name, _)| *name)).selected(0);
+    let drawing = Label::new("Drawing with: …").muted(true);
+    let show_active = {
+        let drawing = drawing.clone();
+        move || {
+            let name = active_backend().map_or("…".to_string(), |b| b.to_string());
+            drawing.set_text(format!("Drawing with: {name}"));
+        }
+    };
+    // The first window picks its backend once it opens; the label follows.
+    after(std::time::Duration::from_millis(200), show_active.clone());
+    let show_after_pick = show_active.clone();
+    renderer.on_change(move |combo| {
+        if let Some(i) = combo.selected_index() {
+            set_backends(renderers[i].1);
+            after(std::time::Duration::from_millis(50), show_after_pick.clone());
+        }
+    });
+    // Vsync: off draws as fast as possible (see the FPS on Charts > Live Chart).
+    let vsync_switch = Switch::new("VSync").on(vsync());
+    vsync_switch.on_change(|_, on| set_vsync(on));
+    let rendering = Flow::new();
+    rendering.add(&renderer);
+    rendering.add(&vsync_switch);
+    rendering.add(&drawing);
+    // Pretend the GPU died (a driver reset): the windows move to the next
+    // backend, or the CPU.
+    let lose = Button::new("Simulate GPU loss");
+    {
+        let show_active = show_active.clone();
+        lose.on_click(move |_| {
+            simulate_gpu_loss();
+            after(std::time::Duration::from_millis(100), show_active.clone());
+        });
+    }
+    rendering.add(&lose);
+    tabs.add_tab("Rendering", &rendering);
     // Hosts for the picked example: its preview and its code, either alone
     // or, for examples with several variants, as matching tab panels.
     let preview = DockPanel::new().padding(0.0);
@@ -156,76 +220,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .height(Sizing::Fill);
     // The example buttons act as one group: turning one on turns the others off.
     let picked: Group = Default::default();
-    let labels = Stack::vertical().content_width(Sizing::Fill);
-    labels.add(&example_button("Labels", display_pages::LABELS, &preview, &code, &picked).with_icon(Icon::Text));
-    labels.add(&example_button("Image", display_pages::IMAGES, &preview, &code, &picked).with_icon(Icon::Image));
-    labels.add(&example_button("Avatars", display_pages::AVATARS, &preview, &code, &picked).with_icon(Icon::Image));
-    labels.add(&example_button("Badges", display_pages::BADGES, &preview, &code, &picked).with_icon(Icon::Bell));
-    labels.add(&example_button("Alerts", display_pages::ALERTS, &preview, &code, &picked).with_icon(Icon::Warning));
-    labels.add(&example_button("Code Blocks", display_pages::CODE_BLOCKS, &preview, &code, &picked).with_icon(Icon::Code));
-    labels.add(&example_button("Keyboard Keys", display_pages::KBDS, &preview, &code, &picked).with_icon(Icon::Input));
-    labels.add(&example_button("Stats", display_pages::STATS, &preview, &code, &picked).with_icon(Icon::Chart));
-    labels.add(&example_button("Empty State", display_pages::EMPTY_STATES, &preview, &code, &picked).with_icon(Icon::Layers));
-    labels.add(&example_button("Breadcrumbs", display_pages::BREADCRUMBS, &preview, &code, &picked).with_icon(Icon::ChevronRight));
-    menu.add_section("Labels", &labels);
-    menu.set_icon(&labels, Some(Icon::Text));
-    menu.set_open(&labels, true);
-    let containers = Stack::vertical().content_width(Sizing::Fill);
-    containers.add(&example_button("Tabs", tabs_pages::TABS, &preview, &code, &picked).with_icon(Icon::Tabs));
-    containers.add(&example_button("Accordions", tabs_pages::ACCORDIONS, &preview, &code, &picked).with_icon(Icon::Rows));
-    for &(name, icon, variants) in layout_pages::LAYOUT_PAGES {
-        containers.add(&example_button(name, variants, &preview, &code, &picked).with_icon(icon));
+    for (i, (title, icon, list)) in examples().into_iter().enumerate() {
+        let section = Stack::vertical().content_width(Sizing::Fill);
+        for (name, icon, variants) in list {
+            section.add(&example_button(name, variants, &preview, &code, &picked).with_icon(icon));
+        }
+        menu.add_section(title, &section);
+        menu.set_icon(&section, Some(icon));
+        if i == 0 {
+            menu.set_open(&section, true);
+        }
     }
-    containers.add(&example_button("Separators", display_pages::SEPARATORS, &preview, &code, &picked).with_icon(Icon::Separator));
-    menu.add_section("Containers", &containers);
-    menu.set_icon(&containers, Some(Icon::Layout));
-    let inputs = Stack::vertical().content_width(Sizing::Fill);
-    inputs.add(&example_button("Buttons", buttons_pages::BUTTONS, &preview, &code, &picked).with_icon(Icon::Button));
-    inputs.add(&example_button("Button Groups", buttons_pages::BUTTON_GROUPS, &preview, &code, &picked).with_icon(Icon::Layout));
-    inputs.add(&example_button("Switches", buttons_pages::SWITCHES, &preview, &code, &picked).with_icon(Icon::Toggle));
-    inputs.add(&example_button("Choices", buttons_pages::CHOICES, &preview, &code, &picked).with_icon(Icon::Radio));
-    inputs.add(&example_button("Text Boxes", text_pages::TEXT_BOXES, &preview, &code, &picked).with_icon(Icon::Input));
-    inputs.add(&example_button("Numbers", text_pages::NUMBERS, &preview, &code, &picked).with_icon(Icon::Hash));
-    inputs.add(&example_button("Combo Boxes", text_pages::COMBO_BOXES, &preview, &code, &picked).with_icon(Icon::ChevronDown));
-    inputs.add(&example_button("Autocomplete", text_pages::AUTOCOMPLETES, &preview, &code, &picked).with_icon(Icon::Search));
-    inputs.add(&example_button("Sliders", range_pages::SLIDERS, &preview, &code, &picked).with_icon(Icon::Separator));
-    inputs.add(&example_button("Progress", range_pages::PROGRESS, &preview, &code, &picked).with_icon(Icon::BarSegment));
-    inputs.add(&example_button("Loaders", range_pages::LOADERS, &preview, &code, &picked).with_icon(Icon::Loader));
-    inputs.add(&example_button("Ratings", range_pages::RATINGS, &preview, &code, &picked).with_icon(Icon::Star));
-    inputs.add(&example_button("Calendar", dates_pages::CALENDARS, &preview, &code, &picked).with_icon(Icon::Calendar));
-    inputs.add(&example_button("Date Picker", dates_pages::DATE_PICKERS, &preview, &code, &picked).with_icon(Icon::Calendar));
-    inputs.add(&example_button("Time Picker", dates_pages::TIME_PICKERS, &preview, &code, &picked).with_icon(Icon::Input));
-    inputs.add(&example_button("Color Picker", COLOR_PICKERS, &preview, &code, &picked).with_icon(Icon::Input));
-    inputs.add(&example_button("Text Area", text_pages::TEXT_AREAS, &preview, &code, &picked).with_icon(Icon::Text));
-    inputs.add(&example_button("Code Colors", text_pages::CODE_COLORS, &preview, &code, &picked).with_icon(Icon::Code));
-    inputs.add(&example_button("Lists", list_pages::LIST_PAGES, &preview, &code, &picked).with_icon(Icon::List));
-    inputs.add(&example_button("Trees", list_pages::TREE_PAGES, &preview, &code, &picked).with_icon(Icon::Folder));
-    inputs.add(&example_button("Tables", TABLES, &preview, &code, &picked).with_icon(Icon::Table));
-    inputs.add(&example_button("Data Grid", table_pages::DATA_GRID, &preview, &code, &picked).with_icon(Icon::Table));
-    menu.add_section("Inputs", &inputs);
-    menu.set_icon(&inputs, Some(Icon::Input));
-    let overlays = Stack::vertical().content_width(Sizing::Fill);
-    overlays.add(&example_button("Tooltips", overlay_pages::TOOLTIPS, &preview, &code, &picked).with_icon(Icon::Tooltip));
-    overlays.add(&example_button("Menus", overlay_pages::MENUS, &preview, &code, &picked).with_icon(Icon::Menu));
-    overlays.add(&example_button("Dialogs", overlay_pages::DIALOGS, &preview, &code, &picked).with_icon(Icon::Dialog));
-    overlays.add(&example_button("Toasts", overlay_pages::TOASTS, &preview, &code, &picked).with_icon(Icon::Bell));
-    overlays.add(&example_button("Popovers", overlay_pages::POPOVERS, &preview, &code, &picked).with_icon(Icon::Layers));
-    overlays.add(&example_button("Drawers", overlay_pages::DRAWERS, &preview, &code, &picked).with_icon(Icon::Layout));
-    menu.add_section("Overlays", &overlays);
-    menu.set_icon(&overlays, Some(Icon::Layers));
-    let charts = Stack::vertical().content_width(Sizing::Fill);
-    for &(name, icon, variants) in CHART_PAGES {
-        charts.add(&example_button(name, variants, &preview, &code, &picked).with_icon(icon));
-    }
-    menu.add_section("Charts", &charts);
-    menu.set_icon(&charts, Some(Icon::Chart));
-    let windows = Stack::vertical().content_width(Sizing::Fill);
-    windows.add(&example_button("New Window", &[("", new_window)], &preview, &code, &picked).with_icon(Icon::Plus));
-    windows.add(&example_button("Custom Title Bar", &[("", custom_title_bar)], &preview, &code, &picked).with_icon(Icon::Window));
-    windows.add(&example_button("No Decorations", &[("", no_decorations)], &preview, &code, &picked).with_icon(Icon::Frame));
-    windows.add(&example_button("Power Window", POWER_WINDOWS, &preview, &code, &picked).with_icon(Icon::Layout));
-    menu.add_section("Windows", &windows);
-    menu.set_icon(&windows, Some(Icon::Window));
+    // Full apps open in windows of their own: no preview, no code.
+    let apps = Stack::vertical().content_width(Sizing::Fill);
+    let calculator = Button::new("Calculator").content_align(Align::Start).with_icon(Icon::Hash);
+    calculator.on_click(|_| apps_pages::open_calculator());
+    apps.add(&calculator);
+    menu.add_section("Full Apps", &apps);
+    menu.set_icon(&apps, Some(Icon::Star));
 
     // Bottom bar (docked first, so it spans the full width): UI scale,
     // at its right end.
@@ -283,8 +295,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     layout.add(&right);
     window.add(&layout);
-
-    run(window)
+    if let Some(name) = open {
+        match picked.borrow().iter().find(|b| b.text().eq_ignore_ascii_case(name)) {
+            Some(button) => button.click(),
+            None => eprintln!("no example called {name:?}"),
+        }
+    }
+    window
 }
 
 /// How many one-second samples the resource charts keep.
@@ -393,9 +410,95 @@ fn cpu_ticks() -> Option<(u64, u64)> {
     Some((fields.get(11)?.parse().ok()?, fields.get(12)?.parse().ok()?))
 }
 
+/// The examples in the left menu, by section: (title, icon, examples).
+/// The GPU audit (`--gpu-audit`) walks them too.
+fn examples() -> Vec<(&'static str, Icon, Vec<Example>)> {
+    let labels: &[Example] = &[
+        ("Labels", Icon::Text, display_pages::LABELS),
+        ("Image", Icon::Image, display_pages::IMAGES),
+        ("Avatars", Icon::Image, display_pages::AVATARS),
+        ("Badges", Icon::Bell, display_pages::BADGES),
+        ("Alerts", Icon::Warning, display_pages::ALERTS),
+        ("Code Blocks", Icon::Code, display_pages::CODE_BLOCKS),
+        ("Keyboard Keys", Icon::Input, display_pages::KBDS),
+        ("Stats", Icon::Chart, display_pages::STATS),
+        ("Empty State", Icon::Layers, display_pages::EMPTY_STATES),
+        ("Breadcrumbs", Icon::ChevronRight, display_pages::BREADCRUMBS),
+    ];
+    let containers: &[&[Example]] = &[
+        &[("Tabs", Icon::Tabs, tabs_pages::TABS), ("Accordions", Icon::Rows, tabs_pages::ACCORDIONS)],
+        layout_pages::LAYOUT_PAGES,
+        &[("Separators", Icon::Separator, display_pages::SEPARATORS)],
+    ];
+    let inputs: &[Example] = &[
+        ("Buttons", Icon::Button, buttons_pages::BUTTONS),
+        ("Button Groups", Icon::Layout, buttons_pages::BUTTON_GROUPS),
+        ("Switches", Icon::Toggle, buttons_pages::SWITCHES),
+        ("Choices", Icon::Radio, buttons_pages::CHOICES),
+        ("Text Boxes", Icon::Input, text_pages::TEXT_BOXES),
+        ("Numbers", Icon::Hash, text_pages::NUMBERS),
+        ("Combo Boxes", Icon::ChevronDown, text_pages::COMBO_BOXES),
+        ("Autocomplete", Icon::Search, text_pages::AUTOCOMPLETES),
+        ("Sliders", Icon::Separator, range_pages::SLIDERS),
+        ("Progress", Icon::BarSegment, range_pages::PROGRESS),
+        ("Loaders", Icon::Loader, range_pages::LOADERS),
+        ("Ratings", Icon::Star, range_pages::RATINGS),
+        ("Calendar", Icon::Calendar, dates_pages::CALENDARS),
+        ("Date Picker", Icon::Calendar, dates_pages::DATE_PICKERS),
+        ("Time Picker", Icon::Input, dates_pages::TIME_PICKERS),
+        ("Color Picker", Icon::Input, COLOR_PICKERS),
+        ("Text Area", Icon::Text, text_pages::TEXT_AREAS),
+        ("Code Colors", Icon::Code, text_pages::CODE_COLORS),
+        ("Lists", Icon::List, list_pages::LIST_PAGES),
+        ("Trees", Icon::Folder, list_pages::TREE_PAGES),
+        ("Tables", Icon::Table, TABLES),
+        ("Data Grid", Icon::Table, table_pages::DATA_GRID),
+    ];
+    let overlays: &[Example] = &[
+        ("Tooltips", Icon::Tooltip, overlay_pages::TOOLTIPS),
+        ("Menus", Icon::Menu, overlay_pages::MENUS),
+        ("Dialogs", Icon::Dialog, overlay_pages::DIALOGS),
+        ("Toasts", Icon::Bell, overlay_pages::TOASTS),
+        ("Popovers", Icon::Layers, overlay_pages::POPOVERS),
+        ("Drawers", Icon::Layout, overlay_pages::DRAWERS),
+    ];
+    let windows: &[Example] = &[
+        ("New Window", Icon::Plus, &[("", new_window)]),
+        ("Custom Title Bar", Icon::Window, &[("", custom_title_bar)]),
+        ("No Decorations", Icon::Frame, &[("", no_decorations)]),
+        ("Power Window", Icon::Layout, POWER_WINDOWS),
+    ];
+    vec![
+        ("Labels", Icon::Text, labels.to_vec()),
+        ("Containers", Icon::Layout, containers.concat()),
+        ("Inputs", Icon::Input, inputs.to_vec()),
+        ("Overlays", Icon::Layers, overlays.to_vec()),
+        ("Charts", Icon::Chart, CHART_PAGES.to_vec()),
+        ("Windows", Icon::Window, windows.to_vec()),
+    ]
+}
+
+/// One example in the menu: its name, icon and variants.
+type Example = (&'static str, Icon, &'static [Variant]);
+
 /// One variant of an example: its tab title, and a function that adds its
 /// widgets to a panel and returns its own code.
 type Variant = (&'static str, fn(&Panel) -> &'static str);
+
+thread_local! {
+    /// Timers of the example on screen, stopped when another is picked.
+    static PAGE_TIMERS: std::cell::RefCell<Vec<Timer>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Keep `timer` running only while its example is shown.
+fn page_timer(timer: Timer) {
+    PAGE_TIMERS.with(|t| t.borrow_mut().push(timer));
+}
+
+/// Stop the timers of the example on screen.
+fn stop_page_timers() {
+    PAGE_TIMERS.with(|t| t.borrow_mut().drain(..).for_each(|t| t.stop()));
+}
 
 /// The code view used for every example.
 fn code_area() -> TextArea {
@@ -433,6 +536,7 @@ fn example_button(
         }
         preview.clear();
         code.clear();
+        stop_page_timers();
         if let [(_, build)] = variants {
             // The example scrolls when it is taller than the preview.
             let (host, panel) = (Panel::new().surface(), Panel::new());

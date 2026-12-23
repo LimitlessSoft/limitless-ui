@@ -1,0 +1,194 @@
+name: Release
+
+# Builds the demo (demos/general) as ready-to-run binaries for Linux, Windows
+# and macOS. Pushing a version tag (v0.1.0) publishes them as a GitHub release;
+# v0.1.0-rc.1 becomes a pre-release. Manual runs, and PRs that touch the release
+# setup, build the same files as workflow artifacts without publishing.
+#
+# Unlike the rest of our CI, Windows and macOS use GitHub-hosted runners: our
+# own runners are Linux only.
+
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    branches: [develop, master]
+    paths:
+      - .github/workflows/release.yml
+      - tools/release/**
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_RELEASE_STRIP: 'true'
+  VERSION: ${{ github.ref_type == 'tag' && github.ref_name || format('dev-{0}', github.run_number) }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  linux:
+    name: Linux x86_64
+    runs-on: limitless-public
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tag matches the version in Cargo.toml
+        if: github.ref_type == 'tag'
+        run: |
+          cargo_version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          if [ "$VERSION" != "v$cargo_version" ]; then
+            echo "::error::Tag $VERSION does not match version $cargo_version in Cargo.toml."
+            exit 1
+          fi
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      # From PyPI: our runners have no root and no xz to unpack Zig's own archive.
+      - name: Install Zig and cargo-zigbuild
+        run: pip install -q ziglang==0.16.0 cargo-zigbuild==0.25.1
+
+      # Linked against glibc 2.28, so it also runs on older distributions than
+      # the runner's own (Debian 10, Ubuntu 20.04, RHEL 8 and newer).
+      - name: Build
+        run: cargo zigbuild --locked --release --example general --target x86_64-unknown-linux-gnu.2.28
+
+      - name: Package
+        run: |
+          name="limitless-ui-demo-$VERSION-linux-x86_64"
+          mkdir -p "dist/$name"
+          cp target/x86_64-unknown-linux-gnu/release/examples/general "dist/$name/limitless-ui-demo"
+          cp LICENSE.md "dist/$name/"
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
+
+      - name: Check that it starts
+        env:
+          LIMITLESS_UI_FONT: tests/fonts/DejaVuSans.ttf
+        run: tools/release/headless.sh tools/release/smoke.sh "dist/limitless-ui-demo-$VERSION-linux-x86_64/limitless-ui-demo"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  windows:
+    name: Windows x86_64
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+
+      # Static C runtime: no Visual C++ redistributable to install. GUI
+      # subsystem: no console window behind the demo. PowerShell, because Git
+      # Bash would rewrite the /SUBSYSTEM argument as a path.
+      - name: Build
+        shell: pwsh
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static -C link-arg=/SUBSYSTEM:WINDOWS -C link-arg=/ENTRY:mainCRTStartup
+        run: cargo build --locked --release --example general --target x86_64-pc-windows-msvc
+
+      - name: Package
+        run: |
+          name="limitless-ui-demo-$VERSION-windows-x86_64"
+          mkdir -p "dist/$name"
+          cp target/x86_64-pc-windows-msvc/release/examples/general.exe "dist/$name/limitless-ui-demo.exe"
+          cp LICENSE.md "dist/$name/"
+          cd dist
+          7z a "$name.zip" "$name"
+
+      - name: Check that it starts
+        run: tools/release/smoke.sh "dist/limitless-ui-demo-$VERSION-windows-x86_64/limitless-ui-demo.exe"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: dist/*.zip
+          if-no-files-found: error
+
+  macos:
+    name: macOS universal
+    runs-on: macos-latest
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build
+        run: cargo build --locked --release --example general --target aarch64-apple-darwin --target x86_64-apple-darwin
+
+      # One .app for Apple Silicon and Intel. Signed ad hoc only (no Apple
+      # developer certificate), so macOS asks before the first start.
+      - name: Package
+        run: |
+          name="limitless-ui-demo-$VERSION-macos-universal"
+          app="dist/$name/limitless-ui demo.app"
+          mkdir -p "$app/Contents/MacOS"
+          lipo -create -output "$app/Contents/MacOS/limitless-ui-demo" \
+            target/aarch64-apple-darwin/release/examples/general \
+            target/x86_64-apple-darwin/release/examples/general
+          number="$(sed -n 's/^version = "\([0-9.]*\).*"/\1/p' Cargo.toml | head -1)"
+          sed "s/@VERSION@/$number/g" tools/release/Info.plist > "$app/Contents/Info.plist"
+          plutil -lint "$app/Contents/Info.plist"
+          codesign --force --sign - "$app"
+          codesign --verify --strict "$app"
+          cp LICENSE.md "dist/$name/"
+          ditto -c -k --keepParent "dist/$name" "dist/$name.zip"
+
+      - name: Check that it starts
+        run: tools/release/smoke.sh "dist/limitless-ui-demo-$VERSION-macos-universal/limitless-ui demo.app/Contents/MacOS/limitless-ui-demo"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: dist/*.zip
+          if-no-files-found: error
+
+  # Only when all three builds passed, so a release is never missing a platform.
+  publish:
+    name: Publish release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [linux, windows, macos]
+    runs-on: limitless-public
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        working-directory: dist
+        run: |
+          sha256sum limitless-ui-demo-* > SHA256SUMS
+          cat SHA256SUMS
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          fail_on_unmatched_files: true
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}

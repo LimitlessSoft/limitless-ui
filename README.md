@@ -8,6 +8,7 @@ A GUI toolkit that draws every pixel itself. No GTK, Qt or native widgets.
 |---|---|
 | Window, input events | `winit` (Wayland/X11, Win32, Cocoa) |
 | Raw pixel buffer | `softbuffer` (`&mut [u32]`, never draws) |
+| GPU access (optional) | `wgpu` (Vulkan, Metal, DX12, OpenGL; never draws on its own) |
 | Glyph bitmaps | `ab_glyph` |
 | Shapes, antialiasing, text placement | **ours**: `src/render/canvas.rs` |
 | Widgets, layout, hit-testing | **ours**: `src/ui/` |
@@ -25,6 +26,25 @@ If no font is found, point it at one:
 ```sh
 LIMITLESS_UI_FONT=/path/to/font.ttf cargo run --example general
 ```
+
+## Rendering
+
+`run` takes the ways to draw, most wanted first; the first one that works on the machine draws every window:
+
+```rust
+run(window, &[Backend::Vulkan, Backend::Metal, Backend::Dx12, Backend::Gl, Backend::Cpu])
+```
+
+- `Vulkan`, `Metal`, `Dx12`, `Gl`: the GPU, through wgpu (cargo feature `gpu`, on by default). Software GPU drivers are skipped.
+- `Cpu`: our own rasterizer; works everywhere and only redraws what changed.
+- An empty list (`&[]`) means all of them, in that order.
+- `LIMITLESS_UI_BACKEND=gl,cpu` overrides the list without rebuilding; `active_backend()` tells which one is in use.
+- `set_backends(&[Backend::Cpu])` switches every open window while the app runs (the demo has a picker in its Rendering tab).
+- `set_vsync(false)` (or `LIMITLESS_UI_VSYNC=0`) stops waiting for the screen's refresh, to measure how fast it can draw; with vsync on, the CPU renderer is capped at the refresh rate too.
+- `every_frame(f)` runs `f` right before each frame, for smooth animation; `frames_drawn()` counts frames, for an FPS readout (demo: Charts > Live Chart).
+- Backends that fail are reported on stderr with the reason, then the next one is tried.
+
+Both renderers draw the same picture: `src/render/gpu/` has a test comparing them pixel by pixel, and `cargo run --release --example general -- --gpu-audit` compares every demo page.
 
 ## Model
 
@@ -84,7 +104,7 @@ add.on_click(|button| button.parent().add(&Button::new("Another one")));
 
 list.add(&add);
 window.add(&list);
-run(window) // main window; closing it quits
+run(window, &[Backend::Vulkan, Backend::Gl, Backend::Cpu]) // main window; closing it quits
 ```
 
 `show(window)` opens more windows, `window.close()` closes one.
@@ -96,7 +116,14 @@ and return `Some(self)` from `Widget::as_container()`.
 ## CI
 
 CI runs on our own **ci-runners** host machines (self-hosted runners), not GitHub-hosted runners.
-Jobs use `runs-on: limitless-runners`.
+The one exception is the Windows and macOS release builds, since our runners are Linux only.
+Jobs use `runs-on: limitless-public`: the repo is public, and only the org's "Public" runner
+group accepts public repos (the `limitless-runners` group does not), so it has one runner and
+jobs run one at a time.
+
+Builds are cached with `Swatinem/rust-cache`. A PR's cache is reused by later pushes to the
+same PR, so its first run builds from scratch. Benchmarks share one cache
+(`shared-key: bench`), filled by the nightly run on `master`, which every PR can read.
 
 **Tests** (`.github/workflows/tests.yml`) run on every PR into `develop` or `master`:
 
@@ -124,11 +151,41 @@ They use the font committed in `tests/fonts/`, so every machine measures the sam
 To add a benchmark file: add `benches/<name>.rs` with a `[[bench]]` entry in `Cargo.toml`,
 then add `<name>` to the `suite` list in both workflows.
 
+## Releases
+
+`.github/workflows/release.yml` builds the demo as ready-to-run binaries and publishes them as a
+GitHub release, with a `SHA256SUMS` file, when a version tag is pushed. The tag must match
+`version` in `Cargo.toml`:
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+| File | Runs on |
+|---|---|
+| `limitless-ui-demo-<tag>-linux-x86_64.tar.gz` | glibc 2.28 or newer, Wayland or X11 |
+| `limitless-ui-demo-<tag>-windows-x86_64.zip` | 64-bit Windows 10 and 11, nothing to install |
+| `limitless-ui-demo-<tag>-macos-universal.zip` | macOS 11 or newer, Apple Silicon and Intel |
+
+- A tag with a suffix (`v0.2.0-rc.1`) becomes a pre-release.
+- Every binary is started once on its platform before anything is published, and nothing is
+  published unless all three pass.
+- A manual run (Actions tab), or a PR that changes the release setup, builds the same files as
+  workflow artifacts without publishing.
+- The binaries aren't signed with a paid certificate. Windows SmartScreen: **More info > Run
+  anyway**. macOS: try to open it once, then **System Settings > Privacy & Security > Open Anyway**.
+
 ## Branches
 
 - `develop` — day-to-day development. Work goes here.
 - `master` — stable. Only merged into from `develop` when it's stable.
 - `release/*` — releases (e.g. `release/0.1.0`), cut from `master`.
+
+`develop` and `master` are protected: they change only through pull requests, and `CI OK` must
+pass. `master` accepts PRs only from `develop` (the `from-develop` check,
+`.github/workflows/pr-source.yml`). Start work with `tools/worktree.sh feature/<slug>`, which
+makes a worktree off `origin/develop` next to this checkout.
 
 ## Roadmap
 
@@ -138,8 +195,8 @@ then add `<name>` to the `suite` list in both workflows.
 - [x] Alignment, expand/fill, fixed sizes in `Stack`
 - [x] Images
 - [ ] Borders/strokes, shadows
-- [ ] Dirty-region redraw
-- [ ] GPU renderer (wgpu/Vulkan) behind the same `Canvas` API
+- [x] Dirty-region redraw (only changed 32x32 tiles are repainted; `LIMITLESS_UI_FULL_REDRAW=1` turns it off)
+- [x] GPU renderer (wgpu: Vulkan, Metal, DX12, OpenGL) behind the same `Canvas` API, picked in `run` (see Rendering)
 - [ ] Shaping (HarfBuzz/rustybuzz) for complex scripts
 - [ ] Accessibility tree (AccessKit)
 - [ ] The DSL

@@ -3,7 +3,7 @@ use std::rc::{Rc, Weak};
 
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
-use crate::render::canvas::Canvas;
+use crate::render::canvas::{Canvas, Paint, Stops};
 use crate::render::text::Text;
 use crate::ui::clipboard;
 use crate::ui::icons::{self, Icon};
@@ -565,20 +565,27 @@ impl Widget for Popup {
 
         // Saturation left to right, value bottom to top, at the current hue.
         let area = self.0.area.get();
-        canvas.fill_rounded_rect_with(area, radius, |p| {
-            let s = ((p.x - area.x) / area.w).clamp(0.0, 1.0);
-            let v = 1.0 - ((p.y - area.y) / area.h).clamp(0.0, 1.0);
-            let (r, g, b) = hsv_to_rgb(hue, s, v);
-            Color { r, g, b, a: 255 }
-        });
+        // The pure hue, washed toward white on the left, then darkened
+        // toward black at the bottom: exactly HSV.
+        let (r, g, b) = hsv_to_rgb(hue, 1.0, 1.0);
+        canvas.fill_rounded_rect(area, radius, Color { r, g, b, a: 255 });
+        let (left, right) = (area.origin(), Point::new(area.x + area.w, area.y));
+        canvas.fill_rounded_rect(area, radius, Paint::linear(left, right, Color::rgb(0xFFFFFF), Color::rgba(0xFFFFFF, 0)));
+        let bottom = Point::new(area.x, area.y + area.h);
+        canvas.fill_rounded_rect(area, radius, Paint::linear(left, bottom, Color::rgba(0x000000, 0), Color::rgb(0x000000)));
         let at = Point::new(area.x + sat * area.w, area.y + (1.0 - val) * area.h);
         paint_handle(canvas, at, 7.0, Color { a: 255, ..color });
 
         let bar = self.0.hue_bar.get();
-        canvas.fill_rounded_rect_with(bar, BAR / 2.0, |p| {
-            let (r, g, b) = hsv_to_rgb((p.x - bar.x) / bar.w * 360.0, 1.0, 1.0);
-            Color { r, g, b, a: 255 }
-        });
+        let hues: Vec<Color> = (0..7)
+            .map(|i| {
+                let (r, g, b) = hsv_to_rgb(i as f32 * 60.0, 1.0, 1.0);
+                Color { r, g, b, a: 255 }
+            })
+            .collect();
+        let stops = Stops::even(&hues);
+        let end = Point::new(bar.x + bar.w, bar.y);
+        canvas.fill_rounded_rect(bar, BAR / 2.0, Paint::Linear { from: bar.origin(), to: end, stops });
         let (r, g, b) = hsv_to_rgb(hue, 1.0, 1.0);
         let at = Point::new(bar.x + hue / 360.0 * bar.w, bar.y + BAR / 2.0);
         paint_handle(canvas, at, BAR / 2.0 + 1.0, Color { r, g, b, a: 255 });
@@ -586,10 +593,9 @@ impl Widget for Popup {
         let bar = self.0.alpha_bar.get();
         if bar.h > 0.0 {
             paint_checker(canvas, bar, BAR / 2.0);
-            canvas.fill_rounded_rect_with(bar, BAR / 2.0, |p| {
-                let a = ((p.x - bar.x) / bar.w).clamp(0.0, 1.0);
-                Color { a: (a * 255.0) as u8, ..color }
-            });
+            let end = Point::new(bar.x + bar.w, bar.y);
+            let paint = Paint::linear(bar.origin(), end, Color { a: 0, ..color }, Color { a: 255, ..color });
+            canvas.fill_rounded_rect(bar, BAR / 2.0, paint);
             let at = Point::new(bar.x + color.a as f32 / 255.0 * bar.w, bar.y + BAR / 2.0);
             paint_handle(canvas, at, BAR / 2.0 + 1.0, color);
         }
@@ -678,10 +684,8 @@ fn paint_swatch(canvas: &mut Canvas, r: Rect, color: Color, radius: f32, edge: C
 }
 
 fn paint_checker(canvas: &mut Canvas, r: Rect, radius: f32) {
-    canvas.fill_rounded_rect_with(r, radius, |p| {
-        let cell = ((p.x - r.x) / CHECKER).floor() as i32 + ((p.y - r.y) / CHECKER).floor() as i32;
-        if cell % 2 == 0 { Color::rgb(0xFFFFFF) } else { Color::rgb(0xCCCCCC) }
-    });
+    let paint = Paint::Checker { origin: r.origin(), cell: CHECKER, a: Color::rgb(0xFFFFFF), b: Color::rgb(0xCCCCCC) };
+    canvas.fill_rounded_rect(r, radius, paint);
 }
 
 /// A round handle at `at`: white ring, dark outline, filled with `fill`.

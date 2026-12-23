@@ -16,6 +16,43 @@ struct Entry {
 
 thread_local! {
     static TIMERS: RefCell<Vec<Entry>> = const { RefCell::new(Vec::new()) };
+    static FRAME_FNS: RefCell<Vec<(Box<dyn FnMut()>, Rc<Cell<bool>>)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Call `f` right before every frame is drawn, and keep frames coming,
+/// until stopped: for smooth animation, one update per frame shown (at the
+/// screen's refresh rate with vsync, as fast as possible without). Move
+/// things by the time passed, not per call, so speed doesn't depend on FPS.
+///
+/// ```ignore
+/// let began = Instant::now();
+/// every_frame(move || dot.set_x(began.elapsed().as_secs_f32() * 100.0));
+/// ```
+pub fn every_frame(f: impl FnMut() + 'static) -> Timer {
+    let stopped = Rc::new(Cell::new(false));
+    FRAME_FNS.with(|t| t.borrow_mut().push((Box::new(f), stopped.clone())));
+    Timer(stopped)
+}
+
+/// Run the `every_frame` callbacks for the frame about to be drawn, and ask
+/// for another frame while any are left.
+pub(crate) fn run_frame_fns() {
+    let mut fns = FRAME_FNS.with(|t| std::mem::take(&mut *t.borrow_mut()));
+    for (f, stopped) in fns.iter_mut() {
+        if !stopped.get() {
+            f();
+        }
+    }
+    fns.retain(|(_, stopped)| !stopped.get());
+    let any = FRAME_FNS.with(|t| {
+        let mut t = t.borrow_mut();
+        fns.append(&mut t);
+        *t = fns;
+        !t.is_empty()
+    });
+    if any {
+        crate::ui::animation::request_frame();
+    }
 }
 
 /// A running timer; `stop` it to cancel. Dropping the handle does not

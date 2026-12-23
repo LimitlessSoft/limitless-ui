@@ -8,12 +8,22 @@ use crate::base::color::Color;
 
 /// A width x height grid of RGBA8 pixels (straight, not premultiplied
 /// alpha), rows top to bottom.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct Bitmap {
     width: usize,
     height: usize,
     pixels: Vec<u8>,
+    /// `content_hash`, computed on first use (pixels never change).
+    hash: std::cell::OnceCell<u64>,
 }
+
+impl PartialEq for Bitmap {
+    fn eq(&self, other: &Self) -> bool {
+        self.width == other.width && self.height == other.height && self.pixels == other.pixels
+    }
+}
+
+impl Eq for Bitmap {}
 
 impl Bitmap {
     /// Wrap raw RGBA8 pixels. Panics unless `pixels.len() == width * height * 4`.
@@ -27,6 +37,7 @@ impl Bitmap {
             width,
             height,
             pixels,
+            hash: std::cell::OnceCell::new(),
         }
     }
 
@@ -40,6 +51,18 @@ impl Bitmap {
             }
         }
         Bitmap::from_rgba(width, height, pixels)
+    }
+
+    /// A hash of the size and pixels, so a redraw can tell whether the
+    /// image changed. Computed once.
+    pub fn content_hash(&self) -> u64 {
+        *self.hash.get_or_init(|| {
+            use std::hash::{Hash, Hasher};
+            let mut h = crate::render::frame::FxHasher::default();
+            (self.width, self.height).hash(&mut h);
+            h.write(&self.pixels);
+            h.finish()
+        })
     }
 
     /// Decode a PNG (with the `png` feature), BMP, PPM, PGM or PAM file,

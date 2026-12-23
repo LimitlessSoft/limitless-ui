@@ -3,15 +3,16 @@ use std::f32::consts::FRAC_PI_2;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use crate::ui::animation::FrameClock;
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
-use crate::render::canvas::Canvas;
+use crate::render::canvas::{Arc, Canvas};
 use crate::render::text::Text;
 use crate::ui::animation::{ease_out, request_frame};
 use crate::ui::theme;
 use crate::ui::widget::{Constraints, Input, Sizing, Widget, WidgetBase};
 
-use super::chart_kit::{dot, lerp, pick_size, plain_format, rect, small_font, Format, PAD};
+use super::chart_kit::{dot, lerp, pick_size, plain_format, small_font, Format, PAD};
 
 /// Size used for `Sizing::Fit`, or when the parent offers unlimited room.
 const NATURAL: Size = Size::new(240.0, 170.0);
@@ -84,6 +85,7 @@ impl Frame {
 
 /// Angle of the direction `(dx, dy)`, clockwise from straight up, in
 /// `-PI..PI` (so arcs centered on the top need no wrapping).
+#[cfg(test)]
 fn angle_of(dx: f32, dy: f32) -> f32 {
     let a = dy.atan2(dx) + FRAC_PI_2;
     if a > std::f32::consts::PI { a - std::f32::consts::TAU } else { a }
@@ -185,7 +187,7 @@ impl Gauge {
         }
         let from = self.shown();
         self.0.value.set(value);
-        self.0.animation.set(Some((Instant::now(), from)));
+        self.0.animation.set(Some((crate::ui::animation::now(), from)));
     }
 
     fn clamp(&self, v: f32) -> f32 {
@@ -202,7 +204,7 @@ impl Gauge {
     fn shown(&self) -> f32 {
         let target = self.get();
         let Some((start, from)) = self.0.animation.get() else { return target };
-        let t = start.elapsed().as_secs_f32() / ANIMATION.as_secs_f32();
+        let t = start.frame_elapsed().as_secs_f32() / ANIMATION.as_secs_f32();
         if t >= 1.0 {
             self.0.animation.set(None);
             return target;
@@ -239,13 +241,9 @@ impl Gauge {
             return;
         }
         let c = f.center;
-        let area = rect(c.x - r1, c.y - r1, 2.0 * r1, 2.0 * r1);
-        canvas.fill_shape(area, color, |p| {
-            let (dx, dy) = (p.x - c.x, p.y - c.y);
-            let d = (dx * dx + dy * dy).sqrt();
-            let a = angle_of(dx, dy);
-            d >= r0 && d <= r1 && a >= a0 && a <= a1
-        });
+        // `angle_of` counts from straight up; `Arc` from pointing right.
+        let arc = Arc { center: c, outer: r1, inner: r0, start: a0 - FRAC_PI_2, sweep: a1 - a0, round_caps: false, inset: 0.0 };
+        canvas.fill_arc(arc, color);
         // Round ends.
         let mid = (r0 + r1) / 2.0;
         let cap = (r1 - r0) / 2.0;

@@ -16,12 +16,14 @@
 //!
 //!     list.add(&button);
 //!     window.add(&list);
-//!     run(window)
+//!     run(window, &[Backend::Vulkan, Backend::Gl, Backend::Cpu])
 //! }
 //! ```
 
 use std::cell::{Cell, RefCell};
 use std::error::Error;
+
+use crate::platform::backend::Backend;
 use std::rc::{Rc, Weak};
 
 use crate::base::geometry::{Point, Size};
@@ -695,8 +697,16 @@ pub(crate) fn take_queued() -> Vec<Window> {
 
 /// Open `main` plus every window passed to `show()`, and block until `main`
 /// is closed (which closes the others too).
-pub fn run(main: Window) -> Result<(), Box<dyn Error>> {
-    runtime::run(main)
+///
+/// `backends` lists how to draw, most wanted first; the first that works
+/// on this machine draws every window. An empty list means
+/// `Backend::ALL` (GPU first, CPU last). For example:
+///
+/// ```ignore
+/// run(window, &[Backend::Vulkan, Backend::Gl, Backend::Cpu])?;
+/// ```
+pub fn run(main: Window, backends: &[Backend]) -> Result<(), Box<dyn Error>> {
+    runtime::run(main, backends)
 }
 
 #[cfg(test)]

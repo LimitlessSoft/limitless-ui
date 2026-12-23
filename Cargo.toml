@@ -14,9 +14,14 @@ winit = "0.30"      # window + input only, no drawing
 softbuffer = "0.4"  # raw &mut [u32] pixel buffer for that window
 ab_glyph = "0.2"    # glyph outlines read on demand, rasterized to coverage bitmaps
 png = { version = "0.18", optional = true }  # PNG decoding for Image (feature `png`)
+# GPU rendering (feature `gpu`): one API over Vulkan, Metal, DX12 and OpenGL.
+wgpu = { version = "31", optional = true, default-features = false, features = ["vulkan", "metal", "dx12", "gles", "wgsl", "std"] }
+pollster = { version = "0.4", optional = true }  # waits for wgpu's async setup calls
 
 [features]
-default = []
+default = ["gpu"]
+# The GPU renderer (wgpu). Without it every window uses the CPU renderer.
+gpu = ["dep:wgpu", "dep:pollster"]
 # Load PNG files in `Image::load` / `Bitmap::decode`. BMP and PPM/PGM/PAM
 # need no extra dependencies and always work.
 png = ["dep:png"]

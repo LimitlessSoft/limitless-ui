@@ -2,6 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use crate::ui::animation::FrameClock;
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
@@ -298,7 +299,7 @@ impl CheckBox {
     }
 
     fn animate(&self, from: f32) {
-        self.0.animation.set(Some((Instant::now(), from)));
+        self.0.animation.set(Some((crate::ui::animation::now(), from)));
     }
 
     /// 0 = empty, 1 = filled with the mark at full size, in between while moving.
@@ -307,7 +308,7 @@ impl CheckBox {
         let Some((start, from)) = self.0.animation.get() else {
             return target;
         };
-        let t = start.elapsed().as_secs_f32() / ANIMATION.as_secs_f32();
+        let t = start.frame_elapsed().as_secs_f32() / ANIMATION.as_secs_f32();
         if t >= 1.0 {
             self.0.animation.set(None);
             return target;

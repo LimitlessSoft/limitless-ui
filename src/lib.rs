@@ -15,16 +15,21 @@ pub use ui::icons::set_icons;
 pub use ui::scale::set_scale;
 pub use ui::theme::{clear_overrides, override_theme, remove_override, set_theme};
 pub use ui::power_window::{MenuKind, PowerWindow};
+pub use platform::backend::{active_backend, set_backends, set_vsync, simulate_gpu_loss, vsync, Backend};
 pub use ui::window::{run, show, Window, WindowIcon};
+#[doc(hidden)]
+pub use platform::offscreen::Offscreen;
 
 pub mod prelude {
+    pub use crate::platform::backend::{active_backend, set_backends, set_vsync, simulate_gpu_loss, vsync, Backend};
     pub use crate::base::color::Color;
     pub use crate::base::geometry::{Point, Rect, Size};
     pub use crate::render::bitmap::Bitmap;
-    pub use crate::render::canvas::{Canvas, ImageStyle};
+    pub use crate::render::canvas::{Arc, Canvas, ImageStyle, Paint, Stops};
+    pub use crate::render::frame::Frame;
     pub use crate::render::text::Text;
     pub use crate::ui::container::{ChildData, Children, Container};
-    pub use crate::ui::animation::request_frame;
+    pub use crate::ui::animation::{frames_drawn, request_frame};
     pub use crate::ui::chrome::{Decorations, TitleBar};
     pub use crate::ui::clipboard;
     pub use crate::ui::icons::{set_icons, DefaultIcons, Icon, IconSet};
@@ -34,7 +39,7 @@ pub mod prelude {
         self, clear_overrides, override_theme, remove_override, set_theme, OverrideId, Theme,
         WindowStyle,
     };
-    pub use crate::ui::timer::{after, every, Timer};
+    pub use crate::ui::timer::{after, every, every_frame, Timer};
     pub use crate::ui::widget::{
         Action, Align, Constraints, Cursor, DragFn, Input, Key, Sizing, Widget, WidgetBase,
     };

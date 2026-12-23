@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::base::geometry::{Point, Rect, Size};
-use crate::render::canvas::Canvas;
+use crate::render::canvas::{Arc, Canvas};
 use crate::render::text::Text;
 use crate::ui::theme;
 use crate::ui::widget::{Action, Constraints, Input, Key, Widget, WidgetBase};
@@ -514,10 +514,7 @@ impl Widget for TimePicker {
         );
         let c = Point::new(icon.x + ICON / 2.0, icon.y + ICON / 2.0);
         let (outer, inner) = (ICON / 2.0, ICON / 2.0 - 1.4);
-        canvas.fill_shape(icon, t.text_dim, |p| {
-            let d = ((p.x - c.x).powi(2) + (p.y - c.y).powi(2)).sqrt();
-            d <= outer && d >= inner
-        });
+        canvas.fill_arc(Arc { inner, ..Arc::ring(c, outer / 2.0, outer) }, t.text_dim);
         // The hands show the time set (or ten past ten).
         let (hours, minutes) = time.map_or((10.0, 10.0), |t| (t.hour as f32 % 12.0 + t.minute as f32 / 60.0, t.minute as f32));
         for (turns, len) in [(hours / 12.0, ICON * 0.24), (minutes / 60.0, ICON * 0.34)] {

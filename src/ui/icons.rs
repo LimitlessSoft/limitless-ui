@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::base::color::Color;
-use crate::base::geometry::{Point, Rect};
+use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 
 /// The icons widgets can ask for. More will be added over time, so icon
@@ -673,5 +673,12 @@ pub fn set_icons(icons: impl IconSet + 'static) {
 /// Draw `icon` with the current icon set. What widgets call.
 pub fn draw(canvas: &mut Canvas, icon: Icon, area: Rect, color: Color) {
     let icons = CURRENT.with(|c| c.borrow().clone());
-    icons.draw(canvas, icon, area, color);
+    // An icon only depends on the set, which icon, where and what color, so
+    // partial redraws can skip it when those stay the same. Strokes may
+    // poke a little past `area`.
+    let pad = area.w.max(area.h) * 0.25 + 1.0;
+    let bounds = Rect::new(Point::new(area.x - pad, area.y - pad), Size::new(area.w + 2.0 * pad, area.h + 2.0 * pad));
+    let set = Rc::as_ptr(&icons) as *const () as usize;
+    let key = (set, icon, area.x.to_bits(), area.y.to_bits(), area.w.to_bits(), area.h.to_bits(), color.r, color.g, color.b, color.a);
+    canvas.keyed(bounds, key, |canvas| icons.draw(canvas, icon, area, color));
 }

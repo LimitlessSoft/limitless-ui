@@ -190,31 +190,7 @@ impl Container for Panel {
 /// Unlike filling a bigger rectangle and a smaller one on top, it leaves
 /// the inside as it was.
 pub(crate) fn stroke_rounded_rect(canvas: &mut Canvas, r: Rect, radius: f32, width: f32, color: Color) {
-    if r.w <= 0.0 || r.h <= 0.0 {
-        return;
-    }
-    let rad = radius.min(r.w / 2.0).min(r.h / 2.0).max(0.0);
-    let w = width.min(r.w / 2.0).min(r.h / 2.0);
-    // Straight edges between the corners.
-    let (x0, y0, x1, y1) = (r.x + rad, r.y + rad, r.x + r.w - rad, r.y + r.h - rad);
-    canvas.fill_rect(Rect::new(Point::new(x0, r.y), Size::new(x1 - x0, w)), color);
-    canvas.fill_rect(Rect::new(Point::new(x0, r.y + r.h - w), Size::new(x1 - x0, w)), color);
-    canvas.fill_rect(Rect::new(Point::new(r.x, y0), Size::new(w, y1 - y0)), color);
-    canvas.fill_rect(Rect::new(Point::new(r.x + r.w - w, y0), Size::new(w, y1 - y0)), color);
-    if rad <= 0.0 {
-        return;
-    }
-    // Quarter rings at the corners.
-    for (cx, cy) in [(x0, y0), (x1, y0), (x0, y1), (x1, y1)] {
-        let area = Rect::new(
-            Point::new(if cx == x0 { r.x } else { x1 }, if cy == y0 { r.y } else { y1 }),
-            Size::new(rad, rad),
-        );
-        canvas.fill_shape(area, color, |p| {
-            let d = ((p.x - cx).powi(2) + (p.y - cy).powi(2)).sqrt();
-            d <= rad && d >= rad - w
-        });
-    }
+    canvas.stroke_rounded_rect(r, radius, width, color);
 }
 
 /// A soft drop shadow under `r`: a few faint, growing rounded rectangles,

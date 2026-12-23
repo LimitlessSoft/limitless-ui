@@ -3,6 +3,7 @@ use std::f32::consts::TAU;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use crate::ui::animation::FrameClock;
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
@@ -351,7 +352,7 @@ impl Toast {
     /// Show it in `window`. Returns another handle, e.g. to `dismiss` it.
     /// A toast with the same `id` already there is replaced in place.
     pub fn show(&self, window: &Window) -> Toast {
-        self.0.shown_at.set(Some(Instant::now()));
+        self.0.shown_at.set(Some(crate::ui::animation::now()));
         self.0.dismissed_at.set(None);
         self.0.paused_since.set(None);
         self.0.paused_for.set(Duration::ZERO);
@@ -366,7 +367,7 @@ impl Toast {
     /// Start fading it out now.
     pub fn dismiss(&self) {
         if self.0.dismissed_at.get().is_none() {
-            self.0.dismissed_at.set(Some(Instant::now()));
+            self.0.dismissed_at.set(Some(crate::ui::animation::now()));
             request_frame();
         }
     }
@@ -397,7 +398,7 @@ impl Toast {
 
     /// Show it fully at once and start its countdown again.
     fn restart(&self) {
-        self.0.shown_at.set(Some(Instant::now() - FADE_IN));
+        self.0.shown_at.set(Some(crate::ui::animation::now() - FADE_IN));
         self.0.paused_since.set(None);
         self.0.paused_for.set(Duration::ZERO);
         self.wake_later();
@@ -405,7 +406,7 @@ impl Toast {
 
     /// Wake up when it should start fading (timers repaint windows).
     fn wake_later(&self) {
-        if let Some(left) = self.time_left(Instant::now()) {
+        if let Some(left) = self.time_left(crate::ui::animation::now()) {
             after(left, || {});
         }
     }
@@ -536,7 +537,7 @@ impl ToastStack {
 
     /// The showing toast with `id`, if any.
     fn find(&self, id: &str) -> Option<Toast> {
-        let now = Instant::now();
+        let now = crate::ui::animation::now();
         self.0
             .toasts
             .borrow()
@@ -588,7 +589,7 @@ impl Widget for ToastStack {
     /// `origin` and `constraints.max` are the window's content area; the
     /// toasts stack up from its bottom-right corner.
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {
-        let now = Instant::now();
+        let now = crate::ui::animation::now();
         let mut gone = Vec::new();
         self.0.toasts.borrow_mut().retain(|t| {
             let keep = t.opacity(now).is_some();
@@ -647,7 +648,7 @@ impl Widget for ToastStack {
     }
 
     fn paint(&self, canvas: &mut Canvas, input: &Input) {
-        let now = Instant::now();
+        let now = crate::ui::animation::now();
         for toast in self.0.toasts.borrow().iter() {
             let over = input.mouse.is_some_and(|m| toast.0.rect.get().contains(m));
             toast.hover(over, now);
@@ -835,9 +836,9 @@ fn paint_spinner(canvas: &mut Canvas, area: Rect, color: Color) {
 /// Seconds since the first call: a steady clock for the spinner.
 fn epoch_secs() -> f32 {
     thread_local! {
-        static START: Instant = Instant::now();
+        static START: Instant = crate::ui::animation::now();
     }
-    START.with(|s| s.elapsed().as_secs_f32())
+    START.with(|s| s.frame_elapsed().as_secs_f32())
 }
 
 fn union(a: Rect, b: Rect) -> Rect {
@@ -878,7 +879,7 @@ mod tests {
     #[test]
     fn fades_in_stays_and_fades_out() {
         let toast = Toast::new("hi").duration(Duration::from_secs(2));
-        assert!(toast.opacity(Instant::now()).is_none()); // not shown yet
+        assert!(toast.opacity(crate::ui::animation::now()).is_none()); // not shown yet
         let window = Window::new("test");
         toast.show(&window);
         let start = toast.0.shown_at.get().unwrap();
@@ -897,13 +898,13 @@ mod tests {
         let start = stay.0.shown_at.get().unwrap();
         assert_eq!(stay.opacity(start + Duration::from_secs(3600)), Some((1.0, false)));
         stay.dismiss();
-        assert!(stay.opacity(Instant::now() + Duration::from_secs(1)).is_none());
+        assert!(stay.opacity(crate::ui::animation::now() + Duration::from_secs(1)).is_none());
 
         let busy = Toast::new("Uploading").kind(ToastKind::Loading).show(&window);
-        assert!(busy.deadline(Instant::now()).is_none());
+        assert!(busy.deadline(crate::ui::animation::now()).is_none());
         busy.set_kind(ToastKind::Success);
         // Done: it counts down from now.
-        let left = busy.time_left(Instant::now()).unwrap();
+        let left = busy.time_left(crate::ui::animation::now()).unwrap();
         assert!(left > Duration::from_secs(3) && left <= DEFAULT_DURATION);
     }
 
@@ -921,7 +922,7 @@ mod tests {
         assert!(toast.opacity(start + Duration::from_secs(12)).is_none());
 
         let fixed = Toast::new("y").pause_on_hover(false).show(&window);
-        fixed.hover(true, Instant::now());
+        fixed.hover(true, crate::ui::animation::now());
         assert!(fixed.0.paused_since.get().is_none());
     }
 
@@ -935,7 +936,7 @@ mod tests {
         assert_eq!(all.len(), 2);
         assert!(Rc::ptr_eq(&all[0].0, &c.0) && Rc::ptr_eq(&all[1].0, &b.0));
         // It took the old one's place without fading in again.
-        assert_eq!(c.opacity(Instant::now()).map(|(k, _)| k), Some(1.0));
+        assert_eq!(c.opacity(crate::ui::animation::now()).map(|(k, _)| k), Some(1.0));
         assert!(Toast::find(&window, "job").is_some_and(|t| Rc::ptr_eq(&t.0, &c.0)));
         assert!(Toast::dismiss_id(&window, "job"));
         assert!(!Toast::dismiss_id(&window, "nope"));
@@ -991,7 +992,7 @@ mod tests {
         stack.layout(&text, Point::ZERO, loose);
         assert!(first.0.dismissed_at.get().is_some());
         // Once faded, it leaves and says so.
-        first.0.dismissed_at.set(Some(Instant::now() - Duration::from_secs(1)));
+        first.0.dismissed_at.set(Some(crate::ui::animation::now() - Duration::from_secs(1)));
         stack.layout(&text, Point::ZERO, loose);
         assert!(gone.get());
         assert_eq!(stack.toasts().len(), 2);

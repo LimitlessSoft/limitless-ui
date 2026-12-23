@@ -2,6 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use crate::ui::animation::FrameClock;
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
@@ -171,7 +172,7 @@ impl Drawer {
         self.0.children.set_window(window.downgrade());
         *self.0.prev_focus.borrow_mut() = window.focused();
         window.clear_focus();
-        self.0.opened_at.set(Some(Instant::now()));
+        self.0.opened_at.set(Some(crate::ui::animation::now()));
         window.push_layer(self, Layer::Modal);
     }
 
@@ -216,7 +217,7 @@ impl Drawer {
             .0
             .opened_at
             .get()
-            .map_or(1.0, |at| at.elapsed().as_secs_f32() / SLIDE_IN.as_secs_f32());
+            .map_or(1.0, |at| at.frame_elapsed().as_secs_f32() / SLIDE_IN.as_secs_f32());
         if k < 1.0 {
             request_frame();
         }
@@ -374,7 +375,7 @@ impl Widget for Drawer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::prelude::*;
+    
 
     #[test]
     fn slides_from_each_side_and_closes() {

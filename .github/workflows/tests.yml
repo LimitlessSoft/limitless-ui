@@ -20,10 +20,11 @@ jobs:
   # Compile the tests once and package them, so the shards don't each rebuild.
   build:
     name: Build tests
-    runs-on: limitless-runners
+    runs-on: limitless-public
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@nextest
       - run: cargo nextest archive --workspace --archive-file nextest.tar.zst
       - uses: actions/upload-artifact@v4
@@ -36,7 +37,7 @@ jobs:
   test:
     name: Tests (shard ${{ matrix.shard }}/4)
     needs: build
-    runs-on: limitless-runners
+    runs-on: limitless-public
     strategy:
       fail-fast: false
       matrix:
@@ -58,33 +59,36 @@ jobs:
   # nextest can't run doc examples, so they get their own job.
   doctest:
     name: Doc tests
-    runs-on: limitless-runners
+    runs-on: limitless-public
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace --doc
 
   features:
     name: Tests (feature png)
-    runs-on: limitless-runners
+    runs-on: limitless-public
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
       - run: cargo test --features png --lib
 
   demos:
     name: Build demos and benchmarks
-    runs-on: limitless-runners
+    runs-on: limitless-public
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
       - run: cargo build --examples --benches
 
   # Not required yet: the code isn't rustfmt-clean and has clippy errors.
   # Move these into `needs` of `ci-ok` once fixed.
   fmt:
     name: Format (advisory)
-    runs-on: limitless-runners
+    runs-on: limitless-public
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4
@@ -95,13 +99,14 @@ jobs:
 
   clippy:
     name: Clippy (advisory)
-    runs-on: limitless-runners
+    runs-on: limitless-public
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+      - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --workspace --all-targets -- -D warnings
 
   # Single required status check for branch protection.
@@ -109,7 +114,7 @@ jobs:
     name: CI OK
     if: always()
     needs: [test, doctest, features, demos]
-    runs-on: limitless-runners
+    runs-on: limitless-public
     steps:
       - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped')
         run: exit 1

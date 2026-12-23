@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
-use crate::render::canvas::Canvas;
+use crate::render::canvas::{Arc, Canvas};
 use crate::render::text::Text;
 use crate::ui::modifiers;
 use crate::ui::theme;
@@ -628,14 +628,7 @@ impl Slider {
                 // A ring just outside the thumb.
                 let outer = THUMB / 2.0 + RING * 2.0;
                 let inner = THUMB / 2.0 + RING;
-                let ring = Rect::new(
-                    Point::new(c.x - outer, c.y - outer),
-                    Size::new(2.0 * outer, 2.0 * outer),
-                );
-                canvas.fill_shape(ring, accent, |p| {
-                    let d2 = (p.x - c.x).powi(2) + (p.y - c.y).powi(2);
-                    d2 <= outer * outer && d2 >= inner * inner
-                });
+                canvas.fill_arc(Arc { inner, ..Arc::ring(c, outer / 2.0, outer) }, accent);
             }
             let thumb = Rect::new(
                 Point::new(c.x - THUMB / 2.0, c.y - THUMB / 2.0),
