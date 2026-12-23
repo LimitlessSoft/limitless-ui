@@ -7,16 +7,27 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use crate::platform::simulator::{self, Owner};
+
 struct Entry {
     next: Instant,
     period: Duration,
     f: Box<dyn FnMut()>,
     stopped: Rc<Cell<bool>>,
+    /// The app that started it, when several run (in the device preview).
+    owner: Owner,
+}
+
+/// A callback of `every_frame`.
+struct FrameFn {
+    f: Box<dyn FnMut()>,
+    stopped: Rc<Cell<bool>>,
+    owner: Owner,
 }
 
 thread_local! {
     static TIMERS: RefCell<Vec<Entry>> = const { RefCell::new(Vec::new()) };
-    static FRAME_FNS: RefCell<Vec<(Box<dyn FnMut()>, Rc<Cell<bool>>)>> = const { RefCell::new(Vec::new()) };
+    static FRAME_FNS: RefCell<Vec<FrameFn>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Call `f` right before every frame is drawn, and keep frames coming,
@@ -30,7 +41,9 @@ thread_local! {
 /// ```
 pub fn every_frame(f: impl FnMut() + 'static) -> Timer {
     let stopped = Rc::new(Cell::new(false));
-    FRAME_FNS.with(|t| t.borrow_mut().push((Box::new(f), stopped.clone())));
+    FRAME_FNS.with(|t| {
+        t.borrow_mut().push(FrameFn { f: Box::new(f), stopped: stopped.clone(), owner: simulator::owner() })
+    });
     Timer(stopped)
 }
 
@@ -38,12 +51,13 @@ pub fn every_frame(f: impl FnMut() + 'static) -> Timer {
 /// for another frame while any are left.
 pub(crate) fn run_frame_fns() {
     let mut fns = FRAME_FNS.with(|t| std::mem::take(&mut *t.borrow_mut()));
-    for (f, stopped) in fns.iter_mut() {
-        if !stopped.get() {
-            f();
+    for entry in fns.iter_mut() {
+        if !entry.stopped.get() && !entry.owner.is_gone() {
+            let _running = entry.owner.enter();
+            (entry.f)();
         }
     }
-    fns.retain(|(_, stopped)| !stopped.get());
+    fns.retain(|e| !e.stopped.get() && !e.owner.is_gone());
     let any = FRAME_FNS.with(|t| {
         let mut t = t.borrow_mut();
         fns.append(&mut t);
@@ -86,6 +100,7 @@ pub fn every(period: Duration, f: impl FnMut() + 'static) -> Timer {
             period,
             f: Box::new(f),
             stopped: stopped.clone(),
+            owner: simulator::owner(),
         })
     });
     Timer(stopped)
@@ -111,6 +126,7 @@ pub fn after(delay: Duration, f: impl FnOnce() + 'static) -> Timer {
                 }
             }),
             stopped: stopped.clone(),
+            owner: simulator::owner(),
         })
     });
     Timer(stopped)
@@ -123,7 +139,8 @@ pub(crate) fn run_due(now: Instant) -> (bool, Option<Instant>) {
     let mut timers = TIMERS.with(|t| std::mem::take(&mut *t.borrow_mut()));
     let mut ran = false;
     for entry in timers.iter_mut() {
-        if entry.next <= now && !entry.stopped.get() {
+        if entry.next <= now && !entry.stopped.get() && !entry.owner.is_gone() {
+            let _running = entry.owner.enter();
             (entry.f)();
             ran = true;
             // Skip missed ticks instead of firing them all at once.
@@ -132,7 +149,7 @@ pub(crate) fn run_due(now: Instant) -> (bool, Option<Instant>) {
             }
         }
     }
-    timers.retain(|e| !e.stopped.get());
+    timers.retain(|e| !e.stopped.get() && !e.owner.is_gone());
     let next = TIMERS.with(|t| {
         let mut t = t.borrow_mut();
         // Keep timers started by the callbacks too.

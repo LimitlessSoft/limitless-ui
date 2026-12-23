@@ -98,6 +98,25 @@ impl Device {
         })
     }
 
+    /// The devices called `names`, as for `find`, with commas between them;
+    /// or `all` of them.
+    pub fn find_all(names: &str) -> Result<Vec<Device>, String> {
+        if names.trim().eq_ignore_ascii_case("all") {
+            return Ok(Device::all().collect());
+        }
+        // Some names have a comma themselves.
+        if let Ok(device) = Device::find(names) {
+            return Ok(vec![device]);
+        }
+        names.split(',').filter(|name| !name.trim().is_empty()).map(Device::find).collect()
+    }
+
+    /// The index of the first device of the group it is in, unless custom.
+    pub(crate) fn group(&self) -> Option<usize> {
+        let index = Device::all().position(|d| d == *self)?;
+        Device::groups().map(|(first, _)| first).filter(|first| *first <= index).last()
+    }
+
     pub(crate) fn is_touch(&self) -> bool {
         self.kind != Kind::Desktop
     }
@@ -147,6 +166,15 @@ mod tests {
         for bad in ["", "nokia", "x", "NaNx5"] {
             assert!(Device::find(bad).unwrap_err().contains("iPhone SE"), "{bad}");
         }
+    }
+
+    #[test]
+    fn finds_several() {
+        let names = |s| Device::find_all(s).map(|all| all.iter().map(|d| d.name).collect::<Vec<_>>());
+        assert_eq!(names("pixel-9, ipad-mini,600x900").unwrap(), ["Pixel 9", "iPad mini", "Custom"]);
+        assert_eq!(names("Galaxy Z Fold6, closed").unwrap(), ["Galaxy Z Fold6, closed"]);
+        assert_eq!(names("all").unwrap().len(), Device::all().count());
+        assert!(names("pixel-9,nokia").unwrap_err().contains("\"nokia\""));
     }
 
     #[test]

@@ -28,6 +28,7 @@ use std::rc::{Rc, Weak};
 
 use crate::base::geometry::{Point, Rect, Size};
 use crate::platform::runtime;
+use crate::platform::simulator::{self, Owner};
 use crate::ui::chrome::Decorations;
 use crate::ui::container::Container;
 use crate::ui::modifiers;
@@ -732,18 +733,31 @@ impl Window {
 }
 
 thread_local! {
-    /// Windows passed to `show()` that the runtime has not opened yet.
-    static QUEUE: RefCell<Vec<Window>> = const { RefCell::new(Vec::new()) };
+    /// Windows passed to `show()` that the runtime has not opened yet, and
+    /// the app that did.
+    static QUEUE: RefCell<Vec<(Owner, Window)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Open `window` next to the main one. Call before `run`, or anywhere while
 /// it is running (e.g. in a button's `on_click`).
 pub fn show(window: Window) {
-    QUEUE.with(|q| q.borrow_mut().push(window));
+    QUEUE.with(|q| q.borrow_mut().push((simulator::owner(), window)));
 }
 
 pub(crate) fn take_queued() -> Vec<Window> {
-    QUEUE.with(|q| std::mem::take(&mut *q.borrow_mut()))
+    QUEUE.with(|q| q.borrow_mut().drain(..).map(|(_, window)| window).collect())
+}
+
+/// The ones `owner` passed to `show()`, or nobody in particular did.
+pub(crate) fn take_queued_by(owner: Owner) -> Vec<Window> {
+    let nobody = Owner::default();
+    QUEUE.with(|q| {
+        let mut queue = q.borrow_mut();
+        let (taken, left) = queue.drain(..).partition(|(by, _)| *by == owner || *by == nobody);
+        *queue = left;
+        let taken: Vec<(Owner, Window)> = taken;
+        taken.into_iter().map(|(_, window)| window).collect()
+    })
 }
 
 /// Open `main` plus every window passed to `show()`, and block until `main`
