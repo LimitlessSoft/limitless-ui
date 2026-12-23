@@ -23,16 +23,25 @@
 //! LIMITLESS_UI_DEVICE=all cargo run
 //! ```
 //!
+//! With `LIMITLESS_UI_SCREENSHOTS` it saves a picture of the app on every
+//! device in that folder instead of opening (see `Preview::screenshots`):
+//!
+//! ```sh
+//! LIMITLESS_UI_SCREENSHOTS=shots cargo run
+//! ```
+//!
 //! `Preview` always shows devices. The copies share the theme, the UI scale
 //! and whatever the app itself keeps in statics; the rest is their own.
 
 mod board;
 mod device;
 mod keyboard;
+mod screenshots;
 mod stage;
 
 use std::cell::Cell;
 use std::error::Error;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use limitless_ui::prelude::*;
@@ -44,13 +53,28 @@ use stage::Event;
 /// Names the devices `run` shows the app on.
 pub const VARIABLE: &str = "LIMITLESS_UI_DEVICE";
 
+/// Names the folder `run` saves screenshots in, instead of opening the app.
+pub const SCREENSHOTS: &str = "LIMITLESS_UI_SCREENSHOTS";
+
 /// `limitless_ui::run` with the window `app` builds, on simulated devices if
 /// `LIMITLESS_UI_DEVICE` names any. An error if there is no such device.
+///
+/// If `LIMITLESS_UI_SCREENSHOTS` names a folder, saves screenshots there and
+/// returns: of the devices named, or of all.
 pub fn run(app: impl Fn() -> Window + 'static, backends: &[Backend]) -> Result<(), Box<dyn Error>> {
-    match std::env::var(VARIABLE) {
-        Ok(names) if !names.trim().is_empty() => Preview::new(app).devices(Device::find_all(&names)?).run(backends),
-        _ => limitless_ui::run(app(), backends),
+    let devices = match std::env::var(VARIABLE) {
+        Ok(names) => Device::find_all(&names)?,
+        Err(_) => Vec::new(),
+    };
+    if let Some(folder) = std::env::var_os(SCREENSHOTS).filter(|folder| !folder.is_empty()) {
+        let saved = Preview::new(app).devices(devices).screenshots(&folder)?;
+        println!("Saved {} screenshots in {}", saved.len(), Path::new(&folder).display());
+        return Ok(());
     }
+    if devices.is_empty() {
+        return limitless_ui::run(app(), backends);
+    }
+    Preview::new(app).devices(devices).run(backends)
 }
 
 /// An app shown on one or more simulated devices, side by side, next to
@@ -86,6 +110,35 @@ impl Preview {
     pub fn run(self, backends: &[Backend]) -> Result<(), Box<dyn Error>> {
         let (window, _board) = self.window();
         limitless_ui::run(window, backends)
+    }
+
+    /// Save pictures of the app in `folder`, without opening a window, and
+    /// return the files. Nothing has to be on screen, so it works on a
+    /// server too.
+    ///
+    /// Each device gets a picture of its screen, `pixel-9.png`, and a phone
+    /// or tablet another one turned, `pixel-9-landscape.png`. With several
+    /// devices, `overview.png` has them all side by side. Files with these
+    /// names are replaced. The devices are those given, or all of them.
+    ///
+    /// They show how the app starts, about a second after. For another page
+    /// or theme, let the function that builds the window open or set it, and
+    /// use another folder:
+    ///
+    /// ```no_run
+    /// # use limitless_device_preview::Preview;
+    /// # use limitless_ui::prelude::*;
+    /// # fn main_window() -> Window { Window::new("App") }
+    /// let dark = || {
+    ///     set_theme(Theme::dark());
+    ///     main_window()
+    /// };
+    /// Preview::new(dark).screenshots("shots/dark")?;
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn screenshots(self, folder: impl AsRef<Path>) -> Result<Vec<PathBuf>, Box<dyn Error>> {
+        let devices = if self.devices.is_empty() { Device::all().collect() } else { self.devices };
+        screenshots::save(Text::load_default()?, self.app, &devices, folder.as_ref())
     }
 
     fn window(self) -> (Window, Board) {

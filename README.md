@@ -63,6 +63,7 @@ What differs on a phone:
 cargo run -p limitless-device-preview --example demo              # the demo on a phone, on your desktop
 cargo run -p limitless-device-preview --example demo -- ipad-mini # on another device, or a size: 600x900
 cargo run -p limitless-device-preview --example demo -- pixel-9,ipad-mini,laptop # side by side; `all` for every device
+cargo run -p limitless-device-preview --example demo -- --screenshots shots      # pictures of it on every device, in shots/
 ```
 
 `packages/device-preview` shows an app on simulated phones, foldables, tablets and computer screens: with their size, system bars and
@@ -77,6 +78,15 @@ limitless_device_preview::run(main_window, &[Backend::Vulkan, Backend::Gl, Backe
 
 Side by side, all devices are drawn at the same scale. Each runs its own copy of the app, so you can be on a different page on each. The
 controls and your keyboard are for the one you clicked last. The copies share the theme, the UI scale and whatever the app keeps in statics.
+
+To save pictures instead, name a folder: `LIMITLESS_UI_SCREENSHOTS=shots cargo run`. No window opens, so it also works on a server. Each
+device gets its screen as a PNG, phones and tablets also turned, and `overview.png` has them all side by side. `LIMITLESS_UI_DEVICE`
+limits which devices. They show the app about a second after it starts; for other pages or themes call `Preview::screenshots` with a
+function that opens them:
+
+```rust
+Preview::new(settings_page).screenshots("shots/settings")?;
+```
 
 It shows layout and touch. It can't show what only the real system has: its keyboard's suggestions, its fonts, graphics drivers, speed, or
 going to the background. How much the system bars cover is approximate. Every window the app opens is a page on the device, also on the
@@ -267,8 +277,7 @@ makes a worktree off `origin/develop` next to this checkout.
 - [x] GPU renderer (wgpu: Vulkan, Metal, DX12, OpenGL) behind the same `Canvas` API, picked in `run` (see Rendering)
 - [x] Touch, and Android (see Android)
 - [x] On-screen keyboard on Android
-- [x] Device preview: the app on simulated phones and tablets, one or several side by side
-- [ ] Device preview: screenshots of all devices
+- [x] Device preview: the app on simulated phones and tablets, one or several side by side, and screenshots of all of them
 - [ ] iOS
 - [ ] Shaping (HarfBuzz/rustybuzz) for complex scripts
 - [ ] Accessibility tree (AccessKit)
