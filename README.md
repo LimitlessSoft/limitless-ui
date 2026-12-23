@@ -196,12 +196,18 @@ git push origin v0.1.0
 | `limitless-ui-demo-<tag>-linux-x86_64.tar.gz` | glibc 2.28 or newer, Wayland or X11 |
 | `limitless-ui-demo-<tag>-windows-x86_64.zip` | 64-bit Windows 10 and 11, nothing to install |
 | `limitless-ui-demo-<tag>-macos-universal.zip` | macOS 11 or newer, Apple Silicon and Intel |
+| `limitless-ui-demo-<tag>-android.apk` | Android 8 or newer, 64-bit ARM phones and x86_64 emulators |
 
 - The release notes are `tools/release/notes.md` (how to run the demo) followed by GitHub's
   generated list of changes.
 - A tag with a suffix (`v0.2.0-rc.1`) becomes a pre-release.
-- Every binary is started once on its platform before anything is published, and nothing is
-  published unless all three pass.
+- Every desktop binary is started once on its platform before anything is published. The Android
+  app is built and its signature checked, but not started: our runners have no emulator. Nothing
+  is published unless all four pass.
+- The Android app is signed with our own key, from the repository secrets
+  `ANDROID_KEYSTORE_BASE64` (the keystore file, base64) and `ANDROID_KEYSTORE_PASSWORD`. Without
+  them a tag fails. Keep a copy of the key: Android refuses an update signed with another one.
+  Builds that aren't published use a debug key.
 - A manual run (Actions tab), or a PR that changes the release setup, builds the same files as
   workflow artifacts without publishing.
 - The binaries aren't signed with a paid certificate. Windows SmartScreen: **More info > Run

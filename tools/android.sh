@@ -12,6 +12,10 @@
 # Needs the Android SDK (ANDROID_HOME, default ~/Android/Sdk) with
 # build-tools, a platform and the NDK; Java; and cargo-ndk with the Rust
 # targets aarch64-linux-android and x86_64-linux-android.
+# tools/release/android-sdk.sh installs the SDK parts.
+#
+# Signs with Android's debug key. For a release, ANDROID_KEYSTORE and
+# ANDROID_KEYSTORE_PASSWORD name another keystore (one key in it).
 
 set -euo pipefail
 
@@ -38,7 +42,7 @@ if [ -n "${JAVA_HOME:-}" ]; then
 fi
 
 # The newest installed version of an SDK part.
-newest() { find "$ANDROID_HOME/$1" -mindepth 1 -maxdepth 1 2>/dev/null | sort -V | tail -1; }
+newest() { { find "$ANDROID_HOME/$1" -mindepth 1 -maxdepth 1 2>/dev/null || true; } | sort -V | tail -1; }
 BUILD_TOOLS="$(newest build-tools)"
 PLATFORM="$(newest platforms)"
 export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$(newest ndk)}"
@@ -73,24 +77,33 @@ echo "==> building for ${ABIS[*]}"
 TARGETS=()
 for abi in "${ABIS[@]}"; do TARGETS+=(-t "$abi"); done
 (cd "$ROOT" && CARGO_PROFILE_RELEASE_STRIP=true cargo ndk "${TARGETS[@]}" -P "$MIN_SDK" -o "$OUT/apk/lib" \
-    build --release -p limitless-ui-demo-android)
+    build --release ${CI:+--locked} -p limitless-ui-demo-android)
 
 echo "==> packing the APK"
+# 1.2.3 is version code 1002003: Android only updates to an equal or higher one.
+VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/Cargo.toml" | head -1)"
+IFS=. read -r major minor patch <<< "${VERSION%%[-+]*}"
 "$BUILD_TOOLS/aapt2" link -o "$OUT/unaligned.apk" -I "$PLATFORM/android.jar" \
+    --version-name "$VERSION" --version-code $((major * 1000000 + minor * 1000 + patch)) \
     --manifest "$ROOT/demos/android/AndroidManifest.xml"
 # Uncompressed and page-aligned, so Android can map the library as it is.
 jar --update --no-compress --no-manifest --file "$OUT/unaligned.apk" -C "$OUT/apk" lib
 APK="$OUT/limitless-ui-demo.apk"
 "$BUILD_TOOLS/zipalign" -f -P 16 4 "$OUT/unaligned.apk" "$APK"
 
-# The key every Android tool signs test builds with.
-KEYSTORE="$HOME/.android/debug.keystore"
-if [ ! -f "$KEYSTORE" ]; then
-    mkdir -p "$(dirname "$KEYSTORE")"
-    keytool -genkeypair -keystore "$KEYSTORE" -storepass android -keypass android -alias androiddebugkey \
-        -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+KEYSTORE="${ANDROID_KEYSTORE:-}"
+if [ -z "$KEYSTORE" ]; then
+    # The key every Android tool signs test builds with.
+    KEYSTORE="$HOME/.android/debug.keystore"
+    ANDROID_KEYSTORE_PASSWORD=android
+    if [ ! -f "$KEYSTORE" ]; then
+        mkdir -p "$(dirname "$KEYSTORE")"
+        keytool -genkeypair -keystore "$KEYSTORE" -storepass android -keypass android -alias androiddebugkey \
+            -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+    fi
 fi
-"$BUILD_TOOLS/apksigner" sign --ks "$KEYSTORE" --ks-pass pass:android "$APK"
+export ANDROID_KEYSTORE_PASSWORD
+"$BUILD_TOOLS/apksigner" sign --ks "$KEYSTORE" --ks-pass env:ANDROID_KEYSTORE_PASSWORD "$APK"
 echo "    $APK ($(du -h "$APK" | cut -f1))"
 
 if [ "$BUILD_ONLY" = 1 ]; then
