@@ -16,7 +16,8 @@ completion.
 
 - `README.md` is the reference for the model (containers, widgets, themes), CI and branches.
   Read the relevant `src/` module before changing a system.
-- Workspace: the library at the root, themes and icon sets in `packages/`. The demo
+- Workspace: the library at the root, themes, icon sets and the device preview (the app on simulated
+  phones, `cargo run -p limitless-device-preview --example demo`) in `packages/`. The demo
   (`cargo run --example general`, `demos/general/`) shows every widget; each demo example is a
   `fn(&Panel) -> &'static str` that adds widgets and returns its own code. Keep that shape: the
   website (`../limitless-ui-web`) renders these files unchanged into its gallery.

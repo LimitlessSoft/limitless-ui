@@ -21,6 +21,8 @@ pub use platform::backend::{active_backend, set_backends, set_vsync, simulate_gp
 pub use ui::window::{run, show, Window, WindowIcon};
 #[doc(hidden)]
 pub use platform::offscreen::Offscreen;
+#[doc(hidden)]
+pub use platform::simulator::{Screen, Simulator};
 
 pub mod prelude {
     pub use crate::platform::backend::{active_backend, set_backends, set_vsync, simulate_gpu_loss, vsync, Backend};

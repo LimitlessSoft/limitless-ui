@@ -938,6 +938,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "limitless-device-preview"
+version = "0.1.0"
+dependencies = [
+ "limitless-theme-light",
+ "limitless-themes",
+ "limitless-ui",
+]
+
+[[package]]
 name = "limitless-theme-light"
 version = "0.1.0"
 dependencies = [
