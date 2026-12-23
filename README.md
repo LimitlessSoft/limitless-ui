@@ -164,6 +164,8 @@ same PR, so its first run builds from scratch. Benchmarks share one cache
 - **Tests (shard 1–4)**: four runners each run a quarter of the prebuilt tests
   (`--partition count:N/4`). To change the count, edit `SHARDS` and the `shard` list.
 - **Doc tests**, **Tests (feature png)**, **Build demos and benchmarks**: run in parallel.
+- Tests draw text with the font in `tests/fonts/` (`LIMITLESS_UI_FONT` in the workflow), since the
+  runners have none. Without any font, the tests that need one skip themselves.
 - **Format** / **Clippy**: advisory only for now; they don't block the PR.
 - **CI OK**: passes only if all required jobs pass. Make this the required check
   in branch protection.

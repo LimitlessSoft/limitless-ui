@@ -149,3 +149,18 @@ impl Text {
         Glyph { metrics, coverage }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// CI sets the variable. A wrong path there would go unnoticed: many
+    /// tests skip themselves when there is no font.
+    #[test]
+    fn the_font_asked_for_loads() {
+        if let Some(path) = std::env::var_os("LIMITLESS_UI_FONT") {
+            let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("LIMITLESS_UI_FONT={path:?}: {e}"));
+            assert!(Text::from_bytes(bytes).is_ok(), "LIMITLESS_UI_FONT={path:?} is not a font");
+        }
+    }
+}
