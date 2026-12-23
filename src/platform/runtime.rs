@@ -1547,7 +1547,7 @@ mod tests {
     /// A page 400 x 800 of which a keyboard leaves the upper half, with
     /// `field` focused.
     fn with_keyboard(content: &dyn Widget, field: &dyn Widget) -> (Window, Place) {
-        let text = Text::load_default().expect("needs a font");
+        let text = Text::from_bytes(include_bytes!("../../tests/fonts/DejaVuSans.ttf").to_vec()).unwrap();
         let window = Window::new("test");
         window.add(content);
         let area = Rect::new(Point::ZERO, Size::new(400.0, 800.0));
