@@ -1,9 +1,9 @@
 # Benchmark results
 
-Latest commit: [`7b50435`](https://github.com/LimitlessSoft/limitless-ui/commit/7b50435ae687d7136564cc04eb9a0f8d3dff8f5b): Add CI: sharded tests, benchmarks and branching docs
-Latest run: [Actions run #47984483369](https://github.com/LimitlessSoft/limitless-ui/actions/runs/47984483369)
+Latest commit: [`f7e6e57`](https://github.com/LimitlessSoft/limitless-ui/commit/f7e6e57a0bd01320f20aff2d28e7c2c409bc35be): Merge pull request #9 from LimitlessSoft/develop
+Latest run: [Actions run #51560509067](https://github.com/LimitlessSoft/limitless-ui/actions/runs/51560509067)
 
-> 1 run(s) recorded, nightly from `master`. Charts show the last 30.
+> 2 run(s) recorded, nightly from `master`. Charts show the last 30.
 > Runs land on whichever self-hosted runner is free, so expect some noise.
 
 ## layout
