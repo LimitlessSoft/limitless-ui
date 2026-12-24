@@ -944,6 +944,7 @@ dependencies = [
  "limitless-theme-light",
  "limitless-themes",
  "limitless-ui",
+ "png",
 ]
 
 [[package]]

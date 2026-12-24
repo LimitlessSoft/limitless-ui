@@ -55,6 +55,15 @@ impl Offscreen {
         self.gpus[i].1.as_mut().map_err(|e| e.clone())
     }
 
+    /// Let the time `at` come: run the timers due by then, and what
+    /// `every_frame` was given, as the runtime does before a frame.
+    pub fn advance(&mut self, at: Instant) {
+        crate::ui::animation::begin_frame(at);
+        crate::ui::timer::run_due(at);
+        crate::ui::timer::run_frame_fns();
+        crate::ui::animation::end_frame();
+    }
+
     /// Lay `window` out and draw its content (title bar and border too,
     /// if it has its own), popups and toasts, as the runtime would, at
     /// `width` x `height` physical pixels and `scale`, with no pointer.

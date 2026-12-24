@@ -8,6 +8,7 @@ license-file = "../../LICENSE.md"
 [dependencies]
 limitless-ui = { path = "../.." }
 limitless-theme-light = { path = "../theme-light" }
+png = "0.18"  # writes the screenshots
 
 # The general demo on a device: cargo run -p limitless-device-preview --example demo
 [dev-dependencies]

@@ -57,6 +57,8 @@ struct Inner {
     shown: Cell<Shown>,
     /// The device's name shows over it; `true` if it is the selected one.
     named: Cell<Option<bool>>,
+    /// Only the screen shows, without the device around it.
+    bare: Cell<bool>,
     listener: RefCell<Rc<dyn Fn(Event)>>,
     /// The UI scale the last frame was drawn at.
     scale: Cell<f32>,
@@ -83,6 +85,7 @@ impl Stage {
             field: Cell::new(None),
             shown: Cell::new(Shown::default()),
             named: Cell::new(None),
+            bare: Cell::new(false),
             listener: RefCell::new(Rc::new(|_| {})),
             scale: Cell::new(1.0),
         }));
@@ -147,17 +150,28 @@ impl Stage {
         self.0.named.set(named);
     }
 
+    /// Show only the screen, with square corners and nothing around it, as
+    /// a screenshot does.
+    pub fn set_bare(&self, bare: bool) {
+        self.0.bare.set(bare);
+    }
+
+    /// The frame around the screen.
+    fn bezel(&self) -> f32 {
+        if self.0.bare.get() { 0.0 } else { self.device().bezel() }
+    }
+
     /// How large the device is with its frame, in its logical pixels.
     pub fn outer_size(&self) -> Size {
-        let device = self.device();
-        let (w, h) = device.size(self.is_turned());
-        Size::new(w + 2.0 * device.bezel(), h + 2.0 * device.bezel())
+        let (w, h) = self.device().size(self.is_turned());
+        Size::new(w + 2.0 * self.bezel(), h + 2.0 * self.bezel())
     }
 
     /// The room this widget takes in addition, however large the device
     /// is drawn.
     pub fn around(&self) -> Size {
         match self.0.named.get() {
+            _ if self.0.bare.get() => Size::new(0.0, 0.0),
             Some(_) => Size::new(MARGIN, MARGIN + NAME),
             None => Size::new(2.0 * MARGIN, 2.0 * MARGIN),
         }
@@ -347,11 +361,13 @@ impl Widget for Stage {
             Point::new(screen.rect.x / zoom, screen.rect.y / zoom),
             Size::new(screen.rect.w / zoom, screen.rect.h / zoom),
         );
-        let bezel = device.bezel();
+        let (bezel, bare) = (self.bezel(), self.0.bare.get());
         let outside = inside.inset(-bezel);
-        canvas.with_scale(zoom, |c| {
-            c.fill_rounded_rect(outside, device.corners + bezel, FRAME);
-        });
+        if !bare || self.0.app.has_closed() {
+            canvas.with_scale(zoom, |c| {
+                c.fill_rounded_rect(outside, if bare { 0.0 } else { device.corners + bezel }, FRAME);
+            });
+        }
         if self.0.app.has_closed() {
             let note = "The app closed its main window, which ends it.";
             canvas.with_scale(zoom, |c| {
@@ -366,6 +382,9 @@ impl Widget for Stage {
             if !self.0.app.has_closed() {
                 let pressed = input.pressed_at.map(|p| Point::new(p.x / zoom, p.y / zoom));
                 c.with_clip(inside, |c| self.paint_system(c, inside, shown.keys, pressed));
+            }
+            if bare {
+                return;
             }
             round_off(c, inside, device.corners);
             // Covers a part of a pixel the app may have drawn too far.

@@ -6,6 +6,12 @@
 //! cargo run -p limitless-device-preview --example demo -- pixel-9,ipad-mini,laptop
 //! cargo run -p limitless-device-preview --example demo -- all
 //! ```
+//!
+//! Or save pictures of it on them (all, if none are named) in a folder:
+//!
+//! ```sh
+//! cargo run -p limitless-device-preview --example demo -- --screenshots shots [devices]
+//! ```
 
 use limitless_device_preview::{Device, Preview};
 
@@ -16,8 +22,17 @@ mod general;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut preview = Preview::new(|| general::main_window(None));
-    if let Some(names) = std::env::args().nth(1) {
+    let mut args = std::env::args().skip(1).peekable();
+    let folder = match args.next_if(|arg| arg == "--screenshots") {
+        Some(_) => Some(args.next().ok_or("--screenshots needs a folder")?),
+        None => None,
+    };
+    if let Some(names) = args.next() {
         preview = preview.devices(Device::find_all(&names)?);
     }
-    preview.run(&[])
+    let Some(folder) = folder else { return preview.run(&[]) };
+    for file in preview.screenshots(folder)? {
+        println!("{}", file.display());
+    }
+    Ok(())
 }
