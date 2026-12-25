@@ -103,10 +103,7 @@ pub(super) fn parse_date(s: &str) -> Option<(i32, u32, u32)> {
 }
 
 fn parse_bool(s: &str) -> bool {
-    matches!(
-        s.trim().to_lowercase().as_str(),
-        "true" | "yes" | "y" | "on" | "1" | "x" | "✓" | "✔"
-    )
+    matches!(s.trim().to_lowercase().as_str(), "true" | "yes" | "y" | "on" | "1" | "x" | "✓" | "✔")
 }
 
 /// Rows of a `Table` that are fetched on demand instead of stored: only
@@ -232,9 +229,7 @@ impl State {
     /// All of a row's cells, `columns` of them for a source.
     pub fn row(&self, data: &[Vec<String>], row: usize, columns: usize) -> Option<Vec<String>> {
         match &*self.source.borrow() {
-            Some(source) => {
-                (row < source.row_count()).then(|| (0..columns).map(|c| source.cell(row, c)).collect())
-            }
+            Some(source) => (row < source.row_count()).then(|| (0..columns).map(|c| source.cell(row, c)).collect()),
             None => data.get(row).cloned(),
         }
     }
@@ -244,10 +239,7 @@ impl State {
         let lines = self.lines.borrow();
         match lines.get(pos) {
             Some(&line) if !lines.is_empty() => line,
-            _ => Line::Row {
-                row: order.get(pos).copied().unwrap_or(usize::MAX),
-                depth: 0,
-            },
+            _ => Line::Row { row: order.get(pos).copied().unwrap_or(usize::MAX), depth: 0 },
         }
     }
 
@@ -385,10 +377,7 @@ impl State {
                     }
                 }
                 let row = list[i];
-                lines.push(Line::Row {
-                    row,
-                    depth: depths.get(i).copied().unwrap_or(0),
-                });
+                lines.push(Line::Row { row, depth: depths.get(i).copied().unwrap_or(0) });
                 order.push(row);
                 if details && open.contains(&row) {
                     if let Some(text) = self.detail_text(row) {
@@ -460,9 +449,7 @@ impl State {
             filter.as_ref().is_none_or(|f| f(cells))
                 && conditions.iter().all(|(c, f)| f.matches(cells.get(*c).map_or("", String::as_str)))
                 && (search.is_empty() || cells.iter().any(|c| c.to_lowercase().contains(&search)))
-                && fields.iter().all(|(c, f)| {
-                    cells.get(*c).is_some_and(|v| v.to_lowercase().contains(f))
-                })
+                && fields.iter().all(|(c, f)| cells.get(*c).is_some_and(|v| v.to_lowercase().contains(f)))
         }
     }
 
@@ -498,8 +485,8 @@ impl State {
         }
         let keep = if self.filtering() {
             let mut keep = vec![false; n];
-            for r in 0..n {
-                if matches(&data[r]) {
+            for (r, row) in data.iter().enumerate() {
+                if matches(row) {
                     let mut up = Some(r);
                     while let Some(a) = up.filter(|&a| !keep[a]) {
                         keep[a] = true;
@@ -512,8 +499,7 @@ impl State {
             vec![true; n]
         };
         self.matched.set(keep.iter().filter(|&&k| k).count());
-        *self.has_children.borrow_mut() =
-            children.iter().map(|c| c.iter().any(|&c| keep[c])).collect();
+        *self.has_children.borrow_mut() = children.iter().map(|c| c.iter().any(|&c| keep[c])).collect();
         let expanded = self.expanded.borrow();
         let (mut list, mut depths) = (Vec::new(), Vec::new());
         let mut stack: Vec<(usize, usize)> = roots.iter().rev().map(|&r| (r, 0)).collect();
@@ -546,10 +532,7 @@ impl State {
         for &r in list {
             let value = data[r].get(col).map_or("", String::as_str);
             let g = *index.entry(value).or_insert_with(|| {
-                groups.push(Group {
-                    value: value.to_string(),
-                    rows: Vec::new(),
-                });
+                groups.push(Group { value: value.to_string(), rows: Vec::new() });
                 groups.len() - 1
             });
             groups[g].rows.push(r);
@@ -598,11 +581,7 @@ impl State {
     }
 
     fn lead(&self, row: usize, depth: usize) -> Lead {
-        let mut lead = Lead {
-            details: None,
-            tree: None,
-            width: 0.0,
-        };
+        let mut lead = Lead { details: None, tree: None, width: 0.0 };
         if self.details.borrow().is_some() {
             lead.details = self.detail_text(row).map(|_| lead.width);
             lead.width += INDENT;
@@ -654,11 +633,8 @@ impl State {
         match line {
             Line::Row { .. } => {}
             Line::Group(g) => {
-                let open = self
-                    .groups
-                    .borrow()
-                    .get(g)
-                    .is_some_and(|group| !self.collapsed.borrow().contains(&group.value));
+                let open =
+                    self.groups.borrow().get(g).is_some_and(|group| !self.collapsed.borrow().contains(&group.value));
                 let x = view.x + PAD_X / 2.0;
                 chevron(canvas, x, r, open, color);
                 let label = self.group_label(g);
@@ -915,11 +891,8 @@ impl Table {
     pub fn column_values(&self, col: usize) -> Vec<String> {
         let data = self.0.data.borrow();
         let mut seen = HashSet::new();
-        let mut values: Vec<String> = data
-            .iter()
-            .map(|r| r.get(col).cloned().unwrap_or_default())
-            .filter(|v| seen.insert(v.clone()))
-            .collect();
+        let mut values: Vec<String> =
+            data.iter().map(|r| r.get(col).cloned().unwrap_or_default()).filter(|v| seen.insert(v.clone())).collect();
         let ty = self.parts().state.column_type(col);
         values.sort_by(|a, b| ty.compare(a, b));
         values
@@ -1307,7 +1280,8 @@ impl Table {
         let is_detail = |pos: usize| matches!(s.line(pos, &p.order.borrow()), Line::Detail { .. });
         if let Some(mut pos) = p.rows.sel().cursor().filter(|&c| is_detail(c)) {
             let len = p.rows.len();
-            let next = |pos: usize, down: bool| if down { (pos + 1 < len).then_some(pos + 1) } else { pos.checked_sub(1) };
+            let next =
+                |pos: usize, down: bool| if down { (pos + 1 < len).then_some(pos + 1) } else { pos.checked_sub(1) };
             let mut dir = down;
             loop {
                 match next(pos, dir) {

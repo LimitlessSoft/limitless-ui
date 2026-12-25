@@ -5,16 +5,16 @@ use std::rc::Rc;
 use std::str::FromStr;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use super::checkbox::faded;
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::finger;
 use crate::ui::icons::{self, Icon};
 use crate::ui::modifiers;
-use crate::ui::finger;
 use crate::ui::theme::{self, Theme};
 use crate::ui::widget::{Action, Constraints, Input, Key, Widget, WidgetBase};
-use super::checkbox::faded;
 
 /// Side of a day's square cell.
 const CELL: f32 = 32.0;
@@ -129,8 +129,18 @@ impl Locale {
     pub fn english() -> Self {
         Locale::new(
             [
-                "January", "February", "March", "April", "May", "June", "July", "August", "September",
-                "October", "November", "December",
+                "January",
+                "February",
+                "March",
+                "April",
+                "May",
+                "June",
+                "July",
+                "August",
+                "September",
+                "October",
+                "November",
+                "December",
             ],
             ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
         )
@@ -139,8 +149,18 @@ impl Locale {
     pub fn german() -> Self {
         Locale::new(
             [
-                "Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober",
-                "November", "Dezember",
+                "Januar",
+                "Februar",
+                "März",
+                "April",
+                "Mai",
+                "Juni",
+                "Juli",
+                "August",
+                "September",
+                "Oktober",
+                "November",
+                "Dezember",
             ],
             ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"],
         )
@@ -150,8 +170,18 @@ impl Locale {
     pub fn french() -> Self {
         Locale::new(
             [
-                "janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre",
-                "novembre", "décembre",
+                "janvier",
+                "février",
+                "mars",
+                "avril",
+                "mai",
+                "juin",
+                "juillet",
+                "août",
+                "septembre",
+                "octobre",
+                "novembre",
+                "décembre",
             ],
             ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"],
         )
@@ -161,8 +191,18 @@ impl Locale {
     pub fn spanish() -> Self {
         Locale::new(
             [
-                "enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre",
-                "noviembre", "diciembre",
+                "enero",
+                "febrero",
+                "marzo",
+                "abril",
+                "mayo",
+                "junio",
+                "julio",
+                "agosto",
+                "septiembre",
+                "octubre",
+                "noviembre",
+                "diciembre",
             ],
             ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"],
         )
@@ -237,15 +277,16 @@ pub struct Date {
 impl Date {
     /// `month` is 1–12. Returns `None` if there is no such day.
     pub fn new(year: i32, month: u32, day: u32) -> Option<Date> {
-        ((1..=12).contains(&month) && (1..=days_in_month(year, month)).contains(&day))
-            .then_some(Date { year, month, day })
+        ((1..=12).contains(&month) && (1..=days_in_month(year, month)).contains(&day)).then_some(Date {
+            year,
+            month,
+            day,
+        })
     }
 
     /// Today, in UTC (there is no time zone support yet).
     pub fn today() -> Date {
-        let secs = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs() as i64);
+        let secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
         Date::from_days(secs.div_euclid(86_400))
     }
 
@@ -1226,7 +1267,10 @@ impl Calendar {
             CalendarView::Months => self.year_in_bounds(self.0.month.get().year + dir),
             CalendarView::Years => {
                 let start = self.decade_start() + 1 + 10 * dir;
-                self.span_in_bounds(Date { year: start, month: 1, day: 1 }, Date { year: start + 9, month: 12, day: 31 })
+                self.span_in_bounds(
+                    Date { year: start, month: 1, day: 1 },
+                    Date { year: start + 9, month: 12, day: 31 },
+                )
             }
         }
     }
@@ -1293,10 +1337,7 @@ impl Calendar {
         let c = self.content();
         let size = Size::new(CELL, CELL);
         let y = c.y + (HEADER - CELL) / 2.0;
-        (
-            Rect::new(Point::new(c.x, y), size),
-            Rect::new(Point::new(c.x + c.w - CELL, y), size),
-        )
+        (Rect::new(Point::new(c.x, y), size), Rect::new(Point::new(c.x + c.w - CELL, y), size))
     }
 
     /// The header between the arrows over month `m` (in the days view), or
@@ -1334,10 +1375,7 @@ impl Calendar {
     fn zoom_cell(&self, i: usize) -> Rect {
         let c = self.content();
         let (w, h) = (c.w / 4.0, (WEEKDAYS + 6.0 * CELL) / 3.0);
-        Rect::new(
-            Point::new(c.x + (i % 4) as f32 * w, c.y + HEADER + (i / 4) as f32 * h),
-            Size::new(w, h),
-        )
+        Rect::new(Point::new(c.x + (i % 4) as f32 * w, c.y + HEADER + (i / 4) as f32 * h), Size::new(w, h))
     }
 
     /// Where the Today and Clear buttons go.
@@ -1493,10 +1531,9 @@ impl Calendar {
 
     fn paint_header(&self, canvas: &mut Canvas, t: &Theme, hovered: Option<Part>) {
         let (prev, next) = self.arrows();
-        for (area, icon, dir, part) in [
-            (prev, Icon::ChevronLeft, -1, Part::Previous),
-            (next, Icon::ChevronRight, 1, Part::Next),
-        ] {
+        for (area, icon, dir, part) in
+            [(prev, Icon::ChevronLeft, -1, Part::Previous), (next, Icon::ChevronRight, 1, Part::Next)]
+        {
             if hovered == Some(part) {
                 canvas.fill_rounded_rect(area.inset(2.0), t.radius, t.button_hover);
             }
@@ -2201,10 +2238,7 @@ mod tests {
         assert_eq!(cal.range(), Some((d(2026, 12, 8), d(2026, 12, 17))));
         cal.key(&Key::Right); // moves the last day, keeping the first
         assert_eq!(cal.range(), Some((d(2026, 12, 8), d(2026, 12, 18))));
-        assert_eq!(
-            *seen.borrow(),
-            vec![(d(2026, 12, 8), d(2026, 12, 17)), (d(2026, 12, 8), d(2026, 12, 18))]
-        );
+        assert_eq!(*seen.borrow(), vec![(d(2026, 12, 8), d(2026, 12, 17)), (d(2026, 12, 8), d(2026, 12, 18))]);
     }
 
     impl Calendar {

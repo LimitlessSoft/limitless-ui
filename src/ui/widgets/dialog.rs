@@ -2,11 +2,11 @@ use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
-use crate::ui::animation::FrameClock;
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::animation::FrameClock;
 use crate::ui::animation::{ease_out, request_frame};
 use crate::ui::container::{Children, Container};
 use crate::ui::icons::{self, Icon};
@@ -227,11 +227,7 @@ impl Dialog {
     /// A question with "Cancel" (0, also what dismissing it reports) and
     /// "OK" (1, the default).
     pub fn confirm(title: impl Into<String>, text: impl Into<String>) -> Self {
-        Dialog::new(title)
-            .text(text)
-            .kind(DialogKind::Question)
-            .buttons(["Cancel", "OK"])
-            .cancel_button(0)
+        Dialog::new(title).text(text).kind(DialogKind::Question).buttons(["Cancel", "OK"]).cancel_button(0)
     }
 
     /// Ask for a line of text: `text` above a text box, with "Cancel" (0)
@@ -454,11 +450,7 @@ impl Dialog {
     }
 
     pub fn is_open(&self) -> bool {
-        self.0
-            .window
-            .borrow()
-            .get()
-            .is_some_and(|w| w.is_popup(&self.0.base))
+        self.0.window.borrow().get().is_some_and(|w| w.is_popup(&self.0.base))
     }
 
     /// Close and report `result`.
@@ -526,12 +518,10 @@ impl Dialog {
     /// The close button's rect, if it has one.
     fn close_rect(&self) -> Option<Rect> {
         let p = self.0.panel.get();
-        self.0.close_button.get().then(|| {
-            Rect::new(
-                Point::new(p.x + p.w - PAD / 2.0 - CLOSE, p.y + PAD / 2.0),
-                Size::new(CLOSE, CLOSE),
-            )
-        })
+        self.0
+            .close_button
+            .get()
+            .then(|| Rect::new(Point::new(p.x + p.w - PAD / 2.0 - CLOSE, p.y + PAD / 2.0), Size::new(CLOSE, CLOSE)))
     }
 
     /// Lay the box's parts out with its top-left corner at `at`, `inner`
@@ -547,7 +537,11 @@ impl Dialog {
             0.0
         } else {
             let h = text.line_height(t.font_size * TITLE_SCALE);
-            if has_icon { h.max(KIND_ICON) } else { h }
+            if has_icon {
+                h.max(KIND_ICON)
+            } else {
+                h
+            }
         };
         self.0.title_height.set(title_h);
         let mut y = at.y + PAD + if title_h > 0.0 { title_h + GAP } else { 0.0 };
@@ -557,18 +551,12 @@ impl Dialog {
         // Buttons first: they get the height they need, content the rest.
         let buttons = self.0.buttons.borrow();
         let loose = Constraints::loose(inner);
-        let sizes: Vec<Size> = buttons
-            .iter()
-            .map(|b| b.layout(text, Point::ZERO, loose))
-            .collect();
-        let row_w = sizes.iter().map(|s| s.w).sum::<f32>()
-            + BUTTON_GAP * sizes.len().saturating_sub(1) as f32;
+        let sizes: Vec<Size> = buttons.iter().map(|b| b.layout(text, Point::ZERO, loose)).collect();
+        let row_w = sizes.iter().map(|s| s.w).sum::<f32>() + BUTTON_GAP * sizes.len().saturating_sub(1) as f32;
         let row_h = sizes.iter().map(|s| s.h).fold(0.0, f32::max);
 
-        let content_max = Size::new(
-            inner.w,
-            (inner.h - (y - at.y) - PAD - if row_h > 0.0 { row_h + GAP } else { 0.0 }).max(0.0),
-        );
+        let content_max =
+            Size::new(inner.w, (inner.h - (y - at.y) - PAD - if row_h > 0.0 { row_h + GAP } else { 0.0 }).max(0.0));
         let content = match &*self.0.content.borrow() {
             Some(c) if c.is_visible() => {
                 let size = c.layout(text, Point::new(at.x + PAD, y), Constraints::loose(content_max));
@@ -578,9 +566,8 @@ impl Dialog {
             _ => Size::default(),
         };
 
-        let inner_w = fixed.unwrap_or_else(|| {
-            content.w.max(row_w).max(title_w).max(MIN_WIDTH - 2.0 * PAD).min(inner.w)
-        });
+        let inner_w =
+            fixed.unwrap_or_else(|| content.w.max(row_w).max(title_w).max(MIN_WIDTH - 2.0 * PAD).min(inner.w));
         let mut x = at.x + PAD + self.0.button_align.get().offset(inner_w, row_w);
         for (button, size) in buttons.iter().zip(&sizes) {
             button.layout(text, Point::new(x, y + (row_h - size.h) / 2.0), Constraints::tight(*size));
@@ -609,16 +596,10 @@ impl Widget for Dialog {
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {
         let area = Rect::new(origin, constraints.max);
         self.0.base.set_rect(area);
-        let inner = Size::new(
-            (area.w - 2.0 * MARGIN - 2.0 * PAD).max(0.0),
-            (area.h - 2.0 * MARGIN).max(0.0),
-        );
+        let inner = Size::new((area.w - 2.0 * MARGIN - 2.0 * PAD).max(0.0), (area.h - 2.0 * MARGIN).max(0.0));
         // Measure, then place in the middle.
         let size = self.layout_box(text, origin, inner);
-        let at = Point::new(
-            area.x + ((area.w - size.w) / 2.0).max(0.0),
-            area.y + ((area.h - size.h) / 2.0).max(0.0),
-        );
+        let at = Point::new(area.x + ((area.w - size.w) / 2.0).max(0.0), area.y + ((area.h - size.h) / 2.0).max(0.0));
         let size = self.layout_box(text, at, inner);
         self.0.panel.set(Rect::new(at, size));
         constraints.max
@@ -626,11 +607,7 @@ impl Widget for Dialog {
 
     fn paint(&self, canvas: &mut Canvas, input: &Input) {
         let t = theme::current();
-        let k = self
-            .0
-            .opened_at
-            .get()
-            .map_or(1.0, |at| at.frame_elapsed().as_secs_f32() / FADE_IN.as_secs_f32());
+        let k = self.0.opened_at.get().map_or(1.0, |at| at.frame_elapsed().as_secs_f32() / FADE_IN.as_secs_f32());
         if k < 1.0 {
             request_frame();
         }
@@ -654,10 +631,8 @@ impl Widget for Dialog {
         let title_h = self.0.title_height.get();
         let mut x = panel.x + PAD;
         if let Some((icon, color)) = self.0.kind.get().look() {
-            let area = Rect::new(
-                Point::new(x, panel.y + PAD + (title_h - KIND_ICON) / 2.0),
-                Size::new(KIND_ICON, KIND_ICON),
-            );
+            let area =
+                Rect::new(Point::new(x, panel.y + PAD + (title_h - KIND_ICON) / 2.0), Size::new(KIND_ICON, KIND_ICON));
             icons::draw(canvas, icon, area, color);
             x += KIND_ICON + KIND_GAP;
         }
@@ -745,7 +720,7 @@ impl Widget for Message {
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {
         let font = theme::current().font_size;
         let line_h = text.line_height(font);
-        let lines = wrap(text, &self.0.text, font, constraints.max.w.min(MESSAGE_W).max(40.0));
+        let lines = wrap(text, &self.0.text, font, constraints.max.w.clamp(40.0, MESSAGE_W));
         let w = lines.iter().map(|l| text.measure(l, font).w).fold(0.0, f32::max);
         let size = constraints.constrain(Size::new(w, lines.len() as f32 * line_h));
         *self.0.lines.borrow_mut() = lines;

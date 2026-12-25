@@ -87,10 +87,7 @@ impl Kbd {
         let font = self.font();
         let keys = self.0.keys.borrow();
         let h = text.line_height(font) + 2.0 * PAD_Y;
-        let caps = keys
-            .iter()
-            .map(|k| (text.measure(k, font).w + 2.0 * PAD_X).max(h))
-            .collect();
+        let caps = keys.iter().map(|k| (text.measure(k, font).w + 2.0 * PAD_X).max(h)).collect();
         let joiner = self.0.joiner.borrow();
         let join = if joiner.is_empty() { JOIN_GAP } else { text.measure(&joiner, font).w + 2.0 * JOIN_GAP };
         (caps, join)

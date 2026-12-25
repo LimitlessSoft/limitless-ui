@@ -2,12 +2,16 @@ use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::{Rc, Weak};
 
+use zeroize::Zeroizing;
+
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
-use crate::ui::widget::{Action, Align, Constraints, Cursor, DragFn, Input, Key, TextInput, TextKind, Widget, WidgetBase};
+use crate::ui::widget::{
+    Action, Align, Constraints, Cursor, DragFn, Input, Key, TextInput, TextKind, Widget, WidgetBase,
+};
 use crate::ui::widgets::editor::{Editor, ERROR_COLOR};
 use crate::ui::widgets::textarea::select_by_drag;
 
@@ -126,7 +130,8 @@ impl TextBox {
         self.0.editor.set_text(text.into());
     }
 
-    /// Remove all text (undoable). Calls `on_change` if there was any.
+    /// Remove all text (undoable, except in a `password` box). Calls
+    /// `on_change` if there was any.
     pub fn clear(&self) {
         self.0.editor.select_all();
         self.0.editor.replace_selection("");
@@ -221,8 +226,14 @@ impl TextBox {
 
     /// Hide the text behind dots, with a button to show it. Copy and cut
     /// are off, and word moves jump over the whole text.
+    ///
+    /// The box wipes the text from memory when it is changed, cleared or
+    /// dropped, so there is no undo. What `text()` returns is a copy, which
+    /// is yours to wipe (e.g. with the `zeroize` crate). Copies out of reach
+    /// are the system's: its clipboard, input events and on-screen keyboard.
     pub fn password(self, on: bool) -> Self {
         self.0.password.set(on);
+        self.0.editor.set_secret(on);
         self.set_revealed(false);
         self
     }
@@ -287,7 +298,7 @@ impl TextBox {
     /// (unless `set_error` set an error).
     pub fn check(&self) -> bool {
         let result = match &*self.0.validator.borrow() {
-            Some(check) => check(&self.text()),
+            Some(check) => check(&Zeroizing::new(self.text())),
             None => return self.error().is_none(),
         };
         self.set_error(result.err());
@@ -351,18 +362,13 @@ impl TextBox {
     /// The clear button only shows when there is something to clear.
     fn button_shown(&self, kind: Button) -> bool {
         match kind {
-            Button::Clear => {
-                !self.0.editor.text().is_empty() && !self.is_read_only() && self.is_enabled()
-            }
+            Button::Clear => !self.0.editor.is_empty() && !self.is_read_only() && self.is_enabled(),
             Button::Reveal => true,
         }
     }
 
     fn button_at(&self, p: Point) -> Option<Button> {
-        self.buttons()
-            .into_iter()
-            .find(|(kind, r)| r.contains(p) && self.button_shown(*kind))
-            .map(|(kind, _)| kind)
+        self.buttons().into_iter().find(|(kind, r)| r.contains(p) && self.button_shown(*kind)).map(|(kind, _)| kind)
     }
 
     /// Whether the message line under the box is needed.
@@ -387,10 +393,7 @@ impl TextBox {
                 Button::Reveal => Icon::Eye,
             };
             let size = if kind == Button::Clear { BUTTON_ICON * 0.75 } else { BUTTON_ICON };
-            let area = Rect::new(
-                Point::new(r.x + (r.w - size) / 2.0, r.y + (r.h - size) / 2.0),
-                Size::new(size, size),
-            );
+            let area = Rect::new(Point::new(r.x + (r.w - size) / 2.0, r.y + (r.h - size) / 2.0), Size::new(size, size));
             icons::draw(canvas, icon, area, color);
         }
         if !self.has_footer() {
@@ -408,7 +411,7 @@ impl TextBox {
             canvas.draw_text(&message, Point::new(frame.x + 2.0, y), font, color);
         }
         if let (true, Some(max)) = (self.0.show_count.get(), self.0.max_length.get()) {
-            let count = format!("{} / {max}", self.text().chars().count());
+            let count = format!("{} / {max}", self.0.editor.char_count());
             let w = canvas.text().measure(&count, font).w;
             canvas.draw_text(&count, Point::new(frame.x + frame.w - w - 2.0, y), font, t.text_dim);
         }
@@ -569,6 +572,25 @@ mod tests {
         assert!(!tb.is_revealed());
         tb.set_revealed(true);
         assert!(tb.is_revealed());
+    }
+
+    #[test]
+    fn password_keeps_no_history() {
+        let tb = TextBox::new();
+        type_text(&tb, "before");
+        let tb = tb.password(true);
+        assert!(!tb.undo(), "what was typed before is forgotten");
+        type_text(&tb, "1");
+        tb.key(&Key::Backspace);
+        type_text(&tb, "\u{17e}23");
+        tb.key(&Key::Left);
+        type_text(&tb, "x");
+        assert_eq!(tb.text(), "before\u{17e}2x3");
+        tb.key(&Key::Undo);
+        assert_eq!(tb.text(), "before\u{17e}2x3");
+        tb.clear();
+        assert!(!tb.undo());
+        assert_eq!(tb.text(), "");
     }
 
     #[test]

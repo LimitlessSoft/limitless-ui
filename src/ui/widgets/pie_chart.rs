@@ -3,11 +3,11 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use crate::ui::animation::FrameClock;
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::{Arc, Canvas};
 use crate::render::text::Text;
+use crate::ui::animation::FrameClock;
 use crate::ui::animation::{ease_out, request_frame};
 use crate::ui::theme;
 use crate::ui::widget::{Action, Constraints, Input, Sizing, Widget, WidgetBase};
@@ -288,11 +288,7 @@ impl PieChart {
 
     pub fn add_slice(&self, name: impl Into<String>, value: f32, color: Option<Color>) {
         let before = self.snapshot();
-        self.0.slices.borrow_mut().push(Slice {
-            name: name.into(),
-            value,
-            color,
-        });
+        self.0.slices.borrow_mut().push(Slice { name: name.into(), value, color });
         self.glide_from(before);
     }
 
@@ -333,14 +329,8 @@ impl PieChart {
     }
 
     fn set_slices_now<S: Into<String>>(&self, slices: impl IntoIterator<Item = (S, f32)>) {
-        *self.0.slices.borrow_mut() = slices
-            .into_iter()
-            .map(|(name, value)| Slice {
-                name: name.into(),
-                value,
-                color: None,
-            })
-            .collect();
+        *self.0.slices.borrow_mut() =
+            slices.into_iter().map(|(name, value)| Slice { name: name.into(), value, color: None }).collect();
     }
 
     /// The value each slice is drawn with: zero when hidden or not a
@@ -426,9 +416,8 @@ impl PieChart {
         let inner_h = r.h - 2.0 * (PAD + GROW);
         let fit = |room_w: f32| (room_w / bw).min(inner_h / bh);
         let full_w = r.w - 2.0 * (PAD + GROW);
-        let with_legend = self.0.legend.get()
-            && !slices.is_empty()
-            && 2.0 * fit(full_w - LEGEND_GAP - legend_w) >= MIN_DIAMETER;
+        let with_legend =
+            self.0.legend.get() && !slices.is_empty() && 2.0 * fit(full_w - LEGEND_GAP - legend_w) >= MIN_DIAMETER;
         let room_w = full_w - if with_legend { LEGEND_GAP + legend_w } else { 0.0 };
         let radius = fit(room_w).max(1.0);
         // The shape and legend together, centered.
@@ -450,14 +439,7 @@ impl PieChart {
         if let Some(last) = arcs.last_mut() {
             last.2 = last.2.max(sweep.min(TAU)); // no sliver left over from rounding
         }
-        Frame {
-            center,
-            radius,
-            legend_x: with_legend.then_some(left + bw * radius + LEGEND_GAP),
-            arcs,
-            total,
-            start,
-        }
+        Frame { center, radius, legend_x: with_legend.then_some(left + bw * radius + LEGEND_GAP), arcs, total, start }
     }
 
     fn paint_slices(&self, canvas: &mut Canvas, f: &Frame, hovered: Option<usize>) {
@@ -471,7 +453,15 @@ impl PieChart {
             let c = f.center;
             let track = if f.arcs.is_empty() { theme.border } else { fade(theme.border, 0.5) };
             // `angle_of` counts from straight up; `Arc` from pointing right.
-            let arc = Arc { center: c, outer: f.radius, inner: f.radius * hole, start: start - FRAC_PI_2, sweep, round_caps: false, inset: 0.0 };
+            let arc = Arc {
+                center: c,
+                outer: f.radius,
+                inner: f.radius * hole,
+                start: start - FRAC_PI_2,
+                sweep,
+                round_caps: false,
+                inset: 0.0,
+            };
             canvas.fill_arc(arc, track);
             if f.arcs.is_empty() {
                 return;
@@ -483,7 +473,15 @@ impl PieChart {
             let c = f.center;
             let color = self.color_of(i, &slices[i]);
             // Keeping `half_gap` from both straight edges.
-            let arc = Arc { center: c, outer, inner, start: start + a0 - FRAC_PI_2, sweep: a1 - a0, round_caps: false, inset: half_gap };
+            let arc = Arc {
+                center: c,
+                outer,
+                inner,
+                start: start + a0 - FRAC_PI_2,
+                sweep: a1 - a0,
+                round_caps: false,
+                inset: half_gap,
+            };
             canvas.fill_arc(arc, color);
         }
     }

@@ -9,8 +9,8 @@ use crate::ui::modifiers;
 use crate::ui::theme;
 use crate::ui::widget::{self, Action, Constraints, DragFn, Input, Key, Sizing, Widget, WidgetBase};
 use crate::ui::widgets::rows::{
-    self, check_state, find_ci, rect, EditKey, InlineEdit, Rows, SelectionMode, TypeAhead, BORDER, CHECK, GAP,
-    PAD_X, PAD_Y,
+    self, check_state, find_ci, rect, EditKey, InlineEdit, Rows, SelectionMode, TypeAhead, BORDER, CHECK, GAP, PAD_X,
+    PAD_Y,
 };
 use crate::ui::widgets::Menu;
 use crate::ui::window::Window;
@@ -68,10 +68,7 @@ impl ListItem {
     /// A section title: drawn small and dim, skipped by the keyboard, and
     /// never selected. Hidden by a filter when nothing under it matches.
     pub fn header(text: impl Into<String>) -> Self {
-        ListItem {
-            header: true,
-            ..ListItem::new(text)
-        }
+        ListItem { header: true, ..ListItem::new(text) }
     }
 
     /// A second, dimmer line under the text. Any item with one makes every
@@ -527,8 +524,7 @@ impl ListView {
     }
 
     fn selectable_at(&self, pos: usize) -> bool {
-        self.item_at(pos)
-            .is_some_and(|i| self.0.items.borrow()[i].selectable())
+        self.item_at(pos).is_some_and(|i| self.0.items.borrow()[i].selectable())
     }
 
     /// The items changed; `map` says where each old item went (`None`:
@@ -563,11 +559,8 @@ impl ListView {
         drop((items, filter));
         let old = std::mem::replace(&mut *self.0.shown.borrow_mut(), shown);
         let new = self.0.shown.borrow();
-        let changed = self
-            .0
-            .rows
-            .sel()
-            .remap(|p| old.get(p).and_then(|&i| map(i)).and_then(|i| new.binary_search(&i).ok()));
+        let changed =
+            self.0.rows.sel().remap(|p| old.get(p).and_then(|&i| map(i)).and_then(|i| new.binary_search(&i).ok()));
         self.0.rows.set_len(new.len());
         drop(new);
         if let Some(i) = self.0.editing.get() {
@@ -855,10 +848,7 @@ impl Widget for ListView {
                 .map(|it| {
                     let main = text.measure(&it.text, font).w;
                     let detail = it.detail.as_deref().map_or(0.0, |d| text.measure(d, font * SMALL).w);
-                    let trailing = it
-                        .trailing
-                        .as_deref()
-                        .map_or(0.0, |s| text.measure(s, font * SMALL).w + 2.0 * GAP);
+                    let trailing = it.trailing.as_deref().map_or(0.0, |s| text.measure(s, font * SMALL).w + 2.0 * GAP);
                     let icon = if it.icon.is_some() { icon } else { 0.0 };
                     check + icon + main.max(detail) + trailing
                 })

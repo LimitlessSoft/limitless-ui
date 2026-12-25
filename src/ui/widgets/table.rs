@@ -7,9 +7,7 @@ use crate::render::canvas::Canvas;
 use crate::render::text::Text;
 use crate::ui::modifiers;
 use crate::ui::theme;
-use crate::ui::widget::{
-    Action, Constraints, Cursor, DragFn, Input, Key, Sizing, TextInput, Widget, WidgetBase,
-};
+use crate::ui::widget::{Action, Constraints, Cursor, DragFn, Input, Key, Sizing, TextInput, Widget, WidgetBase};
 use crate::ui::widgets::editor::Editor;
 use crate::ui::widgets::rows::{self, rect, Rows, SelectionMode, BORDER, PAD_X, PAD_Y};
 use crate::ui::widgets::table_cells::CellState;
@@ -151,12 +149,7 @@ impl Table {
     pub fn new<S: Into<String>>(columns: impl IntoIterator<Item = S>) -> Self {
         let columns: Vec<Column> = columns
             .into_iter()
-            .map(|s| Column {
-                title: s.into(),
-                editable: true,
-                width: None,
-                auto: AUTO_MIN,
-            })
+            .map(|s| Column { title: s.into(), editable: true, width: None, auto: AUTO_MIN })
             .collect();
         let colx = ColumnState::new(columns.len());
         let table = Table(Rc::new(Inner {
@@ -348,10 +341,7 @@ impl Table {
         R: IntoIterator<Item = S>,
         S: Into<String>,
     {
-        *self.0.data.borrow_mut() = rows
-            .into_iter()
-            .map(|r| r.into_iter().map(Into::into).collect())
-            .collect();
+        *self.0.data.borrow_mut() = rows.into_iter().map(|r| r.into_iter().map(Into::into).collect()).collect();
         *self.0.order.borrow_mut() = (0..self.row_count()).collect();
         self.clear_pins();
         self.0.rows.sel().clear();
@@ -471,11 +461,7 @@ impl Table {
 
     /// The parts `table_data` works with.
     pub(super) fn parts(&self) -> table_data::Parts<'_> {
-        table_data::Parts {
-            order: &self.0.order,
-            rows: &self.0.rows,
-            state: &self.0.data_state,
-        }
+        table_data::Parts { order: &self.0.order, rows: &self.0.rows, state: &self.0.data_state }
     }
 
     /// Where row chevrons (tree, details) start: the first shown column.
@@ -923,11 +909,7 @@ mod tests {
     use crate::prelude::*;
 
     fn table() -> Table {
-        Table::new(["Name", "Size"]).rows([
-            ["beta", "10"],
-            ["Alpha", "9"],
-            ["gamma", "100"],
-        ])
+        Table::new(["Name", "Size"]).rows([["beta", "10"], ["Alpha", "9"], ["gamma", "100"]])
     }
 
     #[test]

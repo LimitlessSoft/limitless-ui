@@ -3,15 +3,15 @@ use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
-use crate::ui::animation::FrameClock;
 use crate::base::color::Color;
+use crate::ui::animation::FrameClock;
 
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
 use crate::ui::container::{ChildData, Children, Container};
-use crate::ui::icons::{self, Icon};
 use crate::ui::finger;
+use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
 use crate::ui::widget::{self, Action, Constraints, Cursor, DragFn, Input, Key, Sizing, Widget, WidgetBase};
 use crate::ui::widgets::{Axis, Badge, Button};
@@ -255,11 +255,7 @@ impl Section {
 
     /// What a collapsed accordion shows for this item.
     fn letter(&self) -> String {
-        self.title()
-            .chars()
-            .find(|c| !c.is_whitespace())
-            .map(|c| c.to_uppercase().collect())
-            .unwrap_or_default()
+        self.title().chars().find(|c| !c.is_whitespace()).map(|c| c.to_uppercase().collect()).unwrap_or_default()
     }
 }
 
@@ -431,10 +427,7 @@ impl Accordion {
     /// Sections start closed.
     pub fn add_section(&self, title: impl Into<String>, content: &dyn Widget) {
         self.0.children.add(content);
-        let section = Section {
-            title: title.into(),
-            ..Section::default()
-        };
+        let section = Section { title: title.into(), ..Section::default() };
         self.0.sections.set(content, section);
     }
 
@@ -442,10 +435,7 @@ impl Accordion {
     /// Collapsed, it shows as its first letter and still clicks.
     pub fn add_button(&self, button: &Button) {
         self.0.children.add(button);
-        let section = Section {
-            button: Some(button.clone()),
-            ..Section::default()
-        };
+        let section = Section { button: Some(button.clone()), ..Section::default() };
         self.0.sections.set(button, section);
     }
 
@@ -612,11 +602,7 @@ impl Accordion {
     /// the content, without opening or closing the section. Buttons sit
     /// right to left in the order added.
     pub fn add_action(&self, content: &dyn Widget, icon: Icon, f: impl FnMut(&Accordion, &dyn Widget) + 'static) {
-        let action = HeaderAction {
-            icon,
-            f: Rc::new(RefCell::new(f)),
-            rect: Rect::default(),
-        };
+        let action = HeaderAction { icon, f: Rc::new(RefCell::new(f)), rect: Rect::default() };
         self.update(content, |s| s.actions.push(action));
     }
 
@@ -774,10 +760,7 @@ impl Accordion {
     /// back, so the caller must lay out again.
     fn finish_scroll(&self, origin: Point, size: Size, top: f32, bottom: f32) -> bool {
         let p = self.inner_pad();
-        let view = Rect::new(
-            Point::new(origin.x, origin.y + top),
-            Size::new(size.w, (size.h - top - p).max(0.0)),
-        );
+        let view = Rect::new(Point::new(origin.x, origin.y + top), Size::new(size.w, (size.h - top - p).max(0.0)));
         self.0.view.set(view);
         self.0.content_h.set((bottom - top).max(0.0));
         let clamped = self.0.scroll.get().min(self.max_scroll());
@@ -806,10 +789,7 @@ impl Accordion {
         let thumb = self.thumb()?;
         let view = self.view();
         let w = THUMB + 6.0;
-        Some(Rect::new(
-            Point::new(thumb.x + THUMB / 2.0 - w / 2.0, view.y),
-            Size::new(w, view.h),
-        ))
+        Some(Rect::new(Point::new(thumb.x + THUMB / 2.0 - w / 2.0, view.y), Size::new(w, view.h)))
     }
 
     /// Follow the pointer with the thumb, from a press on the track at `at`.
@@ -846,10 +826,7 @@ impl Accordion {
         self.0.children.for_each(|content| {
             x += spacing;
             let mut section = self.section(content);
-            section.header = Rect::new(
-                Point::new(origin.x + x, origin.y + p),
-                Size::new(side, side),
-            );
+            section.header = Rect::new(Point::new(origin.x + x, origin.y + p), Size::new(side, side));
             x += side;
             self.0.sections.set(content, section);
         });
@@ -871,10 +848,7 @@ impl Accordion {
         self.0.children.for_each(|content| {
             y += spacing;
             let mut section = self.section(content);
-            section.header = Rect::new(
-                Point::new(origin.x + p, origin.y + y - scroll),
-                Size::new(side, side),
-            );
+            section.header = Rect::new(Point::new(origin.x + p, origin.y + y - scroll), Size::new(side, side));
             y += side;
             self.0.sections.set(content, section);
         });
@@ -905,10 +879,7 @@ impl Widget for Accordion {
             Sizing::Fixed(v) => v,
             Sizing::Fit => titles_fit,
         };
-        let width = width
-            .min(constraints.max.w)
-            .max(constraints.min.w)
-            .max(min_width);
+        let width = width.min(constraints.max.w).max(constraints.min.w).max(min_width);
         let header_height = self.header_height(text);
         let spacing = self.gap();
         // Sections sit inset from the background's edge.
@@ -917,10 +888,7 @@ impl Widget for Accordion {
         let mut y = p;
         if self.0.collapsible.get() {
             // A square hamburger button, as tall as a header.
-            let button = Rect::new(
-                Point::new(origin.x + p, origin.y + y),
-                Size::new(header_height, header_height),
-            );
+            let button = Rect::new(Point::new(origin.x + p, origin.y + y), Size::new(header_height, header_height));
             self.0.menu_button.set(button);
             if self.horizontal_strip() {
                 return self.layout_collapsed_row(origin, constraints, p + header_height, header_height);
@@ -948,13 +916,14 @@ impl Widget for Accordion {
             first = false;
 
             let mut section = self.section(content);
-            section.header = Rect::new(
-                Point::new(left, origin.y + y - scroll),
-                Size::new(inner_width, header_height),
-            );
+            section.header = Rect::new(Point::new(left, origin.y + y - scroll), Size::new(inner_width, header_height));
             if section.button.is_some() {
                 // A plain button fills the header's place.
-                content.layout(text, section.header.origin(), Constraints::tight(Size::new(section.header.w, section.header.h)));
+                content.layout(
+                    text,
+                    section.header.origin(),
+                    Constraints::tight(Size::new(section.header.w, section.header.h)),
+                );
                 y += header_height;
                 self.0.sections.set(content, section);
                 return;
@@ -973,10 +942,8 @@ impl Widget for Accordion {
                 let indent = self.0.indent.get().min(inner_width);
                 let content_width = inner_width - indent;
                 let room = (constraints.max.h - top - p).max(0.0);
-                let content_constraints = |h: f32| Constraints {
-                    min: Size::new(content_width, 0.0),
-                    max: Size::new(content_width, h),
-                };
+                let content_constraints =
+                    |h: f32| Constraints { min: Size::new(content_width, 0.0), max: Size::new(content_width, h) };
                 let at = Point::new(left + indent, origin.y + y - scroll);
                 // Unlimited height first, so long content keeps its natural
                 // height and the sections scroll instead of squeezing it.
@@ -1016,10 +983,7 @@ impl Widget for Accordion {
             let bg = if hovered(button) { t.hover } else { t.border };
             canvas.fill_rounded_rect(button, t.radius, bg);
             let icon_area = Rect::new(
-                Point::new(
-                    button.x + (button.w - MENU_ICON_SIZE) / 2.0,
-                    button.y + (button.h - MENU_ICON_SIZE) / 2.0,
-                ),
+                Point::new(button.x + (button.w - MENU_ICON_SIZE) / 2.0, button.y + (button.h - MENU_ICON_SIZE) / 2.0),
                 Size::new(MENU_ICON_SIZE, MENU_ICON_SIZE),
             );
             icons::draw(canvas, Icon::Menu, icon_area, t.text_dim);
@@ -1150,15 +1114,12 @@ impl Accordion {
     fn paint_sections(&self, canvas: &mut Canvas, input: &Input, hovered: &dyn Fn(Rect) -> bool) {
         let t = theme::current();
         if self.is_collapsed() {
-            let open_popup = self.0.popup.borrow().clone().filter(|p| {
-                self.find_window().is_some_and(|w| w.is_popup(p.base()))
-            });
+            let open_popup =
+                self.0.popup.borrow().clone().filter(|p| self.find_window().is_some_and(|w| w.is_popup(p.base())));
             self.0.children.for_each(|content| {
                 let section = self.section(content);
                 let square = section.header;
-                let showing = open_popup
-                    .as_ref()
-                    .is_some_and(|p| std::ptr::eq(p.0.content.base(), content.base()));
+                let showing = open_popup.as_ref().is_some_and(|p| std::ptr::eq(p.0.content.base(), content.base()));
                 // Buttons look like buttons; sections like headers.
                 // The square whose popup is open is marked in the accent color.
                 let (bg, fg) = match (&section.button, hovered(square)) {
@@ -1183,10 +1144,7 @@ impl Accordion {
                 }
                 let letter = section.letter();
                 let size = canvas.text().measure(&letter, t.font_size);
-                let at = Point::new(
-                    square.x + (square.w - size.w) / 2.0,
-                    square.y + (square.h - size.h) / 2.0,
-                );
+                let at = Point::new(square.x + (square.w - size.w) / 2.0, square.y + (square.h - size.h) / 2.0);
                 canvas.draw_text(&letter, at, t.font_size, fg);
             });
             return;
@@ -1447,7 +1405,8 @@ impl Accordion {
                         None => source,
                     };
                     let from = DragState { at: at.unwrap_or(state.at), ..state }.ghost();
-                    let settling = Settling { home: Rc::downgrade(&home.0), item, from, start: crate::ui::animation::now() };
+                    let settling =
+                        Settling { home: Rc::downgrade(&home.0), item, from, start: crate::ui::animation::now() };
                     SETTLING.with(|s| *s.borrow_mut() = Some(settling));
                     crate::ui::animation::request_frame();
                 }
@@ -1463,13 +1422,7 @@ impl Accordion {
                 moved.set(true);
                 accordion.close_popup();
             }
-            let state = DragState {
-                source: source.clone(),
-                item: item.clone_box(),
-                at: p,
-                grab,
-                size,
-            };
+            let state = DragState { source: source.clone(), item: item.clone_box(), at: p, grab, size };
             DRAGGING.with(|d| *d.borrow_mut() = Some(state));
         }))
     }
@@ -1755,9 +1708,7 @@ impl SectionPopup {
     }
 
     fn title(&self) -> String {
-        self.accordion()
-            .map(|a| a.section(self.0.content.as_ref()).title())
-            .unwrap_or_default()
+        self.accordion().map(|a| a.section(self.0.content.as_ref()).title()).unwrap_or_default()
     }
 }
 
@@ -1809,10 +1760,7 @@ impl Widget for SectionPopup {
 
         // As in the expanded accordion, content keeps its natural height;
         // taller than fits, it scrolls.
-        let within = |h: f32| Constraints {
-            min: Size::new(inner_width, 0.0),
-            max: Size::new(inner_width, h),
-        };
+        let within = |h: f32| Constraints { min: Size::new(inner_width, 0.0), max: Size::new(inner_width, h) };
         let mut content_constraints = within(f32::INFINITY);
         let mut content_h = content.layout(text, Point::ZERO, content_constraints).h;
         if !content_h.is_finite() {
@@ -1825,16 +1773,17 @@ impl Widget for SectionPopup {
         let height = (top_part + view_h + p).min(area.h);
         let y = if row {
             let above = strip.y - POPUP_GAP - height;
-            if above >= area.y { above } else { strip.y + strip.h + POPUP_GAP }
+            if above >= area.y {
+                above
+            } else {
+                strip.y + strip.h + POPUP_GAP
+            }
         } else {
             anchor.y - p
         };
         let y = y.min(area.y + area.h - height).max(area.y);
 
-        self.0.header.set(Rect::new(
-            Point::new(x + p, y + p),
-            Size::new(inner_width, header_height),
-        ));
+        self.0.header.set(Rect::new(Point::new(x + p, y + p), Size::new(inner_width, header_height)));
         let view = Rect::new(Point::new(x + p, y + top_part), Size::new(inner_width, view_h));
         self.0.view.set(view);
         content.layout(text, Point::new(view.x, view.y - scroll), content_constraints);
@@ -1849,10 +1798,7 @@ impl Widget for SectionPopup {
             return;
         }
         let t = theme::current();
-        let bg = self
-            .accordion()
-            .and_then(|a| a.0.background.get())
-            .unwrap_or(t.surface);
+        let bg = self.accordion().and_then(|a| a.0.background.get()).unwrap_or(t.surface);
         // A soft shadow: rings of faint black, widest first.
         let steps = 4;
         for i in (1..=steps).rev() {
@@ -2253,10 +2199,8 @@ mod tests {
         let loose = Constraints::loose(Size::new(400.0, 300.0));
         let plain = Button::new("Save").layout(&text, Point::ZERO, loose);
         let left = Button::new("Save").with_icon(Icon::Sun).layout(&text, Point::ZERO, loose);
-        let top = Button::new("Save")
-            .with_icon(Icon::Sun)
-            .icon_position(IconPosition::Top)
-            .layout(&text, Point::ZERO, loose);
+        let top =
+            Button::new("Save").with_icon(Icon::Sun).icon_position(IconPosition::Top).layout(&text, Point::ZERO, loose);
         assert!(left.w > plain.w && left.h == plain.h);
         assert!(top.h > plain.h && top.w == plain.w);
         let only = Button::new("").with_icon(Icon::Sun).layout(&text, Point::ZERO, loose);
@@ -2409,5 +2353,3 @@ mod tests {
         assert!(end > closed + 50.0);
     }
 }
-
-

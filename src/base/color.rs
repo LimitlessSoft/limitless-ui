@@ -13,12 +13,7 @@ impl Color {
     }
 
     pub const fn rgba(hex: u32, a: u8) -> Self {
-        Self {
-            r: (hex >> 16) as u8,
-            g: (hex >> 8) as u8,
-            b: hex as u8,
-            a,
-        }
+        Self { r: (hex >> 16) as u8, g: (hex >> 8) as u8, b: hex as u8, a }
     }
 
     /// Pack into the 0x00RRGGBB format softbuffer expects.

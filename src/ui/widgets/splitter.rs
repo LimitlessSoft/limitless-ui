@@ -7,11 +7,12 @@ use crate::render::text::Text;
 use crate::ui::container::{Children, Container};
 use crate::ui::theme;
 use crate::ui::widget::{
-    on_drag_release, paint_with_badge, Action, Constraints, Cursor, DragFn, Input, Widget,
-    WidgetBase,
+    on_drag_release, paint_with_badge, Action, Constraints, Cursor, DragFn, Input, Widget, WidgetBase,
 };
 use crate::ui::widgets::stack::{join, split};
 use crate::ui::widgets::Axis;
+
+type ChangeFn = Box<dyn FnMut(&Splitter, f32)>;
 
 /// One of the two panes of a `Splitter`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,7 +71,7 @@ struct Inner {
     divider: Cell<f32>,
     collapsible: Cell<bool>,
     collapsed: Cell<Option<SplitPane>>,
-    on_change: RefCell<Option<Box<dyn FnMut(&Splitter, f32)>>>,
+    on_change: RefCell<Option<ChangeFn>>,
     // From the last layout:
     handle: Cell<Rect>,
     /// The first pane's size along the axis.
@@ -225,11 +226,7 @@ impl Splitter {
     /// Children shown (not collapsed and not hidden), with their pane.
     fn shown(&self) -> Vec<(Box<dyn Widget>, Rect)> {
         let (a, b) = self.0.panes.get();
-        self.panes()
-            .into_iter()
-            .zip([a, b])
-            .filter(|(c, r)| c.is_visible() && r.w > 0.0 && r.h > 0.0)
-            .collect()
+        self.panes().into_iter().zip([a, b]).filter(|(c, r)| c.is_visible() && r.w > 0.0 && r.h > 0.0).collect()
     }
 }
 
@@ -380,16 +377,11 @@ impl Widget for Splitter {
                 Axis::Vertical => Cursor::ResizeRow,
             });
         }
-        self.shown()
-            .into_iter()
-            .find(|(_, pane)| pane.contains(at))
-            .and_then(|(kid, _)| kid.cursor_at(at))
+        self.shown().into_iter().find(|(_, pane)| pane.contains(at)).and_then(|(kid, _)| kid.cursor_at(at))
     }
 
     fn scroll(&self, at: Point, delta: f32) -> bool {
-        self.shown()
-            .into_iter()
-            .any(|(kid, pane)| pane.contains(at) && kid.scroll(at, delta))
+        self.shown().into_iter().any(|(kid, pane)| pane.contains(at) && kid.scroll(at, delta))
     }
 
     fn as_container(&self) -> Option<&dyn Container> {

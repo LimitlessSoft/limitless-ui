@@ -69,11 +69,7 @@ fn text_box_filters(panel: &Panel) -> &'static str {
         s.set_text(format!("Strength: {word}"));
     });
     let pin = TextBox::new().digits_only().max_length(6).show_count(true).placeholder("6-digit PIN");
-    let hex = TextBox::new()
-        .filter(|c| c.is_ascii_hexdigit())
-        .max_length(6)
-        .prefix("#")
-        .placeholder("Hex color");
+    let hex = TextBox::new().filter(|c| c.is_ascii_hexdigit()).max_length(6).prefix("#").placeholder("Hex color");
     let list = Stack::vertical();
     list.add(&row("Password", &password));
     list.add(&strength);
@@ -101,11 +97,7 @@ let hex = TextBox::new()
 }
 
 fn text_box_affixes(panel: &Panel) -> &'static str {
-    let search = TextBox::new()
-        .icon(Icon::Search)
-        .clearable(true)
-        .placeholder("Search, then press Enter")
-        .width(300.0);
+    let search = TextBox::new().icon(Icon::Search).clearable(true).placeholder("Search, then press Enter").width(300.0);
     let status = Label::new("Nothing searched yet");
     let s = status.clone();
     search.on_submit(move |box_| s.set_text(format!("Searching for \"{}\"", box_.text())));
@@ -143,13 +135,18 @@ let price = TextBox::new()
 }
 
 fn text_box_validation(panel: &Panel) -> &'static str {
-    let email = TextBox::new()
-        .placeholder("Email")
-        .helper("We'll never share it.")
-        .validator(|s| {
-            if s.contains('@') && s.contains('.') { Ok(()) } else { Err("Enter a valid email address".into()) }
-        })
-        .width(300.0);
+    let email =
+        TextBox::new()
+            .placeholder("Email")
+            .helper("We'll never share it.")
+            .validator(|s| {
+                if s.contains('@') && s.contains('.') {
+                    Ok(())
+                } else {
+                    Err("Enter a valid email address".into())
+                }
+            })
+            .width(300.0);
     let user = TextBox::new()
         .placeholder("Username")
         .max_length(16)
@@ -248,9 +245,13 @@ fn text_area_editor(panel: &Panel) -> &'static str {
     Tooltip::attach(&undo, "Undo (Ctrl+Z)");
     Tooltip::attach(&redo, "Redo (Ctrl+Y)");
     let e = editor.clone();
-    undo.on_click(move |_| { e.undo(); });
+    undo.on_click(move |_| {
+        e.undo();
+    });
     let e = editor.clone();
-    redo.on_click(move |_| { e.redo(); });
+    redo.on_click(move |_| {
+        e.redo();
+    });
     let find = TextBox::new().placeholder("Find").width(160.0);
     let next = Button::new("Next");
     let (e, f) = (editor.clone(), find.clone());
@@ -344,7 +345,6 @@ add.on_click(move |_| {
 });"#
 }
 
-
 fn text_area_wrap(panel: &Panel) -> &'static str {
     let article = TextArea::new().word_wrap(true).width(420.0).rows(6);
     article.set_text(
@@ -359,11 +359,8 @@ fn text_area_wrap(panel: &Panel) -> &'static str {
 
     let chat_log = TextArea::new().word_wrap(true).read_only(true).width(420.0).rows(4);
     chat_log.set_text("Ada: Ctrl+Enter sends; the box grows as you type.");
-    let message = TextArea::new()
-        .word_wrap(true)
-        .auto_grow(1, 4)
-        .placeholder("Message (Ctrl+Enter to send)")
-        .width(420.0);
+    let message =
+        TextArea::new().word_wrap(true).auto_grow(1, 4).placeholder("Message (Ctrl+Enter to send)").width(420.0);
     let log = chat_log.clone();
     message.on_submit(move |m| {
         if !m.text().trim().is_empty() {
@@ -427,11 +424,7 @@ let editor = TextArea::new()
 
 // ---------------------------------------------------------------- Numbers
 
-pub const NUMBERS: &[Variant] = &[
-    ("Basics", numbers),
-    ("Formats", number_formats),
-    ("Behavior", number_behavior),
-];
+pub const NUMBERS: &[Variant] = &[("Basics", numbers), ("Formats", number_formats), ("Behavior", number_behavior)];
 
 fn numbers(panel: &Panel) -> &'static str {
     let list = Stack::vertical();
@@ -541,11 +534,8 @@ let disabled = NumberBox::new().value(3.0).enabled(false);"#
 
 // ---------------------------------------------------------------- Combo boxes
 
-pub const COMBO_BOXES: &[Variant] = &[
-    ("Basics", combo_basics),
-    ("Search & groups", combo_search),
-    ("Multi-select", combo_multi),
-];
+pub const COMBO_BOXES: &[Variant] =
+    &[("Basics", combo_basics), ("Search & groups", combo_search), ("Multi-select", combo_multi)];
 
 fn combo_basics(panel: &Panel) -> &'static str {
     let size = ComboBox::new(["Small", "Medium", "Large", "Extra large (sold out)"])
@@ -623,8 +613,21 @@ fn combo_multi(panel: &Panel) -> &'static str {
     let p = picked.clone();
     labels.on_change(move |c| p.set_text(format!("Labels: {}", c.selected_texts().join(", "))));
     let countries = ComboBox::new([
-        "Argentina", "Australia", "Brazil", "Canada", "Denmark", "France", "Germany", "India", "Japan",
-        "Kenya", "Mexico", "Norway", "Serbia", "Spain", "Sweden",
+        "Argentina",
+        "Australia",
+        "Brazil",
+        "Canada",
+        "Denmark",
+        "France",
+        "Germany",
+        "India",
+        "Japan",
+        "Kenya",
+        "Mexico",
+        "Norway",
+        "Serbia",
+        "Spain",
+        "Sweden",
     ])
     .multi(true)
     .searchable(true)
@@ -666,9 +669,29 @@ pub const AUTOCOMPLETES: &[Variant] = &[
 fn autocomplete(panel: &Panel) -> &'static str {
     let list = Stack::vertical();
     let fruit = AutoComplete::new([
-        "Apple", "Apricot", "Avocado", "Banana", "Blackberry", "Blueberry", "Cherry", "Coconut",
-        "Grape", "Grapefruit", "Kiwi", "Lemon", "Lime", "Mango", "Orange", "Papaya", "Peach",
-        "Pear", "Pineapple", "Plum", "Raspberry", "Strawberry", "Watermelon",
+        "Apple",
+        "Apricot",
+        "Avocado",
+        "Banana",
+        "Blackberry",
+        "Blueberry",
+        "Cherry",
+        "Coconut",
+        "Grape",
+        "Grapefruit",
+        "Kiwi",
+        "Lemon",
+        "Lime",
+        "Mango",
+        "Orange",
+        "Papaya",
+        "Peach",
+        "Pear",
+        "Pineapple",
+        "Plum",
+        "Raspberry",
+        "Strawberry",
+        "Watermelon",
     ])
     .placeholder("Type a fruit");
     let status = Label::new("Nothing picked yet");
@@ -695,8 +718,19 @@ panel.add_at(&list, 16.0, 16.0);"#
 
 fn autocomplete_fuzzy(panel: &Panel) -> &'static str {
     let commands = AutoComplete::new([
-        "Open File", "Open Folder", "Open Recent", "Save", "Save As", "Save All", "Close Editor",
-        "Close All", "Toggle Word Wrap", "Format Document", "Go to Line", "Find and Replace", "Select All",
+        "Open File",
+        "Open Folder",
+        "Open Recent",
+        "Save",
+        "Save As",
+        "Save All",
+        "Close Editor",
+        "Close All",
+        "Toggle Word Wrap",
+        "Format Document",
+        "Go to Line",
+        "Find and Replace",
+        "Select All",
     ])
     .match_mode(MatchMode::Fuzzy)
     .max_results(6)
@@ -840,7 +874,11 @@ panel.add_at(&editor, 16.0, 16.0);"##
 }
 
 fn colors_csharp(panel: &Panel) -> &'static str {
-    show_code(panel, Syntax::csharp(), "// C#\npublic class Hello {\n    static void Main() {\n        Console.WriteLine(\"Hi\");\n    }\n}");
+    show_code(
+        panel,
+        Syntax::csharp(),
+        "// C#\npublic class Hello {\n    static void Main() {\n        Console.WriteLine(\"Hi\");\n    }\n}",
+    );
 
     r##"let editor = TextArea::new().width(420.0).rows(7).syntax(Syntax::csharp());
 editor.set_text("// C#\npublic class Hello {\n    static void Main() {\n        Console.WriteLine(\"Hi\");\n    }\n}");
@@ -848,7 +886,11 @@ panel.add_at(&editor, 16.0, 16.0);"##
 }
 
 fn colors_javascript(panel: &Panel) -> &'static str {
-    show_code(panel, Syntax::javascript(), "/* JS */\nconst greet = (name) => {\n    return `Hello, ${name}`;\n};\nconsole.log(greet('world'), 3.14);");
+    show_code(
+        panel,
+        Syntax::javascript(),
+        "/* JS */\nconst greet = (name) => {\n    return `Hello, ${name}`;\n};\nconsole.log(greet('world'), 3.14);",
+    );
 
     r##"let editor = TextArea::new().width(420.0).rows(7).syntax(Syntax::javascript());
 editor.set_text("/* JS */\nconst greet = (name) => {\n    return `Hello, ${name}`;\n};\nconsole.log(greet('world'), 3.14);");
@@ -856,7 +898,11 @@ panel.add_at(&editor, 16.0, 16.0);"##
 }
 
 fn colors_python(panel: &Panel) -> &'static str {
-    show_code(panel, Syntax::python(), "# Python\ndef greet(name: str) -> None:\n    print(f\"Hello, {name}\")\n\ngreet('world')");
+    show_code(
+        panel,
+        Syntax::python(),
+        "# Python\ndef greet(name: str) -> None:\n    print(f\"Hello, {name}\")\n\ngreet('world')",
+    );
 
     r##"let editor = TextArea::new().width(420.0).rows(7).syntax(Syntax::python());
 editor.set_text("# Python\ndef greet(name: str) -> None:\n    print(f\"Hello, {name}\")\n\ngreet('world')");
@@ -864,10 +910,7 @@ panel.add_at(&editor, 16.0, 16.0);"##
 }
 
 fn colors_custom(panel: &Panel) -> &'static str {
-    let lua = Syntax::new("Lua")
-        .keywords(&["local", "function", "end", "return"])
-        .line_comment("--")
-        .string('"');
+    let lua = Syntax::new("Lua").keywords(&["local", "function", "end", "return"]).line_comment("--").string('"');
     show_code(panel, lua, "-- Lua\nlocal function greet(name)\n    return \"Hello, \" .. name\nend");
 
     r##"// Describe any other language:
@@ -882,7 +925,6 @@ panel.add_at(&editor, 16.0, 16.0);
 // Switch language at any time:
 editor.set_syntax(Some(Syntax::rust()));"##
 }
-
 
 fn colors_go(panel: &Panel) -> &'static str {
     show_code(panel, Syntax::go(), "// Go\npackage main\n\nfunc main() {\n\tfmt.Println(\"hi\", 42)\n}");
@@ -902,7 +944,11 @@ let editor = TextArea::new().width(420.0).rows(7).syntax(Syntax::sql());"##
 }
 
 fn colors_json(panel: &Panel) -> &'static str {
-    show_code(panel, Syntax::json(), "{\n    \"name\": \"limitless\",\n    \"stars\": 1200,\n    \"public\": true,\n    \"license\": null\n}");
+    show_code(
+        panel,
+        Syntax::json(),
+        "{\n    \"name\": \"limitless\",\n    \"stars\": 1200,\n    \"public\": true,\n    \"license\": null\n}",
+    );
 
     r##"let editor = TextArea::new().width(420.0).rows(7).syntax(Syntax::json());"##
 }

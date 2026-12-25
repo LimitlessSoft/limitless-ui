@@ -123,12 +123,7 @@ impl Children {
 
     /// Number of children that are not hidden.
     pub fn visible_count(&self) -> usize {
-        self.0
-            .list
-            .borrow()
-            .iter()
-            .filter(|c| c.is_visible())
-            .count()
+        self.0.list.borrow().iter().filter(|c| c.is_visible()).count()
     }
 
     pub fn clear(&self) {
@@ -190,14 +185,8 @@ impl Children {
     pub fn scroll(&self, at: Point, delta: f32) -> bool {
         // Go through a copy of the list, not a borrow of it: scrolling may
         // run handlers (e.g. a `NumberBox`'s `on_change`) that change it.
-        let children: Vec<Box<dyn Widget>> = self
-            .0
-            .list
-            .borrow()
-            .iter()
-            .filter(|c| c.is_visible())
-            .map(|c| c.clone_box())
-            .collect();
+        let children: Vec<Box<dyn Widget>> =
+            self.0.list.borrow().iter().filter(|c| c.is_visible()).map(|c| c.clone_box()).collect();
         children.iter().any(|child| child.scroll(at, delta))
     }
 

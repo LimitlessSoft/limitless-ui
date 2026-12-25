@@ -2,16 +2,16 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use crate::ui::animation::FrameClock;
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::animation::FrameClock;
 use crate::ui::animation::{ease_out, request_frame};
 use crate::ui::container::{ChildData, Children, Container};
+use crate::ui::finger;
 use crate::ui::icons::{self, Icon};
 use crate::ui::modifiers;
-use crate::ui::finger;
 use crate::ui::theme;
 use crate::ui::widget::{self, Action, Constraints, Cursor, DragFn, Input, Key, Sizing, Widget, WidgetBase};
 use crate::ui::widgets::{Axis, Badge, Menu, MenuItem};
@@ -407,10 +407,7 @@ impl TabPanel {
     /// Add a tab with a header reading `title`, showing `content` when selected.
     pub fn add_tab(&self, title: impl Into<String>, content: &dyn Widget) {
         self.0.children.add(content);
-        let tab = Tab {
-            title: title.into(),
-            ..Tab::default()
-        };
+        let tab = Tab { title: title.into(), ..Tab::default() };
         self.0.tabs.set(content, tab);
     }
 
@@ -419,10 +416,8 @@ impl TabPanel {
     pub fn insert_tab(&self, index: usize, title: impl Into<String>, content: &dyn Widget) {
         let selected = self.selected_content();
         let contents = self.contents();
-        let at = contents
-            .get(index)
-            .and_then(|c| self.0.children.index_of(c.as_ref()))
-            .unwrap_or(self.0.children.count());
+        let at =
+            contents.get(index).and_then(|c| self.0.children.index_of(c.as_ref())).unwrap_or(self.0.children.count());
         self.0.children.insert(at, content);
         self.0.tabs.set(content, Tab { title: title.into(), ..Tab::default() });
         if let Some(i) = selected.and_then(|s| self.index_of(s.as_ref())) {
@@ -693,12 +688,10 @@ impl TabPanel {
         for (i, content) in self.contents().iter().enumerate() {
             let tab = self.tab(content.as_ref());
             let tabs = self.clone();
-            let mut item = MenuItem::new(tab.title)
-                .enabled(!tab.disabled)
-                .on_click(move || {
-                    tabs.select_index(i);
-                    tabs.set_collapsed(false);
-                });
+            let mut item = MenuItem::new(tab.title).enabled(!tab.disabled).on_click(move || {
+                tabs.select_index(i);
+                tabs.set_collapsed(false);
+            });
             if selected == Some(i) {
                 item = item.icon(Icon::Check);
             } else if let Some(icon) = tab.icon {
@@ -718,17 +711,29 @@ impl TabPanel {
 
     /// Thickness of the accent band along a header's inner edge.
     fn band(&self) -> f32 {
-        if self.0.style.get() == TabStyle::Pill { 0.0 } else { UNDERLINE }
+        if self.0.style.get() == TabStyle::Pill {
+            0.0
+        } else {
+            UNDERLINE
+        }
     }
 
     /// The coordinate of `p` along the strip.
     fn main(&self, p: Point) -> f32 {
-        if self.is_vertical() { p.y } else { p.x }
+        if self.is_vertical() {
+            p.y
+        } else {
+            p.x
+        }
     }
 
     /// Start and length of `r` along the strip.
     fn span(&self, r: Rect) -> (f32, f32) {
-        if self.is_vertical() { (r.y, r.h) } else { (r.x, r.w) }
+        if self.is_vertical() {
+            (r.y, r.h)
+        } else {
+            (r.x, r.w)
+        }
     }
 
     /// The piece of `strip` from `start` (along it) that is `len` long.
@@ -884,10 +889,7 @@ impl Widget for TabPanel {
         let band = self.band();
         let header_height = text.line_height(theme::current().font_size) + 2.0 * TAB_PAD_Y + band;
         let contents = self.contents();
-        let naturals: Vec<f32> = contents
-            .iter()
-            .map(|c| self.natural_width(text, &self.tab(c.as_ref())))
-            .collect();
+        let naturals: Vec<f32> = contents.iter().map(|c| self.natural_width(text, &self.tab(c.as_ref()))).collect();
         // Thickness of the strip across: a header's height in a row, the
         // widest header in a column.
         let strip_w = naturals.iter().fold(0.0f32, |a, &b| a.max(b)) + band;
@@ -909,18 +911,14 @@ impl Widget for TabPanel {
         } else {
             Size::new((max_w - 2.0 * p).max(0.0), (constraints.max.h - across - 2.0 * p).max(0.0))
         };
-        let content_constraints = Constraints {
-            min: Size::new(if fill_w { inner_max.w } else { 0.0 }, 0.0),
-            max: inner_max,
-        };
+        let content_constraints =
+            Constraints { min: Size::new(if fill_w { inner_max.w } else { 0.0 }, 0.0), max: inner_max };
         let at = match self.0.position.get() {
             TabPosition::Top => Point::new(origin.x + p, origin.y + across + p),
             TabPosition::Left => Point::new(origin.x + across + p, origin.y + p),
             TabPosition::Bottom | TabPosition::Right => Point::new(origin.x + p, origin.y + p),
         };
-        let content = self
-            .with_selected(|child| child.layout(text, at, content_constraints))
-            .unwrap_or_default();
+        let content = self.with_selected(|child| child.layout(text, at, content_constraints)).unwrap_or_default();
 
         let width = match (self.0.width.get(), vertical) {
             (Sizing::Fit, false) => headers_len.max(content.w + 2.0 * p),
@@ -948,9 +946,13 @@ impl Widget for TabPanel {
 
         let strip = match self.0.position.get() {
             TabPosition::Top => Rect::new(origin, Size::new(size.w, across)),
-            TabPosition::Bottom => Rect::new(Point::new(origin.x, origin.y + size.h - across), Size::new(size.w, across)),
+            TabPosition::Bottom => {
+                Rect::new(Point::new(origin.x, origin.y + size.h - across), Size::new(size.w, across))
+            }
             TabPosition::Left => Rect::new(origin, Size::new(across, size.h)),
-            TabPosition::Right => Rect::new(Point::new(origin.x + size.w - across, origin.y), Size::new(across, size.h)),
+            TabPosition::Right => {
+                Rect::new(Point::new(origin.x + size.w - across, origin.y), Size::new(across, size.h))
+            }
         };
         self.0.strip.set(strip);
         self.place_tabs(text, strip, &contents, lens);
@@ -1243,7 +1245,8 @@ impl TabPanel {
 
         // Keyboard focus: a thin ring inside the selected header.
         if selected && self.has_focus() {
-            let ring = if style == TabStyle::Pill { header.inset(PILL_INSET + 2.0) } else { self.body(header).inset(3.0) };
+            let ring =
+                if style == TabStyle::Pill { header.inset(PILL_INSET + 2.0) } else { self.body(header).inset(3.0) };
             let color = if style == TabStyle::Pill { t.on_accent } else { t.accent };
             for side in [
                 Rect::new(ring.origin(), Size::new(ring.w, 1.0)),
@@ -1263,12 +1266,7 @@ impl TabPanel {
         let scroll = self.0.scroll.get();
         let max = self.0.max_scroll.get();
         let vertical = self.is_vertical();
-        let buttons = [
-            (c.back, scroll > 0.0, 0),
-            (c.forward, scroll < max, 1),
-            (c.menu, true, 2),
-            (c.add, true, 3),
-        ];
+        let buttons = [(c.back, scroll > 0.0, 0), (c.forward, scroll < max, 1), (c.menu, true, 2), (c.add, true, 3)];
         for (rect, enabled, kind) in buttons {
             let Some(r) = rect else { continue };
             let pad = if self.0.style.get() == TabStyle::Pill { PILL_INSET } else { 3.0 };
@@ -1317,14 +1315,8 @@ impl TabPanel {
         })?;
         let header = self.tab(content.as_ref()).header;
         let grab = self.main(at) - self.span(header).0;
-        *self.0.dragging.borrow_mut() = Some(Dragging {
-            content,
-            from,
-            press: at,
-            at: self.main(at),
-            grab,
-            moved: false,
-        });
+        *self.0.dragging.borrow_mut() =
+            Some(Dragging { content, from, press: at, at: self.main(at), grab, moved: false });
         let tabs = self.clone();
         widget::on_drag_release(move |_| {
             let Some(drag) = tabs.0.dragging.borrow_mut().take() else {

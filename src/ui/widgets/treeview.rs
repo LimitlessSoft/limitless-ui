@@ -11,8 +11,8 @@ use crate::ui::modifiers;
 use crate::ui::theme;
 use crate::ui::widget::{self, Action, Constraints, DragFn, Input, Key, Sizing, Widget, WidgetBase};
 use crate::ui::widgets::rows::{
-    self, check_state, find_ci, mix, rect, EditKey, InlineEdit, Rows, SelectionMode, TypeAhead, BORDER, CHECK,
-    GAP, PAD_X,
+    self, check_state, find_ci, mix, rect, EditKey, InlineEdit, Rows, SelectionMode, TypeAhead, BORDER, CHECK, GAP,
+    PAD_X,
 };
 use crate::ui::widgets::{CheckState, Menu};
 use crate::ui::window::Window;
@@ -26,6 +26,8 @@ const SMALL: f32 = 0.85;
 /// How far the pointer moves before a press on a row becomes a drag.
 const DRAG_THRESHOLD: f32 = 4.0;
 
+/// A node being dragged, and where it would land.
+type NodeDrag = (TreeId, Option<(TreeId, DropPosition)>);
 type SelectFn = Box<dyn FnMut(&TreeView)>;
 type ActivateFn = Box<dyn FnMut(&TreeView, TreeId)>;
 type ExpandFn = Box<dyn FnMut(&TreeView, TreeId, bool)>;
@@ -73,10 +75,7 @@ pub struct TreeItem {
 
 impl TreeItem {
     pub fn new(text: impl Into<String>) -> Self {
-        TreeItem {
-            text: text.into(),
-            ..TreeItem::default()
-        }
+        TreeItem { text: text.into(), ..TreeItem::default() }
     }
 
     /// Start with the children showing (default false).
@@ -200,8 +199,7 @@ struct Inner {
     edit: InlineEdit,
     /// The node being renamed.
     editing: Cell<Option<TreeId>>,
-    /// A node being dragged, and where it would land.
-    drag: Cell<Option<(TreeId, Option<(TreeId, DropPosition)>)>>,
+    drag: Cell<Option<NodeDrag>>,
     width: Cell<Sizing>,
     height: Cell<Sizing>,
     on_select: RefCell<Option<SelectFn>>,
@@ -867,15 +865,10 @@ impl TreeView {
                 walk(&nodes, keep.as_deref(), r, 0, &mut visible);
             }
         }
-        let new_pos: HashMap<TreeId, usize> =
-            visible.iter().enumerate().map(|(i, &(id, _))| (id, i)).collect();
+        let new_pos: HashMap<TreeId, usize> = visible.iter().enumerate().map(|(i, &(id, _))| (id, i)).collect();
         let len = visible.len();
         *self.0.visible.borrow_mut() = visible;
-        let changed = self
-            .0
-            .rows
-            .sel()
-            .remap(|pos| old.get(pos).and_then(|(id, _)| new_pos.get(id).copied()));
+        let changed = self.0.rows.sel().remap(|pos| old.get(pos).and_then(|(id, _)| new_pos.get(id).copied()));
         self.0.rows.set_len(len);
         if self.0.editing.get().is_some_and(|id| !new_pos.contains_key(&id)) {
             self.0.editing.set(None);
@@ -1243,8 +1236,7 @@ impl Widget for TreeView {
         if let Some(drag) = rows.drag_start(at) {
             return Some(drag);
         }
-        if !self.0.draggable.get() || self.filtering() || self.0.editing.get().is_some() || !self.rect().contains(at)
-        {
+        if !self.0.draggable.get() || self.filtering() || self.0.editing.get().is_some() || !self.rect().contains(at) {
             return None;
         }
         let pos = rows.row_at(at)?;
@@ -1420,10 +1412,11 @@ mod tests {
     #[test]
     fn checks_flow_down_and_up() {
         let tree = TreeView::new().checkboxes(true);
-        let root = tree.add(TreeItem::new("all").children([
-            TreeItem::new("a").children(["a1", "a2"]),
-            TreeItem::new("b").checked(true).children(["b1"]),
-        ]));
+        let root =
+            tree.add(TreeItem::new("all").children([
+                TreeItem::new("a").children(["a1", "a2"]),
+                TreeItem::new("b").checked(true).children(["b1"]),
+            ]));
         let [a, b] = tree.children(root)[..] else { panic!() };
         let b1 = tree.children(b)[0];
         assert!(tree.is_checked(b1), "a checked parent checks its children");

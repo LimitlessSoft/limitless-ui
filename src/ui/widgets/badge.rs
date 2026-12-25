@@ -6,9 +6,9 @@ use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
 use crate::ui::icons::{self, Icon};
-use crate::ui::widgets::display_kit;
 use crate::ui::theme;
 use crate::ui::widget::{Action, Constraints, Input, Key, Widget, WidgetBase};
+use crate::ui::widgets::display_kit;
 
 /// Badge text size, as a share of the theme's font size.
 const TEXT_SCALE: f32 = 0.85;
@@ -77,7 +77,10 @@ impl BadgeKind {
 enum Content {
     Text,
     /// A number, shown as `max+` above `max`; hidden at zero.
-    Count { value: u32, max: u32 },
+    Count {
+        value: u32,
+        max: u32,
+    },
     Dot,
 }
 
@@ -478,7 +481,11 @@ impl Widget for Badge {
                 canvas.fill_rounded_rect(r, radius, t.hover);
             }
             display_kit::ring(canvas, r, radius, 1.0, fill);
-            if off_chip { t.text } else { fill }
+            if off_chip {
+                t.text
+            } else {
+                fill
+            }
         } else if subtle {
             let a = if hover { SUBTLE_ALPHA * 2 } else { SUBTLE_ALPHA };
             canvas.fill_rounded_rect(r, radius, Color { a, ..fill });
@@ -491,10 +498,7 @@ impl Widget for Badge {
             display_kit::contrast(fill)
         };
         if self.has_focus() {
-            let ring = Rect::new(
-                Point::new(r.x - 2.0, r.y + r.h + 1.0),
-                Size::new(r.w + 4.0, 1.5),
-            );
+            let ring = Rect::new(Point::new(r.x - 2.0, r.y + r.h + 1.0), Size::new(r.w + 4.0, 1.5));
             canvas.fill_rect(ring, t.accent);
         }
 

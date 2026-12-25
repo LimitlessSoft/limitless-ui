@@ -117,9 +117,8 @@ impl fmt::Display for TableLayout {
         writeln!(f, "order={}", join(self.order.iter().map(usize::to_string).collect()))?;
         let visible = self.visible.iter().map(|&v| if v { "1" } else { "0" }.to_string());
         writeln!(f, "visible={}", join(visible.collect()))?;
-        let sort = self.sort.iter().map(|&(c, dir)| {
-            format!("{c}{}", if dir == SortOrder::Ascending { 'a' } else { 'd' })
-        });
+        let sort =
+            self.sort.iter().map(|&(c, dir)| format!("{c}{}", if dir == SortOrder::Ascending { 'a' } else { 'd' }));
         writeln!(f, "sort={}", join(sort.collect()))
     }
 }
@@ -599,10 +598,7 @@ impl Table {
         if !self.0.header.get().contains(at) {
             return None;
         }
-        self.spans_in_view()
-            .iter()
-            .find(|s| at.x >= s.left && at.x < s.x + s.w)
-            .map(|s| s.col)
+        self.spans_in_view().iter().find(|s| at.x >= s.left && at.x < s.x + s.w).map(|s| s.col)
     }
 
     // ---- Internals: sorting --------------------------------------------
@@ -713,13 +709,7 @@ impl Table {
             return None;
         }
         let col = self.header_column_at(at)?;
-        let mut press = HeaderPress {
-            table: self.clone(),
-            col,
-            at,
-            last: at,
-            moved: false,
-        };
+        let mut press = HeaderPress { table: self.clone(), col, at, last: at, moved: false };
         Some(Box::new(move |p: Point| {
             press.last = p;
             if !press.moved && (p.x - press.at.x).abs() < DRAG_THRESHOLD {
@@ -739,10 +729,9 @@ impl Table {
             return;
         };
         let spans = self.spans();
-        let (Some(from), Some(to)) = (
-            spans.iter().position(|s| s.col == col),
-            spans.iter().position(|s| s.col == target),
-        ) else {
+        let (Some(from), Some(to)) =
+            (spans.iter().position(|s| s.col == col), spans.iter().position(|s| s.col == target))
+        else {
             return;
         };
         let mid = spans[to].x + spans[to].w / 2.0;
@@ -750,10 +739,7 @@ impl Table {
             return;
         }
         let mut order = self.0.colx.order.borrow_mut();
-        let (Some(a), Some(b)) = (
-            order.iter().position(|&c| c == col),
-            order.iter().position(|&c| c == target),
-        ) else {
+        let (Some(a), Some(b)) = (order.iter().position(|&c| c == col), order.iter().position(|&c| c == target)) else {
             return;
         };
         order.remove(a);
@@ -867,9 +853,8 @@ impl Table {
         for col in self.column_order() {
             let visible = self.column_visible(col);
             let weak = Rc::downgrade(&self.0);
-            let mut item = MenuItem::new(columns[col].title.clone())
-                .enabled(!(visible && shown <= 1))
-                .on_click(move || {
+            let mut item =
+                MenuItem::new(columns[col].title.clone()).enabled(!(visible && shown <= 1)).on_click(move || {
                     if let Some(inner) = weak.upgrade() {
                         Table(inner).set_column_visible(col, !visible);
                     }
@@ -1017,11 +1002,7 @@ mod tests {
     use crate::prelude::*;
 
     fn table() -> Table {
-        Table::new(["Name", "Size", "Kind"]).rows([
-            ["beta", "10", "b"],
-            ["Alpha", "9", "a"],
-            ["gamma", "10", "a"],
-        ])
+        Table::new(["Name", "Size", "Kind"]).rows([["beta", "10", "b"], ["Alpha", "9", "a"], ["gamma", "10", "a"]])
     }
 
     fn lay_out(t: &Table, text: &Text, w: f32) {
@@ -1029,10 +1010,7 @@ mod tests {
     }
 
     fn with_shift(f: impl FnOnce()) {
-        modifiers::set(Modifiers {
-            shift: true,
-            ..Modifiers::default()
-        });
+        modifiers::set(Modifiers { shift: true, ..Modifiers::default() });
         f();
         modifiers::set(Modifiers::default());
     }
@@ -1086,11 +1064,7 @@ mod tests {
     #[test]
     fn frozen_columns_stay_put() {
         let Ok(text) = Text::load_default() else { return };
-        let t = table()
-            .column_width(0, 100.0)
-            .column_width(1, 100.0)
-            .column_width(2, 100.0)
-            .frozen_columns(1);
+        let t = table().column_width(0, 100.0).column_width(1, 100.0).column_width(2, 100.0).frozen_columns(1);
         assert_eq!(t.frozen_column_count(), 1);
         lay_out(&t, &text, 200.0);
         with_shift(|| assert!(t.scroll(Point::new(50.0, 50.0), -50.0)));
@@ -1138,8 +1112,8 @@ mod tests {
             .column_stretch(2, 3.0)
             .column_max_width(2, 100.0);
         lay_out(&t, &text, 402.0); // 400 inside the border; no scrollbars
-        // 160 free: 40 for "Size", 120 for "Kind" but it stops at 100
-        // (+40); the rest goes to "Size".
+                                   // 160 free: 40 for "Size", 120 for "Kind" but it stops at 100
+                                   // (+40); the rest goes to "Size".
         assert_eq!(t.column_widths(), vec![100.0, 200.0, 100.0]);
         // No room left over: no stretch.
         lay_out(&t, &text, 202.0);
@@ -1152,14 +1126,7 @@ mod tests {
         assert_eq!(t.column_alignment(1), Align::End);
         assert_eq!(t.column_alignment(0), Align::Start);
         t.set_column_align(0, Align::Center);
-        let span = Span {
-            col: 0,
-            x: 0.0,
-            w: 100.0,
-            frozen: false,
-            align: t.column_alignment(0),
-            left: 0.0,
-        };
+        let span = Span { col: 0, x: 0.0, w: 100.0, frozen: false, align: t.column_alignment(0), left: 0.0 };
         let room = Rect::new(Point::new(10.0, 0.0), Size::new(80.0, 20.0));
         assert_eq!(span.text_x(room, 20.0), 40.0);
     }

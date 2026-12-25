@@ -25,12 +25,8 @@ pub const DATE_PICKERS: &[Variant] = &[
     ("Locale", date_locale),
 ];
 
-pub const TIME_PICKERS: &[Variant] = &[
-    ("24-hour", time_24),
-    ("12-hour", time_12),
-    ("Steps & limits", time_steps),
-    ("Date & time", date_and_time),
-];
+pub const TIME_PICKERS: &[Variant] =
+    &[("24-hour", time_24), ("12-hour", time_12), ("Steps & limits", time_steps), ("Date & time", date_and_time)];
 
 // ---------------------------------------------------------------- Calendar
 
@@ -179,7 +175,12 @@ panel.add_at(&list, 16.0, 16.0);"#
 
 fn calendar_locale(panel: &Panel) -> &'static str {
     let list = Stack::vertical();
-    let locales = [("English", Locale::english()), ("Deutsch", Locale::german()), ("Français", Locale::french()), ("Español", Locale::spanish())];
+    let locales = [
+        ("English", Locale::english()),
+        ("Deutsch", Locale::german()),
+        ("Français", Locale::french()),
+        ("Español", Locale::spanish()),
+    ];
     let calendar = Calendar::new()
         .locale(Locale::german())
         .first_weekday(Weekday::Monday)
@@ -276,28 +277,24 @@ calendar.focus();"#
 
 fn date_presets(panel: &Panel) -> &'static str {
     let list = Stack::vertical();
-    let report = DatePicker::new()
-        .pick_range()
-        .format("%b %-d, %Y")
-        .months(2)
-        .placeholder("Report period")
-        .presets([
-            DatePreset::today(),
-            DatePreset::yesterday(),
-            DatePreset::last_days(7),
-            DatePreset::last_days(30),
-            DatePreset::this_week(Weekday::Monday),
-            DatePreset::this_month(),
-            DatePreset::last_month(),
-            DatePreset::year_to_date(),
-        ]);
+    let report = DatePicker::new().pick_range().format("%b %-d, %Y").months(2).placeholder("Report period").presets([
+        DatePreset::today(),
+        DatePreset::yesterday(),
+        DatePreset::last_days(7),
+        DatePreset::last_days(30),
+        DatePreset::this_week(Weekday::Monday),
+        DatePreset::this_month(),
+        DatePreset::last_month(),
+        DatePreset::year_to_date(),
+    ]);
     let days = Label::new("");
     let d = days.clone();
     report.on_range_change(move |_, from, to| d.set_text(format!("{} days", from.days_until(to) + 1)));
-    let due = DatePicker::new()
-        .format("%a, %b %-d")
-        .placeholder("Due")
-        .presets([DatePreset::today(), DatePreset::tomorrow(), DatePreset::day("In a week", || Date::today().add_days(7))]);
+    let due = DatePicker::new().format("%a, %b %-d").placeholder("Due").presets([
+        DatePreset::today(),
+        DatePreset::tomorrow(),
+        DatePreset::day("In a week", || Date::today().add_days(7)),
+    ]);
     list.add(&report);
     list.add(&days);
     list.add(&due);
@@ -346,10 +343,13 @@ fn date_typing(panel: &Panel) -> &'static str {
         .width(240.0);
     let result = Label::new("");
     let r = result.clone();
-    picker.on_change(move |_, date| r.set_text(format!("Picked {} (week {})", date.format("%A, %B %-d %Y"), date.iso_week().1)));
+    picker.on_change(move |_, date| {
+        r.set_text(format!("Picked {} (week {})", date.format("%A, %B %-d %Y"), date.iso_week().1))
+    });
     let r = result.clone();
     picker.on_clear(move |_| r.set_text("Cleared"));
-    let stay = DatePicker::new().pick_range().format("%d.%m.%Y").editable(true).clearable(true).placeholder("from - to");
+    let stay =
+        DatePicker::new().pick_range().format("%d.%m.%Y").editable(true).clearable(true).placeholder("from - to");
     list.add(&hint);
     list.add(&picker);
     list.add(&result);
@@ -421,11 +421,8 @@ fn date_locale(panel: &Panel) -> &'static str {
         .week_numbers(true)
         .today_button(true)
         .editable(true);
-    let german = DatePicker::new()
-        .locale(Locale::german())
-        .format("%a, %-d. %b %Y")
-        .selected(Date::today())
-        .editable(true);
+    let german =
+        DatePicker::new().locale(Locale::german()).format("%a, %-d. %b %Y").selected(Date::today()).editable(true);
     list.add(&Label::new("Names in the field, the calendar and typed text follow the locale"));
     list.add(&french);
     list.add(&german);
@@ -534,10 +531,10 @@ panel.add_at(&list, 16.0, 16.0);"#
 fn date_and_time(panel: &Panel) -> &'static str {
     let list = Stack::vertical();
     let row = Stack::horizontal();
-    let day = DatePicker::new().format("%a, %b %-d %Y").selected(Date::today()).presets([
-        DatePreset::today(),
-        DatePreset::tomorrow(),
-    ]);
+    let day = DatePicker::new()
+        .format("%a, %b %-d %Y")
+        .selected(Date::today())
+        .presets([DatePreset::today(), DatePreset::tomorrow()]);
     let time = TimePicker::new().minute_step(5).time(Time::hm(9, 30).unwrap());
     row.add(&day);
     row.add(&time);

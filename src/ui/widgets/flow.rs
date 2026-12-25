@@ -175,11 +175,7 @@ impl Widget for Flow {
         lines.push((y, line_height, (x - spacing).max(0.0), in_line));
 
         let justify = self.0.justify.get();
-        let main_size = if justify != Justify::Start && room_main.is_finite() {
-            room_main
-        } else {
-            widest
-        };
+        let main_size = if justify != Justify::Start && room_main.is_finite() { room_main } else { widest };
 
         // Second pass: spread each line, and line its children up across
         // it, so a taller child (a combo box next to switches) doesn't
@@ -205,11 +201,7 @@ impl Widget for Flow {
             }
         });
 
-        let size = constraints.constrain(join(
-            axis,
-            main_size + 2.0 * p,
-            y + line_height + 2.0 * p,
-        ));
+        let size = constraints.constrain(join(axis, main_size + 2.0 * p, y + line_height + 2.0 * p));
         self.0.base.set_rect(Rect::new(origin, size));
         size
     }

@@ -2,20 +2,22 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use crate::ui::animation::FrameClock;
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
-use crate::ui::container::{Children, Container};
 use crate::ui::animation::request_frame;
+use crate::ui::animation::FrameClock;
+use crate::ui::container::{Children, Container};
 use crate::ui::finger;
 use crate::ui::theme;
-use crate::ui::widgets::Axis;
 use crate::ui::timer;
 use crate::ui::widget::{
     on_drag_release, Action, Align, Constraints, Cursor, DragFn, Input, Sizing, Widget, WidgetBase,
 };
+use crate::ui::widgets::Axis;
+
+type ScrollFn = Box<dyn FnMut(&ScrollView, Point)>;
 
 /// Room a scrollbar takes along the edge of the view.
 const BAR: f32 = 10.0;
@@ -132,7 +134,7 @@ struct Inner {
     velocity: Cell<Point>,
     /// When the last animation step ran.
     last_tick: Cell<Option<Instant>>,
-    on_scroll: RefCell<Option<Box<dyn FnMut(&ScrollView, Point)>>>,
+    on_scroll: RefCell<Option<ScrollFn>>,
     /// The offset `on_scroll` last heard about.
     reported: Cell<Point>,
     /// An `on_scroll` call is waiting to run.
@@ -328,11 +330,7 @@ impl ScrollView {
     /// Move a smooth scroll or fling on by the time since the last frame.
     fn step(&self) {
         let now = crate::ui::animation::now();
-        let dt = self
-            .0
-            .last_tick
-            .replace(Some(now))
-            .map_or(0.0, |t| now.duration_since(t).as_secs_f32().min(0.05));
+        let dt = self.0.last_tick.replace(Some(now)).map_or(0.0, |t| now.duration_since(t).as_secs_f32().min(0.05));
         if !self.is_animating() {
             return;
         }
@@ -489,14 +487,8 @@ impl ScrollView {
     fn track(&self, bar: Bar) -> Option<Rect> {
         let (view, (v, h)) = (self.0.view.get(), self.0.bars.get());
         match bar {
-            Bar::Vertical if v => Some(Rect::new(
-                Point::new(view.x + view.w, view.y),
-                Size::new(BAR, view.h),
-            )),
-            Bar::Horizontal if h => Some(Rect::new(
-                Point::new(view.x, view.y + view.h),
-                Size::new(view.w, BAR),
-            )),
+            Bar::Vertical if v => Some(Rect::new(Point::new(view.x + view.w, view.y), Size::new(BAR, view.h))),
+            Bar::Horizontal if h => Some(Rect::new(Point::new(view.x, view.y + view.h), Size::new(view.w, BAR))),
             _ => None,
         }
     }
@@ -523,14 +515,12 @@ impl ScrollView {
         let o = self.offset();
         let thick = BAR - 2.0 * THUMB_INSET;
         Some(match bar {
-            Bar::Vertical => Rect::new(
-                Point::new(track.x + THUMB_INSET, track.y + THUMB_INSET + o.y * ratio),
-                Size::new(thick, len),
-            ),
-            Bar::Horizontal => Rect::new(
-                Point::new(track.x + THUMB_INSET + o.x * ratio, track.y + THUMB_INSET),
-                Size::new(len, thick),
-            ),
+            Bar::Vertical => {
+                Rect::new(Point::new(track.x + THUMB_INSET, track.y + THUMB_INSET + o.y * ratio), Size::new(thick, len))
+            }
+            Bar::Horizontal => {
+                Rect::new(Point::new(track.x + THUMB_INSET + o.x * ratio, track.y + THUMB_INSET), Size::new(len, thick))
+            }
         })
     }
 
@@ -669,10 +659,7 @@ impl Widget for ScrollView {
             let needed = if mode == ScrollBars::Hidden {
                 (false, false)
             } else {
-                (
-                    bars.0 || (vertical && content.h > view.h + 0.5),
-                    bars.1 || (horizontal && content.w > view.w + 0.5),
-                )
+                (bars.0 || (vertical && content.h > view.h + 0.5), bars.1 || (horizontal && content.w > view.w + 0.5))
             };
             if needed == bars {
                 break;
@@ -881,9 +868,7 @@ mod tests {
     #[test]
     fn content_that_fits_shows_no_bars_and_fit_shrinks_to_it() {
         let child = fixed(80.0, 40.0);
-        let view = ScrollView::new(&child)
-            .width(Sizing::Fit)
-            .height(Sizing::Fit);
+        let view = ScrollView::new(&child).width(Sizing::Fit).height(Sizing::Fit);
         let Some(size) = lay_out(&view, 300.0, 500.0) else {
             return;
         };
@@ -896,10 +881,7 @@ mod tests {
     #[test]
     fn horizontal_scrolling_and_both_bars() {
         let child = fixed(500.0, 500.0);
-        let view = ScrollView::new(&child)
-            .horizontal(true)
-            .width(Sizing::Fixed(200.0))
-            .height(Sizing::Fixed(100.0));
+        let view = ScrollView::new(&child).horizontal(true).width(Sizing::Fixed(200.0)).height(Sizing::Fixed(100.0));
         if lay_out(&view, 1000.0, 1000.0).is_none() {
             return;
         }
@@ -916,10 +898,7 @@ mod tests {
     fn shift_wheel_scrolls_sideways() {
         use crate::ui::modifiers::{self, Modifiers};
         let child = fixed(500.0, 500.0);
-        let view = ScrollView::new(&child)
-            .horizontal(true)
-            .width(Sizing::Fixed(200.0))
-            .height(Sizing::Fixed(100.0));
+        let view = ScrollView::new(&child).horizontal(true).width(Sizing::Fixed(200.0)).height(Sizing::Fixed(100.0));
         if lay_out(&view, 1000.0, 1000.0).is_none() {
             return;
         }
@@ -949,9 +928,7 @@ mod tests {
     #[test]
     fn dragging_the_thumb_scrolls_proportionally() {
         let child = fixed(50.0, 1000.0);
-        let view = ScrollView::new(&child)
-            .width(Sizing::Fixed(100.0))
-            .height(Sizing::Fixed(100.0));
+        let view = ScrollView::new(&child).width(Sizing::Fixed(100.0)).height(Sizing::Fixed(100.0));
         if lay_out(&view, 500.0, 500.0).is_none() {
             return;
         }
@@ -971,9 +948,7 @@ mod tests {
     #[test]
     fn scrollbar_modes() {
         let child = fixed(50.0, 50.0);
-        let view = ScrollView::new(&child)
-            .scrollbars(ScrollBars::Always)
-            .height(Sizing::Fixed(100.0));
+        let view = ScrollView::new(&child).scrollbars(ScrollBars::Always).height(Sizing::Fixed(100.0));
         if lay_out(&view, 200.0, 500.0).is_none() {
             return;
         }
@@ -981,9 +956,7 @@ mod tests {
         assert_eq!(view.viewport().w, 200.0 - super::BAR);
 
         let tall = fixed(50.0, 500.0);
-        let hidden = ScrollView::new(&tall)
-            .scrollbars(ScrollBars::Hidden)
-            .height(Sizing::Fixed(100.0));
+        let hidden = ScrollView::new(&tall).scrollbars(ScrollBars::Hidden).height(Sizing::Fixed(100.0));
         lay_out(&hidden, 200.0, 500.0);
         assert_eq!(hidden.viewport().w, 200.0);
         // Still scrolls.
@@ -1042,9 +1015,7 @@ mod tests {
     #[test]
     fn dragging_the_content_pans_it() {
         let child = fixed(50.0, 1000.0);
-        let view = ScrollView::new(&child)
-            .drag_to_scroll(true)
-            .height(Sizing::Fixed(100.0));
+        let view = ScrollView::new(&child).drag_to_scroll(true).height(Sizing::Fixed(100.0));
         if lay_out(&view, 200.0, 500.0).is_none() {
             return;
         }

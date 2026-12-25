@@ -30,7 +30,10 @@ fn slider_basic(panel: &Panel) -> &'static str {
     volume.on_change(move |s, v| l.set_text(format!("Volume: {}", s.format_value(v))));
     list.add(&label);
     list.add(&volume);
-    list.add(&Label::new("Arrows: one step, PageUp/PageDown or Shift+arrow: a page, Home/End: the ends").color(theme::current().text_dim));
+    list.add(
+        &Label::new("Arrows: one step, PageUp/PageDown or Shift+arrow: a page, Home/End: the ends")
+            .color(theme::current().text_dim),
+    );
     panel.add_at(&list, 16.0, 16.0);
 
     r#"let list = Stack::vertical().spacing(16.0);
@@ -143,11 +146,11 @@ fn slider_vertical(panel: &Panel) -> &'static str {
         column.add(&Label::new(format!("Ch {}", i + 1)));
         mixer.add(&column);
     }
-    let band = RangeSlider::new(20.0, 20000.0)
-        .vertical()
-        .length(180.0)
-        .values(200.0, 8000.0)
-        .marks([(20.0, "20 Hz"), (10000.0, "10 kHz"), (20000.0, "20 kHz")]);
+    let band = RangeSlider::new(20.0, 20000.0).vertical().length(180.0).values(200.0, 8000.0).marks([
+        (20.0, "20 Hz"),
+        (10000.0, "10 kHz"),
+        (20000.0, "20 kHz"),
+    ]);
     mixer.add(&band);
     panel.add_at(&mixer, 16.0, 16.0);
 
@@ -381,7 +384,13 @@ fn progress_rings(panel: &Panel) -> &'static str {
     let r = storage.clone();
     slider.on_change(move |_, v| {
         r.set_value(v as f32);
-        r.set_kind(if v > 0.9 { ProgressKind::Error } else if v > 0.75 { ProgressKind::Warning } else { ProgressKind::Accent });
+        r.set_kind(if v > 0.9 {
+            ProgressKind::Error
+        } else if v > 0.75 {
+            ProgressKind::Warning
+        } else {
+            ProgressKind::Accent
+        });
     });
     list.add(&storage);
     list.add(&slider);
@@ -414,11 +423,26 @@ panel.add_at(&list, 16.0, 16.0);"#
 
 fn progress_vertical(panel: &Panel) -> &'static str {
     let row = Stack::horizontal().spacing(24.0);
-    let levels = [(0.3, ProgressKind::Accent), (0.55, ProgressKind::Success), (0.8, ProgressKind::Warning), (0.95, ProgressKind::Error)];
+    let levels = [
+        (0.3, ProgressKind::Accent),
+        (0.55, ProgressKind::Success),
+        (0.8, ProgressKind::Warning),
+        (0.95, ProgressKind::Error),
+    ];
     for (value, kind) in levels {
-        row.add(&ProgressBar::new().vertical().width(160.0).height(10.0).value(value).kind(kind).label(ProgressLabel::Outside));
+        row.add(
+            &ProgressBar::new()
+                .vertical()
+                .width(160.0)
+                .height(10.0)
+                .value(value)
+                .kind(kind)
+                .label(ProgressLabel::Outside),
+        );
     }
-    row.add(&ProgressBar::new().vertical().width(160.0).height(14.0).segments(8).value(0.6).color(Color::rgb(0x8B5CF6)));
+    row.add(
+        &ProgressBar::new().vertical().width(160.0).height(14.0).segments(8).value(0.6).color(Color::rgb(0x8B5CF6)),
+    );
     row.add(&ProgressBar::new().vertical().width(160.0).height(8.0).indeterminate(true));
     panel.add_at(&row, 16.0, 16.0);
 
@@ -435,11 +459,8 @@ panel.add_at(&row, 16.0, 16.0);"#
 
 // ---------------------------------------------------------------- Ratings
 
-pub const RATINGS: &[Variant] = &[
-    ("Basic", ratings_basic),
-    ("Icons & Colors", ratings_look),
-    ("Labels", ratings_labels),
-];
+pub const RATINGS: &[Variant] =
+    &[("Basic", ratings_basic), ("Icons & Colors", ratings_look), ("Labels", ratings_labels)];
 
 fn ratings_basic(panel: &Panel) -> &'static str {
     let list = Stack::vertical();
@@ -515,11 +536,7 @@ panel.add_at(&list, 16.0, 16.0);"#
 
 // ---------------------------------------------------------------- Loaders
 
-pub const LOADERS: &[Variant] = &[
-    ("Kinds", loader_kinds),
-    ("Options", loader_options),
-    ("Skeleton", loader_skeleton),
-];
+pub const LOADERS: &[Variant] = &[("Kinds", loader_kinds), ("Options", loader_options), ("Skeleton", loader_skeleton)];
 
 fn loader_kinds(panel: &Panel) -> &'static str {
     let list = Stack::vertical().spacing(16.0);

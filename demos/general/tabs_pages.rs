@@ -67,10 +67,7 @@ panel.add_at(&tabs, 16.0, 16.0);"#
 fn tabs_closable(panel: &Panel) -> &'static str {
     // Every tab gets a close button, and "+" adds one. "Pinned" can't be
     // closed; "Unsaved" asks first (here: refuses once).
-    let tabs = TabPanel::new()
-        .closable(true)
-        .width(Sizing::Fixed(460.0))
-        .height(Sizing::Fixed(180.0));
+    let tabs = TabPanel::new().closable(true).width(Sizing::Fixed(460.0)).height(Sizing::Fixed(180.0));
     let status = Label::new("Close tabs with x (or Delete), add with +.");
     let pinned = Label::new("Always here.");
     let unsaved = TextArea::new();
@@ -139,10 +136,7 @@ panel.add_at(&list, 16.0, 16.0);"#
 }
 
 fn tabs_reorder(panel: &Panel) -> &'static str {
-    let tabs = TabPanel::new()
-        .reorderable(true)
-        .width(Sizing::Fixed(460.0))
-        .height(Sizing::Fixed(160.0));
+    let tabs = TabPanel::new().reorderable(true).width(Sizing::Fixed(460.0)).height(Sizing::Fixed(160.0));
     for name in ["main.rs", "lib.rs", "canvas.rs", "tabs.rs"] {
         tabs.add_tab(name, &Label::new(format!("// {name}")));
     }
@@ -179,10 +173,7 @@ panel.add_at(&list, 16.0, 16.0);"#
 fn tabs_overflow(panel: &Panel) -> &'static str {
     // More tabs than fit: the row scrolls (wheel or arrows) and the menu
     // button lists them all. Selecting a tab scrolls it into view.
-    let tabs = TabPanel::new()
-        .closable(true)
-        .width(Sizing::Fixed(420.0))
-        .height(Sizing::Fixed(160.0));
+    let tabs = TabPanel::new().closable(true).width(Sizing::Fixed(420.0)).height(Sizing::Fixed(160.0));
     for i in 1..=15 {
         tabs.add_tab(format!("Document {i}"), &Label::new(format!("Page {i}")));
     }
@@ -212,10 +203,7 @@ fn tabs_positions(panel: &Panel) -> &'static str {
         ("Left", TabPosition::Left),
         ("Right", TabPosition::Right),
     ] {
-        let tabs = TabPanel::new()
-            .position(position)
-            .width(Sizing::Fixed(260.0))
-            .height(Sizing::Fixed(140.0));
+        let tabs = TabPanel::new().position(position).width(Sizing::Fixed(260.0)).height(Sizing::Fixed(140.0));
         let page = Label::new(format!("Tabs on the {}", name.to_lowercase()));
         tabs.add_tab("Profile", &page);
         tabs.add_tab("Security", &Label::new("Password, 2FA"));
@@ -251,11 +239,8 @@ fn tabs_styles(panel: &Panel) -> &'static str {
     // tabs share the row like a segmented control.
     let list = Stack::vertical().spacing(16.0);
     for (style, stretch) in [(TabStyle::Boxed, false), (TabStyle::Underline, false), (TabStyle::Pill, true)] {
-        let tabs = TabPanel::new()
-            .style(style)
-            .stretch_tabs(stretch)
-            .width(Sizing::Fixed(420.0))
-            .height(Sizing::Fixed(110.0));
+        let tabs =
+            TabPanel::new().style(style).stretch_tabs(stretch).width(Sizing::Fixed(420.0)).height(Sizing::Fixed(110.0));
         tabs.add_tab("Day", &Label::new(format!("{style:?} tabs")));
         tabs.add_tab("Week", &Label::new("Mon - Sun"));
         tabs.add_tab("Month", &Label::new("December"));
@@ -283,10 +268,7 @@ panel.add_at(&list, 16.0, 16.0);"#
 fn tabs_keyboard(panel: &Panel) -> &'static str {
     // Click a tab (or Tab to the panel), then use Left/Right, Ctrl+Tab,
     // Ctrl+Shift+Tab, Home and End. Clicking the open tab collapses it.
-    let tabs = TabPanel::new()
-        .collapsible(true)
-        .width(Sizing::Fixed(420.0))
-        .height(Sizing::Fixed(150.0));
+    let tabs = TabPanel::new().collapsible(true).width(Sizing::Fixed(420.0)).height(Sizing::Fixed(150.0));
     for name in ["One", "Two", "Three", "Four"] {
         tabs.add_tab(name, &Label::new(format!("Tab {name}")));
     }

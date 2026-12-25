@@ -17,13 +17,8 @@ fn stack_of_labels(n: usize) -> Stack {
 /// `depth` levels of alternating horizontal/vertical stacks, `fan` children each.
 fn nested(depth: usize, fan: usize) -> Stack {
     fn build(level: usize, depth: usize, fan: usize) -> Stack {
-        let stack = if level % 2 == 0 {
-            Stack::vertical()
-        } else {
-            Stack::horizontal()
-        }
-        .spacing(2.0)
-        .padding(2.0);
+        let stack =
+            if level.is_multiple_of(2) { Stack::vertical() } else { Stack::horizontal() }.spacing(2.0).padding(2.0);
         for i in 0..fan {
             if level + 1 == depth {
                 stack.add(&Label::new(format!("{level}.{i}")));
@@ -42,9 +37,7 @@ fn stacks(c: &mut Criterion) {
     for n in [100usize, 1000] {
         let root = stack_of_labels(n);
         g.throughput(Throughput::Elements(n as u64));
-        g.bench_function(BenchmarkId::new("labels", n), |b| {
-            b.iter(|| lay_out(&root, &text, W, H))
-        });
+        g.bench_function(BenchmarkId::new("labels", n), |b| b.iter(|| lay_out(&root, &text, W, H)));
     }
     // 4^5 = 1024 leaves.
     let root = nested(5, 4);
@@ -62,9 +55,7 @@ fn grids(c: &mut Criterion) {
             grid.add(&Label::new(format!("cell {i}")));
         }
         g.throughput(Throughput::Elements(n as u64));
-        g.bench_function(BenchmarkId::new(format!("labels_{cols}cols"), n), |b| {
-            b.iter(|| lay_out(&grid, &text, W, H))
-        });
+        g.bench_function(BenchmarkId::new(format!("labels_{cols}cols"), n), |b| b.iter(|| lay_out(&grid, &text, W, H)));
     }
     g.finish();
 }
@@ -78,9 +69,7 @@ fn flows(c: &mut Criterion) {
             flow.add(&Button::new(format!("Button {i}")));
         }
         g.throughput(Throughput::Elements(n as u64));
-        g.bench_function(BenchmarkId::new("buttons", n), |b| {
-            b.iter(|| lay_out(&flow, &text, W, H))
-        });
+        g.bench_function(BenchmarkId::new("buttons", n), |b| b.iter(|| lay_out(&flow, &text, W, H)));
     }
     g.finish();
 }
@@ -94,9 +83,7 @@ fn tables(c: &mut Criterion) {
             .collect();
         let table = Table::new(["Name", "Group", "Value", "Status"]).rows(rows);
         g.throughput(Throughput::Elements(n as u64));
-        g.bench_function(BenchmarkId::new("rows", n), |b| {
-            b.iter(|| lay_out(&table, &text, W, H))
-        });
+        g.bench_function(BenchmarkId::new("rows", n), |b| b.iter(|| lay_out(&table, &text, W, H)));
     }
     g.finish();
 }

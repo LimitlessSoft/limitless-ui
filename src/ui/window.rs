@@ -55,10 +55,7 @@ impl WindowIcon {
         let rgba = rgba.into();
         let expected = width as usize * height as usize * 4;
         if width == 0 || height == 0 || rgba.len() != expected {
-            return Err(format!(
-                "icon is {width}x{height}, so it needs {expected} bytes of RGBA, got {}",
-                rgba.len()
-            ));
+            return Err(format!("icon is {width}x{height}, so it needs {expected} bytes of RGBA, got {}", rgba.len()));
         }
         Ok(WindowIcon { rgba: rgba.into(), width, height })
     }
@@ -86,6 +83,7 @@ pub struct Window(Rc<Inner>);
 struct Inner {
     title: String,
     size: Cell<Size>,
+    min_size: Cell<Option<Size>>,
     icon: RefCell<Option<WindowIcon>>,
     /// `set_icon` was called since the OS window last saw the icon.
     icon_changed: Cell<bool>,
@@ -96,6 +94,8 @@ struct Inner {
     chrome_changed: Cell<bool>,
     content: Panel,
     close_requested: Cell<bool>,
+    /// `bring_to_front` was called since the runtime last looked.
+    front_requested: Cell<bool>,
     /// The widget key presses go to.
     focused: RefCell<Option<Box<dyn Widget>>>,
     /// The widget that had focus when the mouse button went down: a press
@@ -161,6 +161,7 @@ impl Window {
         let window = Window(Rc::new(Inner {
             title: title.into(),
             size: Cell::new(DEFAULT_SIZE),
+            min_size: Cell::new(None),
             icon: RefCell::new(None),
             icon_changed: Cell::new(false),
             decorations: RefCell::new(None),
@@ -168,6 +169,7 @@ impl Window {
             chrome_changed: Cell::new(false),
             content: Panel::new(),
             close_requested: Cell::new(false),
+            front_requested: Cell::new(false),
             focused: RefCell::new(None),
             press_focus: RefCell::new(None),
             layers: RefCell::new(Vec::new()),
@@ -176,11 +178,7 @@ impl Window {
             layout_pass: Cell::new(0),
             kept: RefCell::new(Vec::new()),
         }));
-        window
-            .0
-            .content
-            .children()
-            .set_window(WindowRef(Rc::downgrade(&window.0)));
+        window.0.content.children().set_window(WindowRef(Rc::downgrade(&window.0)));
         window
     }
 
@@ -188,6 +186,20 @@ impl Window {
     pub fn size(self, width: f32, height: f32) -> Self {
         self.0.size.set(Size::new(width, height));
         self
+    }
+
+    /// The smallest the user can make the window, in logical pixels, so its
+    /// content always fits. Grows and shrinks with the UI scale, but never
+    /// past the screen.
+    pub fn min_size(self, width: f32, height: f32) -> Self {
+        self.set_min_size(Some(Size::new(width, height)));
+        self
+    }
+
+    /// Change or remove (`None`) the smallest size of a window that may
+    /// already be open.
+    pub fn set_min_size(&self, size: Option<Size>) {
+        self.0.min_size.set(size);
     }
 
     /// The icon the desktop shows for this window. Set before it is shown.
@@ -366,9 +378,7 @@ impl Window {
             out.push(widget.clone_box());
         }
         if let Some(container) = widget.as_container() {
-            container
-                .children()
-                .for_each(|child| self.collect_focusable(child, out));
+            container.children().for_each(|child| self.collect_focusable(child, out));
         }
     }
 
@@ -425,11 +435,7 @@ impl Window {
     }
 
     pub(crate) fn is_focused(&self, base: &WidgetBase) -> bool {
-        self.0
-            .focused
-            .borrow()
-            .as_ref()
-            .is_some_and(|w| std::ptr::eq(w.base(), base))
+        self.0.focused.borrow().as_ref().is_some_and(|w| std::ptr::eq(w.base(), base))
     }
 
     /// Show `widget` above everything else, replacing any open popup or
@@ -454,10 +460,7 @@ impl Window {
 
     /// Put `widget` on top of the layer stack, closing nothing.
     pub(crate) fn push_layer(&self, widget: &dyn Widget, kind: Layer) {
-        self.0.layers.borrow_mut().push(LayerEntry {
-            widget: widget.clone_box(),
-            kind,
-        });
+        self.0.layers.borrow_mut().push(LayerEntry { widget: widget.clone_box(), kind });
     }
 
     /// Close the layer showing the widget with this `base`, and every layer
@@ -465,10 +468,7 @@ impl Window {
     pub(crate) fn close_layer(&self, base: &WidgetBase) -> bool {
         let removed = {
             let mut layers = self.0.layers.borrow_mut();
-            let Some(i) = layers
-                .iter()
-                .position(|l| std::ptr::eq(l.widget.base(), base))
-            else {
+            let Some(i) = layers.iter().position(|l| std::ptr::eq(l.widget.base(), base)) else {
                 return false;
             };
             layers.split_off(i)
@@ -483,10 +483,7 @@ impl Window {
     pub(crate) fn close_transient_layers(&self) -> bool {
         let removed = {
             let mut layers = self.0.layers.borrow_mut();
-            let keep = layers
-                .iter()
-                .rposition(|l| l.kind == Layer::Modal)
-                .map_or(0, |i| i + 1);
+            let keep = layers.iter().rposition(|l| l.kind == Layer::Modal).map_or(0, |i| i + 1);
             layers.split_off(keep)
         };
         let any = !removed.is_empty();
@@ -502,30 +499,17 @@ impl Window {
 
     /// The topmost layer and its kind.
     pub(crate) fn top_layer(&self) -> Option<(Box<dyn Widget>, Layer)> {
-        self.0
-            .layers
-            .borrow()
-            .last()
-            .map(|l| (l.widget.clone_box(), l.kind))
+        self.0.layers.borrow().last().map(|l| (l.widget.clone_box(), l.kind))
     }
 
     /// Handles to every layer, bottom to top.
     pub(crate) fn layers(&self) -> Vec<(Box<dyn Widget>, Layer)> {
-        self.0
-            .layers
-            .borrow()
-            .iter()
-            .map(|l| (l.widget.clone_box(), l.kind))
-            .collect()
+        self.0.layers.borrow().iter().map(|l| (l.widget.clone_box(), l.kind)).collect()
     }
 
     /// Whether the widget with this `base` is shown in a layer.
     pub(crate) fn is_popup(&self, base: &WidgetBase) -> bool {
-        self.0
-            .layers
-            .borrow()
-            .iter()
-            .any(|l| std::ptr::eq(l.widget.base(), base))
+        self.0.layers.borrow().iter().any(|l| std::ptr::eq(l.widget.base(), base))
     }
 
     /// Who gets the pointer at `at`: `Some(i)` for layer `i`, `None` for
@@ -564,9 +548,7 @@ impl Window {
             match self.top_layer() {
                 None if closed => return PressTarget::Blocked,
                 None => return PressTarget::Content,
-                Some((widget, kind)) if widget.rect().contains(at) => {
-                    return PressTarget::Layer(widget, kind)
-                }
+                Some((widget, kind)) if widget.rect().contains(at) => return PressTarget::Layer(widget, kind),
                 Some((_, Layer::Modal)) => return PressTarget::Blocked,
                 Some((widget, _)) => {
                     self.close_layer(widget.base());
@@ -600,17 +582,9 @@ impl Window {
     /// The innermost visible widget under `at` in `root` for which `get`
     /// returns something (the last child wins where children overlap).
     /// Widgets not laid out in the window's last layout are skipped.
-    fn find_at<T>(
-        &self,
-        root: &dyn Widget,
-        at: Point,
-        get: &dyn Fn(&WidgetBase) -> Option<T>,
-    ) -> Option<T> {
+    fn find_at<T>(&self, root: &dyn Widget, at: Point, get: &dyn Fn(&WidgetBase) -> Option<T>) -> Option<T> {
         let base = root.base();
-        if !root.is_visible()
-            || !base.laid_out_since(self.0.layout_pass.get())
-            || !base.rect().contains(at)
-        {
+        if !root.is_visible() || !base.laid_out_since(self.0.layout_pass.get()) || !base.rect().contains(at) {
             return None;
         }
         if let Some(container) = root.as_container() {
@@ -633,8 +607,7 @@ impl Window {
         let target = at.and_then(|at| {
             let root = self.root_at(at)?;
             self.find_at(root.as_ref(), at, &|base| {
-                base.tooltip()
-                    .map(|content| (base as *const WidgetBase as usize, content))
+                base.tooltip().map(|content| (base as *const WidgetBase as usize, content))
             })
         });
         self.0.tooltip.hover(target, at.unwrap_or_default());
@@ -684,6 +657,24 @@ impl Window {
         self.0.close_requested.set(true);
     }
 
+    /// Get the user to this window, because it needs an answer: un-minimize
+    /// it, put it in front with the keyboard focus, and until it has that,
+    /// mark it as asking for attention (e.g. a flashing taskbar button).
+    /// Does nothing if it has the focus already.
+    ///
+    /// Use it sparingly: it interrupts whatever the user is doing. Desktops
+    /// may refuse to put a window in front. On Wayland apps can't at all, nor
+    /// un-minimize one: there it only asks for attention, and the desktop
+    /// decides what to make of that. Phones ignore it.
+    pub fn bring_to_front(&self) {
+        self.0.front_requested.set(true);
+    }
+
+    /// True once after `bring_to_front` was called.
+    pub(crate) fn take_front_requested(&self) -> bool {
+        self.0.front_requested.replace(false)
+    }
+
     pub(crate) fn title(&self) -> &str {
         &self.0.title
     }
@@ -703,11 +694,7 @@ impl Window {
         if cfg!(any(target_os = "android", target_os = "ios")) {
             return Decorations::System;
         }
-        self.0
-            .decorations
-            .borrow()
-            .clone()
-            .unwrap_or_else(|| theme::current().window.decorations.clone())
+        self.0.decorations.borrow().clone().unwrap_or_else(|| theme::current().window.decorations.clone())
     }
 
     /// True once after `set_decorations` / `set_resizable` was called.
@@ -719,8 +706,14 @@ impl Window {
         self.0.resizable.get()
     }
 
+    /// The size to open with: at least the smallest one.
     pub(crate) fn initial_size(&self) -> Size {
-        self.0.size.get()
+        let (size, min) = (self.0.size.get(), self.min_size_now().unwrap_or_default());
+        Size::new(size.w.max(min.w), size.h.max(min.h))
+    }
+
+    pub(crate) fn min_size_now(&self) -> Option<Size> {
+        self.0.min_size.get()
     }
 
     pub(crate) fn content(&self) -> &Panel {
@@ -736,6 +729,22 @@ thread_local! {
     /// Windows passed to `show()` that the runtime has not opened yet, and
     /// the app that did.
     static QUEUE: RefCell<Vec<(Owner, Window)>> = const { RefCell::new(Vec::new()) };
+
+    static APP_ID: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// Tell Linux desktops which app the windows belong to: the name of its
+/// `.desktop` file, without the ending. They then show its icon and name,
+/// and group its windows. (It is the Wayland app ID and the X11 window
+/// class, `StartupWMClass` in the file.) Call before `run`; windows already
+/// open keep theirs. Other systems don't need it and ignore it.
+pub fn set_app_id(id: impl Into<String>) {
+    APP_ID.with(|a| *a.borrow_mut() = Some(id.into()));
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn app_id() -> Option<String> {
+    APP_ID.with(|a| a.borrow().clone())
 }
 
 /// Open `window` next to the main one. Call before `run`, or anywhere while
@@ -821,6 +830,14 @@ mod tests {
     }
 
     #[test]
+    fn opens_at_least_as_large_as_the_smallest_size() {
+        let window = Window::new("test").size(300.0, 900.0).min_size(400.0, 500.0);
+        assert_eq!(window.initial_size(), Size::new(400.0, 900.0));
+        window.set_min_size(None);
+        assert_eq!(window.initial_size(), Size::new(300.0, 900.0));
+    }
+
+    #[test]
     fn escape_goes_to_the_focused_widget_first() {
         let window = Window::new("test");
         let n = NumberBox::new().value(3.0);
@@ -901,9 +918,7 @@ mod tests {
             n.parent().add(&Label::new("added while scrolling"));
         });
         window.begin_layout();
-        window
-            .content()
-            .layout(&text, Point::ZERO, Constraints::tight(Size::new(400.0, 300.0)));
+        window.content().layout(&text, Point::ZERO, Constraints::tight(Size::new(400.0, 300.0)));
         n.focus();
         let r = n.rect();
         assert!(window.scroll(Point::new(r.x + 5.0, r.y + 5.0), 40.0));

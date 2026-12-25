@@ -10,18 +10,23 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use zeroize::{Zeroize, Zeroizing};
+
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
 use crate::ui::clipboard;
-use crate::ui::icons::{self, Icon};
 use crate::ui::finger;
+use crate::ui::icons::{self, Icon};
 use crate::ui::modifiers;
 use crate::ui::syntax::{Span, Syntax};
 use crate::ui::theme;
-use crate::ui::widgets::Axis;
 use crate::ui::widget::{Align, Constraints, Key, TextEdit, TextInput, TextKind, WidgetBase};
+use crate::ui::widgets::Axis;
+
+/// Tells whether a character may be typed or pasted.
+type CharFilter = Rc<dyn Fn(char) -> bool>;
 
 const PAD_X: f32 = 10.0;
 const PAD_Y: f32 = 8.0;
@@ -104,6 +109,14 @@ enum EditKind {
     Other,
 }
 
+/// The characters of `s` that `keep` accepts. Allocates once: a string that
+/// grows leaves copies behind, which matters for passwords.
+fn filtered(s: &str, keep: impl Fn(char) -> bool) -> String {
+    let mut out = String::with_capacity(s.len());
+    out.extend(s.chars().filter(|&c| keep(c)));
+    out
+}
+
 /// Brackets and quotes closed automatically with `auto_close`.
 const PAIRS: [(char, char); 5] = [('(', ')'), ('[', ']'), ('{', '}'), ('"', '"'), ('\'', '\'')];
 
@@ -148,8 +161,11 @@ pub(crate) struct Editor {
     auto_grow: Cell<Option<(usize, usize)>>,
     /// Draw this character in place of each real one (passwords).
     mask: Cell<Option<char>>,
+    /// The text is a password, shown or not: wipe it from memory when it
+    /// changes or goes, and keep no undo history.
+    secret: Cell<bool>,
     /// Which characters the user may type or paste; all when `None`.
-    filter: RefCell<Option<Rc<dyn Fn(char) -> bool>>>,
+    filter: RefCell<Option<CharFilter>>,
     /// What a one-line text is, for on-screen keyboards.
     kind: Cell<TextKind>,
     /// An icon left of the text.
@@ -192,6 +208,13 @@ pub(crate) struct Editor {
     spans: RefCell<Vec<Span>>,
 }
 
+impl Drop for Editor {
+    fn drop(&mut self) {
+        let text = self.text.take();
+        self.discard(text);
+    }
+}
+
 impl Editor {
     pub(crate) fn new(multiline: bool, rows: usize) -> Self {
         Editor {
@@ -221,6 +244,7 @@ impl Editor {
             show_whitespace: Cell::new(false),
             auto_grow: Cell::new(None),
             mask: Cell::new(None),
+            secret: Cell::new(false),
             filter: RefCell::new(None),
             kind: Cell::new(TextKind::Line),
             icon: Cell::new(None),
@@ -353,7 +377,15 @@ impl Editor {
         self.follow_caret.set(true);
     }
 
-    pub(crate) fn set_filter(&self, filter: Option<Rc<dyn Fn(char) -> bool>>) {
+    pub(crate) fn set_secret(&self, on: bool) {
+        self.secret.set(on);
+        if on {
+            let mut h = std::mem::take(&mut *self.history.borrow_mut());
+            h.undo.iter_mut().chain(&mut h.redo).for_each(|s| s.text.zeroize());
+        }
+    }
+
+    pub(crate) fn set_filter(&self, filter: Option<CharFilter>) {
         *self.filter.borrow_mut() = filter;
     }
 
@@ -399,16 +431,33 @@ impl Editor {
         self.text.borrow().clone()
     }
 
+    pub(crate) fn is_empty(&self) -> bool {
+        self.text.borrow().is_empty()
+    }
+
+    pub(crate) fn char_count(&self) -> usize {
+        self.text.borrow().chars().count()
+    }
+
     /// Replace the text and show it from the top: caret at the start, scroll
     /// reset, undo history cleared. Does not call `on_change`.
-    pub(crate) fn set_text(&self, text: String) {
-        let text = self.clean(&text);
+    pub(crate) fn set_text(&self, given: String) {
+        let text = self.clean(&given);
+        self.discard(given);
         self.caret.set(0);
         self.anchor.set(0);
         self.scroll.set(Point::ZERO);
         self.follow_caret.set(true);
         *self.history.borrow_mut() = History::default();
-        *self.text.borrow_mut() = text;
+        let old = self.text.replace(text);
+        self.discard(old);
+    }
+
+    /// Done with `text`, which was all or part of this editor's.
+    fn discard(&self, mut text: String) {
+        if self.secret.get() {
+            text.zeroize();
+        }
     }
 
     /// Bring the caret into view on the next layout.
@@ -533,13 +582,9 @@ impl Editor {
             let sel = self.selection();
             let starts: Vec<usize> = hay.match_indices(&needle).map(|(i, _)| i).collect();
             if forward {
-                starts.iter().find(|&&i| i >= sel.end)
-                    .or(starts.first())
-                    .copied()
+                starts.iter().find(|&&i| i >= sel.end).or(starts.first()).copied()
             } else {
-                starts.iter().rev().find(|&&i| i + needle.len() <= sel.start)
-                    .or(starts.last())
-                    .copied()
+                starts.iter().rev().find(|&&i| i + needle.len() <= sel.start).or(starts.last()).copied()
             }
             .map(|i| i..i + needle.len())
         };
@@ -601,7 +646,11 @@ impl Editor {
                 return false;
             };
             let now = self.snapshot();
-            if back { h.redo.push(now) } else { h.undo.push(now) }
+            if back {
+                h.redo.push(now)
+            } else {
+                h.undo.push(now)
+            }
             snapshot
         };
         *self.text.borrow_mut() = snapshot.text;
@@ -629,7 +678,7 @@ impl Editor {
         let (shift, word, alt) = (m.shift, m.command(), m.alt);
         let multi = self.multiline;
         let changed = match key {
-            Key::Text(s) => self.type_text(&self.allowed(&self.clean(s))),
+            Key::Text(s) => self.type_text(&self.insertable(s)),
             Key::Edit(edit) => self.edit(edit),
             Key::Enter if multi && m.command() && self.on_submit.borrow().is_some() => {
                 self.submit();
@@ -670,7 +719,11 @@ impl Editor {
             Key::End => self.move_to(self.line_end(), shift),
             Key::Up | Key::Down if multi && alt => {
                 let down = *key == Key::Down;
-                if shift { self.duplicate_lines(down) } else { self.move_lines(down) }
+                if shift {
+                    self.duplicate_lines(down)
+                } else {
+                    self.move_lines(down)
+                }
             }
             Key::Up => self.move_to(self.vertical(-1), shift),
             Key::Down => self.move_to(self.vertical(1), shift),
@@ -697,7 +750,7 @@ impl Editor {
                     self.replace(r.start, r.end, "", EditKind::Other)
                 }
             }
-            Key::Paste => match clipboard::get().map(|s| self.allowed(&self.clean(&s))) {
+            Key::Paste => match clipboard::get().map(|s| self.insertable(&Zeroizing::new(s))) {
                 Some(s) if !s.is_empty() => {
                     let r = self.selection();
                     self.replace(r.start, r.end, &s, EditKind::Other)
@@ -756,12 +809,12 @@ impl Editor {
         if self.read_only.get() {
             return false;
         }
-        let text = self.allowed(&self.clean(&edit.text));
+        let text = self.insertable(&edit.text);
         let from = self.boundary(edit.range.start);
         let to = self.boundary(edit.range.end).max(from);
         let changed = self.replace(from, to, &text, EditKind::Typing);
         // Where the caret goes only holds for the text the keyboard meant.
-        if text == edit.text {
+        if *text == edit.text {
             self.set_caret_and_anchor(edit.selection.end, edit.selection.start);
         }
         if !changed {
@@ -815,11 +868,8 @@ impl Editor {
                 }
             }
         }
-        let kind = if single.is_some_and(|c| !c.is_whitespace()) && r.is_empty() {
-            EditKind::Typing
-        } else {
-            EditKind::Other
-        };
+        let kind =
+            if single.is_some_and(|c| !c.is_whitespace()) && r.is_empty() { EditKind::Typing } else { EditKind::Other };
         self.replace(r.start, r.end, s, kind)
     }
 
@@ -834,15 +884,11 @@ impl Editor {
         let (indent, opens, closes) = {
             let text = self.text.borrow();
             let start = text[..r.start].rfind('\n').map_or(0, |i| i + 1);
-            let indent: String = text[start..r.start]
-                .chars()
-                .take_while(|c| *c == ' ' || *c == '\t')
-                .collect();
+            let indent: String = text[start..r.start].chars().take_while(|c| *c == ' ' || *c == '\t').collect();
             let prev = text[..r.start].trim_end_matches([' ', '\t']).chars().next_back();
             let next = text[r.end..].chars().next();
             let opens = matches!(prev, Some('{' | '(' | '['));
-            let closes = opens
-                && PAIRS.iter().any(|&(o, c)| Some(o) == prev && Some(c) == next);
+            let closes = opens && PAIRS.iter().any(|&(o, c)| Some(o) == prev && Some(c) == next);
             (indent, opens, closes)
         };
         let step = self.indent_unit();
@@ -880,7 +926,11 @@ impl Editor {
 
     /// One indent step: a tab, or `tab_size` spaces.
     fn indent_unit(&self) -> String {
-        if self.use_tabs.get() { "\t".to_string() } else { " ".repeat(self.tab_size.get()) }
+        if self.use_tabs.get() {
+            "\t".to_string()
+        } else {
+            " ".repeat(self.tab_size.get())
+        }
     }
 
     /// Add one indent step to the start of every line the selection
@@ -906,7 +956,11 @@ impl Editor {
                 }
                 let shift = if indent {
                     // Empty lines stay empty.
-                    if line.is_empty() { 0 } else { unit.len() as isize }
+                    if line.is_empty() {
+                        0
+                    } else {
+                        unit.len() as isize
+                    }
                 } else if line.starts_with('\t') {
                     -1
                 } else {
@@ -931,7 +985,11 @@ impl Editor {
                         // At the very start of a line, stay there; inside
                         // removed indent, land where the text now starts.
                         delta += if shift > 0 {
-                            if into > 0 { shift } else { 0 }
+                            if into > 0 {
+                                shift
+                            } else {
+                                0
+                            }
                         } else {
                             -(into.min(-shift))
                         };
@@ -1031,9 +1089,7 @@ impl Editor {
             let line_start = text[..at].rfind('\n').map_or(0, |i| i + 1);
             let lead = &text[line_start..at];
             let size = self.tab_size.get();
-            if self.auto_close.get()
-                && PAIRS.iter().any(|&(o, c)| Some(o) == prev && Some(c) == next)
-            {
+            if self.auto_close.get() && PAIRS.iter().any(|&(o, c)| Some(o) == prev && Some(c) == next) {
                 (at - 1, at + 1)
             } else if self.multiline && !lead.is_empty() && lead.chars().all(|c| c == ' ') {
                 let back = match lead.len() % size {
@@ -1089,7 +1145,19 @@ impl Editor {
         if self.text.borrow()[from..to] == *s {
             return false;
         }
-        {
+        if self.secret.get() {
+            // Changing a string in place can leave its old bytes behind.
+            let new = {
+                let text = self.text.borrow();
+                let mut new = String::with_capacity(text.len() - (to - from) + s.len());
+                new.push_str(&text[..from]);
+                new.push_str(s);
+                new.push_str(&text[to..]);
+                new
+            };
+            let old = self.text.replace(new);
+            self.discard(old);
+        } else {
             let snapshot = self.snapshot();
             let mut h = self.history.borrow_mut();
             if !(kind == EditKind::Typing && h.typing) {
@@ -1100,19 +1168,15 @@ impl Editor {
             }
             h.redo.clear();
             h.typing = kind == EditKind::Typing;
+            self.text.borrow_mut().replace_range(from..to, s);
         }
-        self.text.borrow_mut().replace_range(from..to, s);
         let at = from + s.len();
         self.set_caret_and_anchor(at, at);
         true
     }
 
     fn snapshot(&self) -> Snapshot {
-        Snapshot {
-            text: self.text.borrow().clone(),
-            caret: self.caret.get(),
-            anchor: self.anchor.get(),
-        }
+        Snapshot { text: self.text.borrow().clone(), caret: self.caret.get(), anchor: self.anchor.get() }
     }
 
     /// Move the caret; with `extend` the selection grows or shrinks to it,
@@ -1143,15 +1207,19 @@ impl Editor {
 
     /// Drop characters this editor can't hold (newlines in a one-line box).
     fn clean(&self, s: &str) -> String {
-        s.chars()
-            .filter(|&c| c != '\r' && (self.multiline || c != '\n'))
-            .collect()
+        filtered(s, |c| c != '\r' && (self.multiline || c != '\n'))
+    }
+
+    /// What of typed or pasted text `s` this editor takes.
+    fn insertable(&self, s: &str) -> Zeroizing<String> {
+        let cleaned = Zeroizing::new(self.clean(s));
+        Zeroizing::new(self.allowed(&cleaned))
     }
 
     /// Drop characters the `filter` refuses, from typed or pasted text.
     fn allowed(&self, s: &str) -> String {
         match &*self.filter.borrow() {
-            Some(keep) => s.chars().filter(|&c| c == '\n' || keep(c)).collect(),
+            Some(keep) => filtered(s, |c| c == '\n' || keep(c)),
             None => s.to_string(),
         }
     }
@@ -1267,7 +1335,11 @@ impl Editor {
         let text = self.text.borrow();
         let end = text[start..].find('\n').map_or(text.len(), |i| start + i);
         let first = start + text[start..end].len() - text[start..end].trim_start().len();
-        if self.caret.get() == first { start } else { first }
+        if self.caret.get() == first {
+            start
+        } else {
+            first
+        }
     }
 
     /// Caret position `lines` lines up (negative) or down, keeping the
@@ -1291,10 +1363,7 @@ impl Editor {
         }
         let start = starts[target as usize];
         let end = text[start..].find('\n').map_or(text.len(), |i| start + i);
-        text[start..end]
-            .char_indices()
-            .nth(column)
-            .map_or(end, |(i, _)| start + i)
+        text[start..end].char_indices().nth(column).map_or(end, |(i, _)| start + i)
     }
 
     /// With word wrap: the caret `rows` rows on screen up or down, nearest
@@ -1320,10 +1389,7 @@ impl Editor {
         };
         // A wrapped row's last stop is the next row's first: leave it to that row.
         let stops = if line.wrapped { &line.stops[..line.stops.len() - 1] } else { &line.stops[..] };
-        stops
-            .iter()
-            .min_by(|a, b| (a.1 - x).abs().total_cmp(&(b.1 - x).abs()))
-            .map(|s| s.0)
+        stops.iter().min_by(|a, b| (a.1 - x).abs().total_cmp(&(b.1 - x).abs())).map(|s| s.0)
     }
 
     /// Lines in one PageUp/PageDown.
@@ -1365,7 +1431,11 @@ impl Editor {
 
     /// Room taken left of the text by the icon.
     fn icon_room(&self) -> f32 {
-        if self.icon.get().is_some() { ICON_SIZE + ICON_GAP } else { 0.0 }
+        if self.icon.get().is_some() {
+            ICON_SIZE + ICON_GAP
+        } else {
+            0.0
+        }
     }
 
     /// Where the editable text goes.
@@ -1399,11 +1469,7 @@ impl Editor {
     /// x of the text's left end: the view, scrolled, and moved over for
     /// a short single line that is centered or right-aligned.
     fn text_x(&self, view: Rect) -> f32 {
-        let shift = if self.multiline {
-            0.0
-        } else {
-            self.align.get().offset(view.w, self.content.get().w)
-        };
+        let shift = if self.multiline { 0.0 } else { self.align.get().offset(view.w, self.content.get().w) };
         view.x - self.scroll.get().x + shift
     }
 
@@ -1462,10 +1528,7 @@ impl Editor {
         // The last row holding the caret: at a wrap, the start of the next
         // row rather than the end of the one before.
         let caret = self.caret.get();
-        let caret_row = lines
-            .iter()
-            .rposition(|l| l.start() <= caret && caret <= l.end())
-            .unwrap_or(0);
+        let caret_row = lines.iter().rposition(|l| l.start() <= caret && caret <= l.end()).unwrap_or(0);
         let caret_x = lines.get(caret_row).map_or(0.0, |l| l.x_of(caret));
         self.caret_row.set(caret_row);
         self.caret_at.set(Point::new(caret_x, caret_row as f32 * line_height));
@@ -1614,10 +1677,8 @@ impl Editor {
             }
             if focused && !self.read_only.get() {
                 let c = self.caret_at.get();
-                let caret = Rect::new(
-                    Point::new(x0 + c.x, view.y + c.y - scroll.y),
-                    Size::new(CARET_WIDTH, line_height),
-                );
+                let caret =
+                    Rect::new(Point::new(x0 + c.x, view.y + c.y - scroll.y), Size::new(CARET_WIDTH, line_height));
                 canvas.fill_rect(caret, t.text);
             }
         });
@@ -1694,7 +1755,7 @@ impl Editor {
     fn draw_run(&self, canvas: &mut Canvas, layout: &LineLayout, s: &str, from: usize, at: Point, color: Color) {
         let size = theme::current().font_size;
         if let Some(mask) = self.mask.get() {
-            let hidden: String = std::iter::repeat(mask).take(s.chars().count()).collect();
+            let hidden: String = std::iter::repeat_n(mask, s.chars().count()).collect();
             canvas.draw_text(&hidden, Point::new(at.x + layout.x_of(from), at.y), size, color);
             return;
         }
@@ -1718,7 +1779,8 @@ impl Editor {
             let w = pair[1].1 - x;
             match line[i - start..].chars().next() {
                 Some(' ') => {
-                    let dot = Rect::new(Point::new(at.x + x + w / 2.0 - 1.0, at.y + h / 2.0 - 1.0), Size::new(2.0, 2.0));
+                    let dot =
+                        Rect::new(Point::new(at.x + x + w / 2.0 - 1.0, at.y + h / 2.0 - 1.0), Size::new(2.0, 2.0));
                     canvas.fill_rect(dot, t.border);
                 }
                 Some('\t') => {
@@ -1765,10 +1827,7 @@ impl Editor {
         let x = p.x - self.text_x(view);
         // A wrapped row's last stop belongs to the next row.
         let stops = if line.wrapped { &line.stops[..line.stops.len() - 1] } else { &line.stops[..] };
-        stops
-            .iter()
-            .min_by(|a, b| (a.1 - x).abs().total_cmp(&(b.1 - x).abs()))
-            .map(|&(i, _)| i)
+        stops.iter().min_by(|a, b| (a.1 - x).abs().total_cmp(&(b.1 - x).abs())).map(|&(i, _)| i)
     }
 
     /// Put the caret at the stop nearest to `p` (window coordinates),
@@ -1872,9 +1931,7 @@ fn wrap_stops(stops: Vec<(usize, f32)>, line: &str, start: usize, width: f32) ->
 
 /// Byte offset of every line's start.
 fn line_starts(text: &str) -> Vec<usize> {
-    std::iter::once(0)
-        .chain(text.match_indices('\n').map(|(i, _)| i + 1))
-        .collect()
+    std::iter::once(0).chain(text.match_indices('\n').map(|(i, _)| i + 1)).collect()
 }
 
 /// Characters a word move treats alike: word characters, spaces, and
@@ -2291,16 +2348,7 @@ mod tests {
         let seen = calls.clone();
         tb.on_change(move |_| seen.set(seen.get() + 1));
 
-        type_keys(
-            &tb,
-            &[
-                text("a"),
-                Key::Left,
-                Key::Right,
-                Key::Backspace,
-                Key::Backspace,
-            ],
-        );
+        type_keys(&tb, &[text("a"), Key::Left, Key::Right, Key::Backspace, Key::Backspace]);
         // "a" and the first Backspace change the text; moves and the
         // Backspace on empty text do not.
         assert_eq!(calls.get(), 2);

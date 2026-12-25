@@ -34,7 +34,12 @@ impl Keys {
         let chars = |s: &str| s.chars().map(|c| (Cap::Char(c), 1.0)).collect::<Vec<_>>();
         if self.kind == TextKind::Number {
             let row = |s: &str, last: Cap| chars(s).into_iter().chain([(last, 1.0)]).collect::<Vec<_>>();
-            return vec![row("123", Cap::Backspace), row("456", Cap::Char('-')), row("789", Cap::Hide), row(",0.", Cap::Enter)];
+            return vec![
+                row("123", Cap::Backspace),
+                row("456", Cap::Char('-')),
+                row("789", Cap::Hide),
+                row(",0.", Cap::Enter),
+            ];
         }
         let [top, middle, low] = match (self.symbols, self.shift) {
             (true, _) => ["1234567890", "@#$_&-+()/", "*\"':;!?"],

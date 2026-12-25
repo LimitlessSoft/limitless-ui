@@ -213,11 +213,7 @@ impl Widget for Separator {
 
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {
         let label = self.0.label.borrow();
-        let label_size = if label.is_empty() {
-            Size::default()
-        } else {
-            text.measure(&label, Self::label_font())
-        };
+        let label_size = if label.is_empty() { Size::default() } else { text.measure(&label, Self::label_font()) };
         self.0.label_size.set(label_size);
         let mut across = self.0.thickness.get() + 2.0 * self.0.margin.get();
         // The label must fit across the line.
@@ -230,11 +226,7 @@ impl Widget for Separator {
             Axis::Vertical => (constraints.min.h, constraints.max.h),
         };
         // Unlimited room (e.g. in a sideways `ScrollView`): as short as allowed.
-        let length = self
-            .0
-            .length
-            .get()
-            .unwrap_or(if max.is_finite() { max } else { min });
+        let length = self.0.length.get().unwrap_or(if max.is_finite() { max } else { min });
         let size = constraints.constrain(match self.0.axis {
             Axis::Horizontal => Size::new(length, across),
             Axis::Vertical => Size::new(across, length),
@@ -298,10 +290,7 @@ mod tests {
 
     #[test]
     fn horizontal_spans_a_menu_and_vertical_a_toolbar() {
-        let menu = Stack::vertical()
-            .width(Sizing::Fixed(160.0))
-            .content_width(Sizing::Fill)
-            .spacing(0.0);
+        let menu = Stack::vertical().width(Sizing::Fixed(160.0)).content_width(Sizing::Fill).spacing(0.0);
         let line = Separator::horizontal().margin(3.0).thickness(2.0);
         menu.add(&Button::new("a"));
         menu.add(&line);

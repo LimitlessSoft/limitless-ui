@@ -4,12 +4,12 @@ use std::fmt;
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use super::calendar::run_callback;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::{Arc, Canvas};
 use crate::render::text::Text;
 use crate::ui::theme;
 use crate::ui::widget::{Action, Constraints, Input, Key, Widget, WidgetBase};
-use super::calendar::run_callback;
 
 const PAD_X: f32 = 12.0;
 const PAD_Y: f32 = 8.0;
@@ -134,7 +134,11 @@ impl Time {
             }
         }
         let parts: Vec<&str> = s.split(':').map(str::trim).collect();
-        let num = |p: &str| (!p.is_empty() && p.len() <= 2 && p.chars().all(|c| c.is_ascii_digit())).then(|| p.parse::<u32>().ok()).flatten();
+        let num = |p: &str| {
+            (!p.is_empty() && p.len() <= 2 && p.chars().all(|c| c.is_ascii_digit()))
+                .then(|| p.parse::<u32>().ok())
+                .flatten()
+        };
         let (h, m, sec) = match parts.as_slice() {
             // "1430" or "930": hours and minutes run together.
             [p] if (3..=4).contains(&p.len()) && p.chars().all(|c| c.is_ascii_digit()) => {
@@ -378,7 +382,8 @@ impl TimePicker {
                 let step = self.0.minute_step.get();
                 // Snap to the step first, then move by it.
                 let snapped = t.minute / step * step;
-                let minute = if dir < 0 && snapped != t.minute { snapped } else { wrap(snapped, dir * step as i32, 60) };
+                let minute =
+                    if dir < 0 && snapped != t.minute { snapped } else { wrap(snapped, dir * step as i32, 60) };
                 Time { minute, ..t }
             }
             Segment::Second => Time { second: wrap(t.second, dir, 60), ..t },
@@ -456,7 +461,8 @@ impl Widget for TimePicker {
         let size = constraints.constrain(Size::new(width, line + 2.0 * PAD_Y));
         // Center the parts vertically if the field is taller.
         let dy = (size.h - (line + 2.0 * PAD_Y)) / 2.0;
-        *self.0.rects.borrow_mut() = rects.into_iter().map(|r| Rect::new(Point::new(r.x, r.y + dy), Size::new(r.w, r.h))).collect();
+        *self.0.rects.borrow_mut() =
+            rects.into_iter().map(|r| Rect::new(Point::new(r.x, r.y + dy), Size::new(r.w, r.h))).collect();
         self.0.base.set_rect(Rect::new(origin, size));
         size
     }
@@ -516,7 +522,8 @@ impl Widget for TimePicker {
         let (outer, inner) = (ICON / 2.0, ICON / 2.0 - 1.4);
         canvas.fill_arc(Arc { inner, ..Arc::ring(c, outer / 2.0, outer) }, t.text_dim);
         // The hands show the time set (or ten past ten).
-        let (hours, minutes) = time.map_or((10.0, 10.0), |t| (t.hour as f32 % 12.0 + t.minute as f32 / 60.0, t.minute as f32));
+        let (hours, minutes) =
+            time.map_or((10.0, 10.0), |t| (t.hour as f32 % 12.0 + t.minute as f32 / 60.0, t.minute as f32));
         for (turns, len) in [(hours / 12.0, ICON * 0.24), (minutes / 60.0, ICON * 0.34)] {
             let a = turns * TAU;
             let end = Point::new(c.x + a.sin() * len, c.y - a.cos() * len);

@@ -138,12 +138,7 @@ impl SideMenu {
         // Hidden (and so skipped by the dock) until it has a button.
         accordion.set_visible(false);
         dock.add_docked(&accordion, side);
-        let menu = SideMenu {
-            accordion,
-            kind: Cell::new(MenuKind::default()),
-            bottom,
-            panel: ToolPanel::new(),
-        };
+        let menu = SideMenu { accordion, kind: Cell::new(MenuKind::default()), bottom, panel: ToolPanel::new() };
         menu.set_kind(MenuKind::default());
         menu
     }
@@ -245,7 +240,6 @@ impl Menus {
             menu.panel.show(on);
         }
     }
-
 }
 
 impl PowerWindow {
@@ -259,27 +253,27 @@ impl PowerWindow {
         let right = SideMenu::new(&dock, Dock::Right);
         // Tool panels next, inside the menus; the bottom one last, so it
         // sits under the content between the side ones.
-        for (menu, side, size) in [
-            (&left, Dock::Left, TOOL_WIDTH),
-            (&right, Dock::Right, TOOL_WIDTH),
-            (&bottom, Dock::Bottom, TOOL_HEIGHT),
-        ] {
+        for (menu, side, size) in
+            [(&left, Dock::Left, TOOL_WIDTH), (&right, Dock::Right, TOOL_WIDTH), (&bottom, Dock::Bottom, TOOL_HEIGHT)]
+        {
             dock.add_docked(&menu.panel.dock, side);
             dock.set_size(&menu.panel.dock, size);
         }
         window.add(&dock);
         let menus = Rc::new(Menus { left, right, bottom, tools: RefCell::new(Vec::new()) });
         window.keep(menus.clone());
-        PowerWindow(Rc::new(Inner {
-            window,
-            dock,
-            menus,
-        }))
+        PowerWindow(Rc::new(Inner { window, dock, menus }))
     }
 
     /// Initial size in logical pixels. See `Window::size`.
     pub fn size(self, width: f32, height: f32) -> Self {
         let _ = self.0.window.clone().size(width, height);
+        self
+    }
+
+    /// See `Window::min_size`.
+    pub fn min_size(self, width: f32, height: f32) -> Self {
+        let _ = self.0.window.clone().min_size(width, height);
         self
     }
 
@@ -479,9 +473,7 @@ mod tests {
 
     #[test]
     fn strip_menu_is_collapsed() {
-        let window = PowerWindow::new("test")
-            .left_menu(MenuKind::Strip)
-            .right_menu(MenuKind::Strip);
+        let window = PowerWindow::new("test").left_menu(MenuKind::Strip).right_menu(MenuKind::Strip);
         assert!(window.left_accordion().is_collapsed());
         assert!(window.right_accordion().is_collapsed());
         window.set_right_menu(MenuKind::Accordion);

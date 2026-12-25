@@ -38,7 +38,7 @@ const LEVELS: u32 = 8;
 pub fn run(args: &[String]) -> i32 {
     let mut backends = vec![Backend::Vulkan, Backend::Metal, Backend::Dx12, Backend::Gl];
     let mut scales = vec![1.0, 1.5];
-    let mut themes: Vec<(&str, fn() -> Theme)> = vec![("dark", Theme::dark), ("light", limitless_theme_light::theme)];
+    let mut themes: Vec<super::NamedTheme> = vec![("dark", Theme::dark), ("light", limitless_theme_light::theme)];
     let mut out = std::path::PathBuf::from("target/gpu-audit");
     let mut filter = String::new();
     let mut save_all = false;
@@ -90,23 +90,16 @@ pub fn run(args: &[String]) -> i32 {
 
     let mut failed = 0;
     let mut total = 0;
-    println!(
-        "{:<44} {:<6} {:<5} {:<7} {:>7} {:>5}",
-        "page/variant", "theme", "scale", "backend", "pixels", "worst"
-    );
+    println!("{:<44} {:<6} {:<5} {:<7} {:>7} {:>5}", "page/variant", "theme", "scale", "backend", "pixels", "worst");
     for (theme_name, theme) in &themes {
         set_theme(theme());
-        let mut pages_shown: Vec<(String, Window, Option<Box<dyn Fn()>>)> = Vec::new();
+        let mut pages_shown: Vec<(String, Window, Option<OpenFn>)> = Vec::new();
         for (_, _, list) in super::examples() {
             for (page, _, variants) in list {
                 // Each variant on its own, then the whole demo window
                 // showing the page (menu, tabs, code view).
                 let pages = variants.iter().map(|&(variant, build)| {
-                    let name = if variant.is_empty() {
-                        page.to_string()
-                    } else {
-                        format!("{page}/{variant}")
-                    };
+                    let name = if variant.is_empty() { page.to_string() } else { format!("{page}/{variant}") };
                     (name, Some(build))
                 });
                 let demo = (format!("{page} (demo window)"), None);
@@ -193,7 +186,8 @@ pub fn run(args: &[String]) -> i32 {
 
 /// Scenes with something open on top: each adds content to the window and
 /// returns what opens the overlay (called once the window is laid out).
-type Scene = fn(&Window) -> Box<dyn Fn()>;
+type Scene = fn(&Window) -> OpenFn;
+type OpenFn = Box<dyn Fn()>;
 
 const OVERLAYS: &[(&str, Scene)] = &[
     ("Open: combo box", |window| {
@@ -219,55 +213,37 @@ const OVERLAYS: &[(&str, Scene)] = &[
         window.add_at(&Button::new("Behind the dialog"), 40.0, 40.0);
         let window = window.clone();
         Box::new(move || {
-            Dialog::new("Delete file?")
-                .text("This can't be undone.")
-                .buttons(["Cancel", "Delete"])
-                .show(&window);
+            Dialog::new("Delete file?").text("This can't be undone.").buttons(["Cancel", "Delete"]).show(&window);
             Toast::new("Saved").kind(ToastKind::Success).show(&window);
             Toast::new("Something failed").kind(ToastKind::Error).show(&window);
         })
     }),
     ("Open: drawer", |window| {
         let window = window.clone();
-        Box::new(move || {
-            Drawer::new("Settings")
-                .side(DrawerSide::Right)
-                .size(280.0)
-                .text("Drawer text.")
-                .show(&window)
-        })
+        Box::new(move || Drawer::new("Settings").side(DrawerSide::Right).size(280.0).text("Drawer text.").show(&window))
     }),
 ];
 
 fn channel_diff(a: u32, b: u32) -> u32 {
-    [16, 8, 0]
-        .iter()
-        .map(|s| ((a >> s) & 0xFF).abs_diff((b >> s) & 0xFF))
-        .max()
-        .unwrap()
+    [16, 8, 0].iter().map(|s| ((a >> s) & 0xFF).abs_diff((b >> s) & 0xFF)).max().unwrap()
 }
 
 /// Pixels differing by more than `LEVELS`, and the largest difference.
 fn compare(a: &[u32], b: &[u32]) -> (usize, u32) {
-    a.iter()
-        .zip(b)
-        .map(|(&a, &b)| channel_diff(a, b))
-        .fold((0, 0), |(n, w), d| (n + usize::from(d > LEVELS), w.max(d)))
+    a.iter().zip(b).map(|(&a, &b)| channel_diff(a, b)).fold((0, 0), |(n, w), d| (n + usize::from(d > LEVELS), w.max(d)))
 }
 
 /// The box around the pixels differing by more than `LEVELS`, in
 /// physical pixels: x0, y0, x1, y1 (inclusive).
 fn bounds(a: &[u32], b: &[u32], width: u32) -> Option<(usize, usize, usize, usize)> {
     let w = width as usize;
-    a.iter()
-        .zip(b)
-        .enumerate()
-        .filter(|(_, (&a, &b))| channel_diff(a, b) > LEVELS)
-        .map(|(i, _)| (i % w, i / w))
-        .fold(None, |acc, (x, y)| match acc {
+    a.iter().zip(b).enumerate().filter(|(_, (&a, &b))| channel_diff(a, b) > LEVELS).map(|(i, _)| (i % w, i / w)).fold(
+        None,
+        |acc, (x, y)| match acc {
             None => Some((x, y, x, y)),
             Some((x0, y0, x1, y1)) => Some((x0.min(x), y0.min(y), x1.max(x), y1.max(y))),
-        })
+        },
+    )
 }
 
 /// The CPU picture dimmed, with differences in red (brighter: larger).
@@ -335,11 +311,7 @@ fn crc32(bytes: &[u8]) -> u32 {
     for &b in bytes {
         crc ^= b as u32;
         for _ in 0..8 {
-            crc = if crc & 1 != 0 {
-                0xEDB8_8320 ^ (crc >> 1)
-            } else {
-                crc >> 1
-            };
+            crc = if crc & 1 != 0 { 0xEDB8_8320 ^ (crc >> 1) } else { crc >> 1 };
         }
     }
     !crc

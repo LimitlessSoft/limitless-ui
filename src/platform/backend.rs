@@ -102,7 +102,8 @@ pub fn set_vsync(on: bool) {
 pub fn vsync() -> bool {
     VSYNC.with(|v| {
         *v.get().get_or_insert_with(|| {
-            let on = std::env::var("LIMITLESS_UI_VSYNC").map_or(true, |s| !matches!(s.trim(), "0" | "off" | "false" | "no"));
+            let on =
+                std::env::var("LIMITLESS_UI_VSYNC").map_or(true, |s| !matches!(s.trim(), "0" | "off" | "false" | "no"));
             v.set(Some(on));
             on
         })

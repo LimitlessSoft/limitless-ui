@@ -143,23 +143,13 @@ impl BarList {
     }
 
     pub fn add_item(&self, name: impl Into<String>, value: f32, color: Option<Color>) {
-        self.0.items.borrow_mut().push(Item {
-            name: name.into(),
-            value,
-            color,
-        });
+        self.0.items.borrow_mut().push(Item { name: name.into(), value, color });
     }
 
     /// Replace every row, e.g. with fresh data.
     pub fn set_items<S: Into<String>>(&self, items: impl IntoIterator<Item = (S, f32)>) {
-        *self.0.items.borrow_mut() = items
-            .into_iter()
-            .map(|(name, value)| Item {
-                name: name.into(),
-                value,
-                color: None,
-            })
-            .collect();
+        *self.0.items.borrow_mut() =
+            items.into_iter().map(|(name, value)| Item { name: name.into(), value, color: None }).collect();
     }
 
     pub fn clear(&self) {

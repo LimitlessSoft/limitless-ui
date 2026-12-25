@@ -36,12 +36,7 @@ pub struct Rect {
 
 impl Rect {
     pub const fn new(origin: Point, size: Size) -> Self {
-        Self {
-            x: origin.x,
-            y: origin.y,
-            w: size.w,
-            h: size.h,
-        }
+        Self { x: origin.x, y: origin.y, w: size.w, h: size.h }
     }
 
     pub fn origin(&self) -> Point {
@@ -54,11 +49,6 @@ impl Rect {
 
     /// Shrink by `d` on every side.
     pub fn inset(&self, d: f32) -> Rect {
-        Rect {
-            x: self.x + d,
-            y: self.y + d,
-            w: (self.w - 2.0 * d).max(0.0),
-            h: (self.h - 2.0 * d).max(0.0),
-        }
+        Rect { x: self.x + d, y: self.y + d, w: (self.w - 2.0 * d).max(0.0), h: (self.h - 2.0 * d).max(0.0) }
     }
 }

@@ -2,16 +2,16 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use crate::ui::animation::FrameClock;
+use super::button::{ControlSize, DISABLED_OPACITY};
+use super::checkbox::{description_font, DESCRIPTION_GAP};
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::animation::FrameClock;
 use crate::ui::animation::{ease_out, request_frame};
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
 use crate::ui::widget::{Action, Constraints, Input, Key, Widget, WidgetBase};
-use super::button::{ControlSize, DISABLED_OPACITY};
-use super::checkbox::{description_font, DESCRIPTION_GAP};
 
 const TRACK_W: f32 = 36.0;
 const TRACK_H: f32 = 20.0;
@@ -283,11 +283,8 @@ impl Widget for Switch {
         let label = text.measure(&self.0.text.borrow(), font);
         self.0.label_h.set(label.h);
         let description = self.0.description.borrow();
-        let below = if description.is_empty() {
-            Size::default()
-        } else {
-            text.measure(&description, description_font())
-        };
+        let below =
+            if description.is_empty() { Size::default() } else { text.measure(&description, description_font()) };
         self.0.words.set((label.w.max(below.w), below.h));
         let words_h = if below.h > 0.0 { label.h + DESCRIPTION_GAP + below.h } else { label.h };
         let label = Size::new(label.w.max(below.w), words_h);
@@ -379,18 +376,11 @@ impl Switch {
 
         let d = track.h - 2.0 * KNOB_INSET;
         let travel = track.w - 2.0 * KNOB_INSET - d;
-        let dot = Rect::new(
-            Point::new(track.x + KNOB_INSET + travel * knob, track.y + KNOB_INSET),
-            Size::new(d, d),
-        );
+        let dot = Rect::new(Point::new(track.x + KNOB_INSET + travel * knob, track.y + KNOB_INSET), Size::new(d, d));
         canvas.fill_rounded_rect(dot, d / 2.0, knob_color);
         if let Some((off_icon, on_icon)) = self.0.knob_icons.get() {
             // Swaps halfway; colored like the track it sits on.
-            let (icon, tint) = if knob > 0.5 {
-                (on_icon, theme.switch_on)
-            } else {
-                (off_icon, theme.text_dim)
-            };
+            let (icon, tint) = if knob > 0.5 { (on_icon, theme.switch_on) } else { (off_icon, theme.text_dim) };
             icons::draw(canvas, icon, dot.inset(d * 0.2), tint);
         }
 
@@ -436,9 +426,7 @@ impl Switch {
         let (words_w, description_h) = self.0.words.get();
         let label_h = self.0.label_h.get();
         let words_h = if description_h > 0.0 { label_h + DESCRIPTION_GAP + description_h } else { label_h };
-        let centered = |x: f32, size: Size| {
-            Rect::new(Point::new(x, rect.y + (rect.h - size.h) / 2.0), size)
-        };
+        let centered = |x: f32, size: Size| Rect::new(Point::new(x, rect.y + (rect.h - size.h) / 2.0), size);
         let track_size = self.track_size();
         // The sides and track together.
         let controls_w = |off: Size, on: Size| {
@@ -467,12 +455,7 @@ impl Switch {
             x += on.w + LABEL_GAP;
             centered(x, Size::new((rect.x + rect.w - x).max(0.0), words_h))
         };
-        Parts {
-            off: off_rect,
-            track,
-            on: on_rect,
-            label,
-        }
+        Parts { off: off_rect, track, on: on_rect, label }
     }
 }
 

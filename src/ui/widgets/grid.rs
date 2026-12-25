@@ -272,11 +272,14 @@ fn total(sizes: &[f32], gap: f32) -> f32 {
     sizes.iter().sum::<f32>() + gap * sizes.len().saturating_sub(1) as f32
 }
 
-/// Find a cell for every item in a grid `columns` wide. Each item is
-/// (cell it was put in, if any; (columns, rows) it spans). Items put in a
+/// An item to place: the cell it was put in, if any, and the (columns,
+/// rows) it spans.
+type Placement = (Option<(usize, usize)>, (usize, usize));
+
+/// Find a cell for every item in a grid `columns` wide. Items put in a
 /// cell go there; the others take the first free cells, in order, row by
 /// row. Returns each item's (column, row), and the number of rows.
-pub(crate) fn place(items: &[(Option<(usize, usize)>, (usize, usize))], columns: usize) -> (Vec<(usize, usize)>, usize) {
+pub(crate) fn place(items: &[Placement], columns: usize) -> (Vec<(usize, usize)>, usize) {
     let columns = columns.max(1);
     let mut taken: Vec<Vec<bool>> = Vec::new();
     let mark = |taken: &mut Vec<Vec<bool>>, c: usize, r: usize, (sc, sr): (usize, usize)| {
@@ -367,7 +370,9 @@ fn track_sizes(
     for &(first, n, need) in spanning {
         let range = first..(first + n).min(count);
         let have: f32 = sizes[range.clone()].iter().sum::<f32>() + gap * (n.saturating_sub(1)) as f32;
-        let autos: Vec<usize> = range.filter(|&i| track(i) == GridTrack::Auto || (matches!(track(i), GridTrack::Weight(_)) && !weighted(i))).collect();
+        let autos: Vec<usize> = range
+            .filter(|&i| track(i) == GridTrack::Auto || (matches!(track(i), GridTrack::Weight(_)) && !weighted(i)))
+            .collect();
         if need > have && !autos.is_empty() {
             let more = (need - have) / autos.len() as f32;
             for i in autos {
@@ -408,15 +413,14 @@ impl Widget for Grid {
                 let n = self.0.columns.get();
                 // A plain grid with fewer children than columns shrinks.
                 let has_tracks = !self.0.column_tracks.borrow().is_empty();
-                let spans = kids.iter().any(|k| self.0.spans.get(k.as_ref()).is_some() || self.0.cells.get(k.as_ref()).is_some());
+                let spans = kids
+                    .iter()
+                    .any(|k| self.0.spans.get(k.as_ref()).is_some() || self.0.cells.get(k.as_ref()).is_some());
                 let n = if has_tracks || spans { n } else { n.min(count.max(1)) };
                 (n, self.0.column_tracks.borrow().clone())
             }
         };
-        let items: Vec<_> = kids
-            .iter()
-            .map(|k| (self.0.cells.get(k.as_ref()), self.span_of(k.as_ref())))
-            .collect();
+        let items: Vec<_> = kids.iter().map(|k| (self.0.cells.get(k.as_ref()), self.span_of(k.as_ref()))).collect();
         let (cells, rows) = place(&items, columns);
         let spans: Vec<(usize, usize)> =
             items.iter().map(|(_, (c, r))| ((*c).clamp(1, columns), (*r).max(1))).collect();
@@ -461,7 +465,14 @@ impl Widget for Grid {
                 spanning_h.push((r, sr, s.h));
             }
         }
-        let heights = track_sizes(&self.0.row_tracks.borrow(), self.0.default_row.get(), &natural_h, &spanning_h, row_gap, inner.h);
+        let heights = track_sizes(
+            &self.0.row_tracks.borrow(),
+            self.0.default_row.get(),
+            &natural_h,
+            &spanning_h,
+            row_gap,
+            inner.h,
+        );
         let ys = offsets(&heights, row_gap);
 
         // Pass 3: place each child in its cell.
@@ -486,10 +497,8 @@ impl Widget for Grid {
         self.0.shape.set((columns, rows));
 
         // Weighted columns take all the width there is.
-        let size = constraints.constrain(Size::new(
-            total(&widths, col_gap) + 2.0 * p,
-            total(&heights, row_gap) + 2.0 * p,
-        ));
+        let size =
+            constraints.constrain(Size::new(total(&widths, col_gap) + 2.0 * p, total(&heights, row_gap) + 2.0 * p));
         self.0.base.set_rect(Rect::new(origin, size));
         size
     }

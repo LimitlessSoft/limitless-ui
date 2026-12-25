@@ -32,10 +32,8 @@ const CHECKER: f32 = 5.0;
 type ChangeFn = Box<dyn FnMut(&ColorPicker, Color)>;
 
 /// Presets shown under the picker unless `swatches` replaces them.
-const DEFAULT_SWATCHES: [u32; 10] = [
-    0xEF4444, 0xF97316, 0xEAB308, 0x22C55E, 0x14B8A6, 0x3B82F6, 0x8B5CF6, 0xEC4899, 0x737373,
-    0x000000,
-];
+const DEFAULT_SWATCHES: [u32; 10] =
+    [0xEF4444, 0xF97316, 0xEAB308, 0x22C55E, 0x14B8A6, 0x3B82F6, 0x8B5CF6, 0xEC4899, 0x737373, 0x000000];
 
 /// A field showing a color that opens a picker below it: a
 /// saturation/brightness square, a hue bar, an optional opacity bar and
@@ -306,10 +304,7 @@ impl Widget for ColorPicker {
         canvas.fill_rounded_rect(rect.inset(width), t.radius - width, t.surface);
 
         let h = canvas.text().line_height(t.font_size);
-        let swatch = Rect::new(
-            Point::new(rect.x + PAD_X, rect.y + (rect.h - h) / 2.0),
-            Size::new(h, h),
-        );
+        let swatch = Rect::new(Point::new(rect.x + PAD_X, rect.y + (rect.h - h) / 2.0), Size::new(h, h));
         paint_swatch(canvas, swatch, self.get(), (t.radius / 2.0).min(4.0), t.border);
 
         let text_x = swatch.x + swatch.w + PAD_X;
@@ -450,7 +445,11 @@ impl Popup {
     /// Move `part` of `picker` to follow the pointer at `p`.
     fn apply(&self, picker: &ColorPicker, part: Part, p: Point) {
         let frac = |v: f32, start: f32, len: f32| {
-            if len <= 0.0 { 0.0 } else { ((v - start) / len).clamp(0.0, 1.0) }
+            if len <= 0.0 {
+                0.0
+            } else {
+                ((v - start) / len).clamp(0.0, 1.0)
+            }
         };
         let (hue, sat, val) = picker.hsv();
         match part {
@@ -512,11 +511,7 @@ impl Widget for Popup {
         let anchor = picker.rect();
         let below = area.y + area.h - (anchor.y + anchor.h) - POPUP_PAD;
         let above = anchor.y - area.y - POPUP_PAD;
-        let y = if h <= below || below >= above {
-            anchor.y + anchor.h + 6.0
-        } else {
-            anchor.y - 6.0 - h
-        };
+        let y = if h <= below || below >= above { anchor.y + anchor.h + 6.0 } else { anchor.y - 6.0 - h };
         let x = anchor.x.min(area.x + area.w - w).max(area.x);
         let rect = Rect::new(Point::new(x, y), Size::new(w, h));
         self.0.base.set_rect(rect);
@@ -570,9 +565,17 @@ impl Widget for Popup {
         let (r, g, b) = hsv_to_rgb(hue, 1.0, 1.0);
         canvas.fill_rounded_rect(area, radius, Color { r, g, b, a: 255 });
         let (left, right) = (area.origin(), Point::new(area.x + area.w, area.y));
-        canvas.fill_rounded_rect(area, radius, Paint::linear(left, right, Color::rgb(0xFFFFFF), Color::rgba(0xFFFFFF, 0)));
+        canvas.fill_rounded_rect(
+            area,
+            radius,
+            Paint::linear(left, right, Color::rgb(0xFFFFFF), Color::rgba(0xFFFFFF, 0)),
+        );
         let bottom = Point::new(area.x, area.y + area.h);
-        canvas.fill_rounded_rect(area, radius, Paint::linear(left, bottom, Color::rgba(0x000000, 0), Color::rgb(0x000000)));
+        canvas.fill_rounded_rect(
+            area,
+            radius,
+            Paint::linear(left, bottom, Color::rgba(0x000000, 0), Color::rgb(0x000000)),
+        );
         let at = Point::new(area.x + sat * area.w, area.y + (1.0 - val) * area.h);
         paint_handle(canvas, at, 7.0, Color { a: 255, ..color });
 
@@ -826,4 +829,3 @@ mod tests {
         assert_eq!(seen.borrow().first(), Some(&Color::rgb(0x00FFFF)));
     }
 }
-

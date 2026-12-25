@@ -2,10 +2,10 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use crate::ui::animation::FrameClock;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::animation::FrameClock;
 use crate::ui::animation::{ease_out, request_frame};
 use crate::ui::container::{Children, Container};
 use crate::ui::icons::{self, Icon};
@@ -14,6 +14,8 @@ use crate::ui::widget::{
     paint_with_badge, Action, Constraints, Cursor, DragFn, Input, Key, Sizing, Widget, WidgetBase,
 };
 use crate::ui::widgets::panel::stroke_rounded_rect;
+
+type ToggleFn = Box<dyn FnMut(&Expander, bool)>;
 
 /// Room above and below the title in the header.
 const HEADER_PAD_Y: f32 = 8.0;
@@ -55,7 +57,7 @@ struct Inner {
     padding: Cell<Option<f32>>,
     /// When the last open/close started, and how open it was then (0..=1).
     animation: Cell<Option<(Instant, f32)>>,
-    on_toggle: RefCell<Option<Box<dyn FnMut(&Expander, bool)>>>,
+    on_toggle: RefCell<Option<ToggleFn>>,
     // From the last layout:
     header: Cell<Rect>,
     /// The part of the content shown (while sliding, less than all of it).
@@ -234,10 +236,9 @@ impl Widget for Expander {
         let size = constraints.constrain(Size::new(w, header_h + body));
         self.0.base.set_rect(Rect::new(origin, size));
         self.0.header.set(Rect::new(origin, Size::new(size.w, header_h)));
-        self.0.shown.set(Rect::new(
-            Point::new(origin.x, origin.y + header_h),
-            Size::new(size.w, (size.h - header_h).max(0.0)),
-        ));
+        self.0
+            .shown
+            .set(Rect::new(Point::new(origin.x, origin.y + header_h), Size::new(size.w, (size.h - header_h).max(0.0))));
         size
     }
 
