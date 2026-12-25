@@ -15,18 +15,31 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key as OsKey, ModifiersState, NamedKey};
 use winit::window::{CursorIcon, ResizeDirection, Window as OsWindow, WindowId};
 
-use crate::base::geometry::{Point, Size};
+use crate::base::geometry::Size;
+#[cfg(target_os = "android")]
+use crate::platform::android::keyboard::Keyboard;
 use crate::platform::backend::{self, Backend};
+use crate::platform::simulator;
+use crate::platform::view::{After, Host, Insets, View};
 use crate::render::frame::{Frame, PxRect};
 use crate::render::text::Text;
-use crate::ui::chrome::{ChromeButton, Edge, Hit};
+use crate::ui::chrome::{Decorations, Edge};
+use crate::ui::widget::Key;
+use crate::ui::window::{take_queued, Window, WindowIcon};
 use crate::ui::{scale, theme};
-use crate::ui::widget::{self, Action, Constraints, Cursor, DragFn, Input, Key, Widget, WidgetClone};
-use crate::ui::window::{take_queued, Layer, PressTarget, Window, WindowIcon};
 
 pub(crate) fn run(main: Window, backends: &[Backend]) -> Result<(), Box<dyn Error>> {
     let text = Text::load_default()?;
+    #[cfg(not(target_os = "android"))]
     let event_loop = EventLoop::new()?;
+    #[cfg(target_os = "android")]
+    let event_loop = {
+        use winit::platform::android::EventLoopBuilderExtAndroid;
+        let app = crate::platform::android::app().ok_or("call limitless_ui::android::init(app) before run")?;
+        let event_loop = EventLoop::builder().with_android_app(app).build()?;
+        Keyboard::wake_with(event_loop.create_proxy());
+        event_loop
+    };
     event_loop.set_control_flow(ControlFlow::Wait);
     let mut rt = Runtime {
         text,
@@ -40,40 +53,38 @@ pub(crate) fn run(main: Window, backends: &[Backend]) -> Result<(), Box<dyn Erro
         paced: HashMap::new(),
         #[cfg(feature = "gpu")]
         unpresented: HashMap::new(),
+        suspended: false,
+        #[cfg(target_os = "android")]
+        keyboard: Keyboard::default(),
     };
     event_loop.run_app(&mut rt)?;
+    // The process outlives the app's window, but winit allows one event
+    // loop per process: end it, so opening the app again starts afresh.
+    #[cfg(target_os = "android")]
+    std::process::exit(0);
+    #[cfg(not(target_os = "android"))]
     Ok(())
 }
 
 /// Everything one OS window needs.
 struct WinState {
-    window: Window,
+    /// The window, the pages below it (only where `ONE_WINDOW`), and what
+    /// the pointer does in them.
+    view: View,
     /// Whether the OS window currently has OS decorations.
     os_decorations: bool,
     os: Arc<OsWindow>,
     /// Where the pictures go: the CPU path or the GPU.
     output: Output,
-    input: Input,
     /// Shift/Ctrl/Alt/Super currently held.
     modifiers: ModifiersState,
-    /// A drag in progress (from mouse down until release).
-    drag: Option<DragFn>,
-    /// The layer (popup, menu, dialog) the held mouse button went down
-    /// in; `None` for the window's content.
-    press_layer: Option<Box<dyn Widget>>,
-    /// The pointer shape currently shown.
-    cursor: CursorIcon,
-    /// A custom title bar button held down (from press until release).
-    chrome_pressed: Option<ChromeButton>,
-    /// When the custom title bar was last clicked, to spot double-clicks.
-    last_caption_click: Option<Instant>,
-    /// Pointer position in physical pixels, to recompute `input.mouse`
-    /// when the scale changes.
-    cursor_px: Option<(f32, f32)>,
 }
 
 /// How a window is drawn.
 enum Output {
+    /// Not at all: Android took the window's surface away while the app is
+    /// in the background, or another way to draw is being picked.
+    None,
     Cpu(CpuOutput),
     #[cfg(feature = "gpu")]
     Gpu(crate::render::gpu::WindowSurface),
@@ -124,41 +135,63 @@ fn refresh_interval(os: &OsWindow) -> Duration {
 /// Logical pixels one wheel notch scrolls.
 const WHEEL_STEP: f32 = 40.0;
 
-/// Two title bar clicks closer together than this maximize the window.
-const DOUBLE_CLICK: Duration = Duration::from_millis(400);
+/// Phones give an app one window, filling the screen: windows passed to
+/// `show()` open as pages in it, one over the other.
+const ONE_WINDOW: bool = cfg!(any(target_os = "android", target_os = "ios"));
 
-impl WinState {
-    /// Physical pixels per logical pixel: the OS (HiDPI) factor times the UI scale.
+impl Host for OsWindow {
+    /// The OS (HiDPI) factor times the UI scale.
     fn scale(&self) -> f32 {
-        self.os.scale_factor() as f32 * scale::scale()
+        // In the device preview, the UI scale is the previewed app's.
+        let ui = if simulator::active() { 1.0 } else { scale::scale() };
+        self.scale_factor() as f32 * ui
     }
 
     fn logical_size(&self) -> Size {
-        let size = self.os.inner_size();
-        let s = self.scale();
+        let size = self.inner_size();
+        let s = Host::scale(self);
         Size::new(size.width as f32 / s, size.height as f32 / s)
     }
 
-    /// What part of the window (title bar, edge, content) `at` is over.
-    fn hit(&self, at: Point) -> Hit {
-        self.window.decorations_now().hit(
-            at,
-            self.logical_size(),
-            self.os.is_maximized(),
-            self.window.is_resizable(),
-        )
+    fn request_redraw(&self) {
+        OsWindow::request_redraw(self);
     }
 
-    fn set_cursor(&mut self, cursor: CursorIcon) {
-        if cursor != self.cursor {
-            self.cursor = cursor;
-            self.os.set_cursor(cursor);
-        }
+    fn set_cursor(&self, cursor: CursorIcon) {
+        OsWindow::set_cursor(self, cursor);
+    }
+
+    fn decorations(&self, window: &Window) -> Decorations {
+        window.decorations_now()
+    }
+
+    fn is_maximized(&self) -> bool {
+        OsWindow::is_maximized(self)
     }
 
     fn toggle_maximized(&self) {
-        self.os.set_maximized(!self.os.is_maximized());
+        self.set_maximized(!OsWindow::is_maximized(self));
     }
+
+    fn minimize(&self) {
+        self.set_minimized(true);
+    }
+
+    fn drag_window(&self) {
+        let _ = OsWindow::drag_window(self);
+    }
+
+    fn drag_edge(&self, edge: Edge) {
+        let _ = self.drag_resize_window(resize_direction(edge));
+    }
+}
+
+/// How much of the screen the system covers now.
+fn insets_now() -> Insets {
+    #[cfg(target_os = "android")]
+    return crate::platform::android::insets();
+    #[cfg(not(target_os = "android"))]
+    Insets::default()
 }
 
 struct Runtime {
@@ -180,6 +213,10 @@ struct Runtime {
     /// next frame waits for a refresh, as CPU windows' frames do.
     #[cfg(feature = "gpu")]
     unpresented: HashMap<WindowId, Instant>,
+    /// In the background, with no surfaces to draw into (Android).
+    suspended: bool,
+    #[cfg(target_os = "android")]
+    keyboard: Keyboard,
 }
 
 impl Runtime {
@@ -274,18 +311,11 @@ impl Runtime {
         self.windows.insert(
             id,
             WinState {
-                window,
+                view: View::new(window),
                 os_decorations,
                 os,
                 output,
-                input: Input::default(),
                 modifiers: ModifiersState::empty(),
-                drag: None,
-                press_layer: None,
-                cursor: CursorIcon::Default,
-                chrome_pressed: None,
-                last_caption_click: None,
-                cursor_px: None,
             },
         );
         id
@@ -315,12 +345,15 @@ impl Runtime {
 
     /// Apply a `set_backends` call: pick again, for every window.
     fn switch_backend(&mut self, el: &ActiveEventLoop) {
+        if self.suspended {
+            return; // nothing to draw into; `resumed` brings us back here
+        }
         let Some(list) = backend::take_pending() else {
             return;
         };
         // Let go of every GPU surface before the GPU itself.
         for win in self.windows.values_mut() {
-            win.output = Output::Cpu(CpuOutput::new(&win.os));
+            win.output = Output::None;
         }
         #[cfg(feature = "gpu")]
         {
@@ -342,8 +375,16 @@ impl Runtime {
     }
 
     fn open_queued(&mut self, el: &ActiveEventLoop) {
+        if simulator::active() {
+            return; // they open in the simulated device
+        }
         for w in take_queued() {
-            self.create_window(el, w);
+            match self.main_id.and_then(|id| self.windows.get_mut(&id)) {
+                Some(main) if ONE_WINDOW => main.view.push_page(&*main.os, w),
+                _ => {
+                    self.create_window(el, w);
+                }
+            }
         }
     }
 
@@ -367,9 +408,11 @@ impl Runtime {
         self.open_queued(el);
         let closing: Vec<WindowId> = self
             .windows
-            .iter()
-            .filter(|(_, w)| w.window.close_requested())
-            .map(|(id, _)| *id)
+            .iter_mut()
+            .filter_map(|(id, w)| {
+                let close = w.view.close_pages(&*w.os);
+                close.then_some(*id)
+            })
             .collect();
         for id in closing {
             self.close(el, id);
@@ -380,10 +423,7 @@ impl Runtime {
     /// The UI scale may have changed: keep pointer positions in step with it.
     fn sync_scale(&mut self) {
         for w in self.windows.values_mut() {
-            if let Some((x, y)) = w.cursor_px {
-                let s = w.scale();
-                w.input.mouse = Some(Point::new(x / s, y / s));
-            }
+            w.view.sync_scale(&*w.os);
         }
     }
 
@@ -401,6 +441,9 @@ impl Runtime {
         let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else {
             return;
         };
+        if matches!(win.output, Output::None) {
+            return;
+        }
         if let Output::Cpu(cpu) = &mut win.output {
             // Vsync: softbuffer doesn't wait for the screen, so wait here
             // until a refresh has passed since the last frame.
@@ -438,18 +481,20 @@ impl Runtime {
             }
         }
 
-        if win.window.take_icon_changed() {
+        win.view.step_fling();
+
+        if win.view.window.take_icon_changed() {
             win.os
-                .set_window_icon(win.window.icon_ref().as_ref().and_then(to_os_icon));
+                .set_window_icon(win.view.window.icon_ref().as_ref().and_then(to_os_icon));
         }
 
         // Apply `set_decorations` / `set_resizable` calls to the OS window,
         // and theme changes to windows that follow the theme's decorations.
-        let system = win.window.decorations_now().is_system();
-        if win.window.take_chrome_changed() || system != win.os_decorations {
+        let system = win.view.window.decorations_now().is_system();
+        if win.view.window.take_chrome_changed() || system != win.os_decorations {
             win.os_decorations = system;
             win.os.set_decorations(system);
-            let resizable = win.window.is_resizable();
+            let resizable = win.view.window.is_resizable();
             win.os.set_resizable(resizable);
             if resizable {
                 // winit (Wayland) locks min = max = the current size when
@@ -458,77 +503,36 @@ impl Runtime {
                 win.os.set_min_inner_size(None::<LogicalSize<f64>>);
                 win.os.set_max_inner_size(None::<LogicalSize<f64>>);
             }
-            win.chrome_pressed = None;
+            win.view.chrome_pressed = None;
         }
 
         // Animations read the clock once per frame, so the record and
         // redraw passes below draw the same picture.
         crate::ui::animation::begin_frame(Instant::now());
         crate::ui::timer::run_frame_fns();
-        let scale = win.scale();
-        let logical = win.logical_size();
-        let maximized = win.os.is_maximized();
-        let decorations = win.window.decorations_now();
-        let area = decorations.content_rect(logical, maximized);
-
-        win.window.begin_layout();
-        let root = win.window.content();
-        root.layout(
-            &self.text,
-            area.origin(),
-            Constraints::tight(Size::new(area.w, area.h)),
-        );
-        // Popups, menus and dialogs, bottom to top, then toasts and the
-        // tooltip. They get the whole content area and place themselves.
-        let loose = Constraints::loose(Size::new(area.w, area.h));
-        let layers = win.window.layers();
-        for (layer, _) in &layers {
-            layer.layout(&self.text, area.origin(), loose);
-        }
-        let overlays: [Box<dyn Widget>; 2] = [
-            win.window.toasts().clone_box(),
-            win.window.tooltip().clone_box(),
-        ];
-        for overlay in &overlays {
-            overlay.layout(&self.text, area.origin(), loose);
-        }
-        // Only what gets the pointer should look hovered.
-        let owner = win.window.pointer_owner(win.input.mouse);
-        let input_for = |who: Option<usize>| {
-            let mut input = win.input;
-            if owner != who {
-                input.mouse = None;
-            }
-            input
-        };
+        let scale = Host::scale(&*win.os);
+        let logical = win.os.logical_size();
+        let maximized = OsWindow::is_maximized(&win.os);
+        let decorations = win.view.window.decorations_now();
+        win.view.lay_out(&self.text, decorations.content_rect(logical, maximized), insets_now(), scale);
 
         let (width, height) = (size.width as usize, size.height as usize);
-        let window = &win.window;
-        let (input, chrome_pressed) = (&win.input, win.chrome_pressed);
+        let view = &win.view;
         let paint = |canvas: &mut crate::render::canvas::Canvas| {
             canvas.clear(theme::current().background);
-            canvas.with_clip(area, |c| {
-                root.paint(c, &input_for(None));
-                for (i, (layer, _)) in layers.iter().enumerate() {
-                    layer.paint(c, &input_for(Some(i)));
-                }
-                for overlay in &overlays {
-                    overlay.paint(c, input);
-                }
-                // A dragged accordion item follows the pointer above all.
-                crate::ui::widgets::paint_drag_ghost(window, c);
-            });
+            view.paint(canvas);
             decorations.paint(
                 canvas,
-                window.title(),
+                view.window.title(),
                 logical,
                 maximized,
-                window.is_resizable(),
-                input.mouse,
-                chrome_pressed,
+                view.window.is_resizable(),
+                view.input.mouse,
+                view.chrome_pressed,
             );
         };
         match &mut win.output {
+            Output::None => {}
             Output::Cpu(cpu) => {
                 let damage = cpu.frame.render(width, height, scale, &self.text, paint);
                 crate::ui::animation::end_frame();
@@ -553,12 +557,110 @@ impl Runtime {
     }
 }
 
+impl Runtime {
+    /// Do what is left to do after window `id` handled input.
+    fn after(&mut self, el: &ActiveEventLoop, id: WindowId, after: After) {
+        match after {
+            After::Nothing => {}
+            After::Handlers => self.after_handlers(el),
+            After::Close => self.close(el, id),
+        }
+    }
+
+    /// Fingers held still long enough do something (see `View::hold`).
+    fn hold(&mut self, el: &ActiveEventLoop) {
+        let now = Instant::now();
+        let mut ran = false;
+        for w in self.windows.values_mut() {
+            ran |= w.view.hold(&*w.os, now) == After::Handlers;
+        }
+        if ran {
+            self.after_handlers(el);
+        }
+    }
+
+    /// The Back button: close what is on top, then this page; on the first
+    /// page, leave the app.
+    #[cfg(target_os = "android")]
+    fn back(&mut self, el: &ActiveEventLoop, id: WindowId) {
+        let Some(win) = self.windows.get_mut(&id) else {
+            return;
+        };
+        if win.view.back() {
+            self.after_handlers(el);
+        } else {
+            crate::platform::android::move_to_back();
+        }
+    }
+
+    /// Keep the on-screen keyboard in step with the focused widget. `tapped`:
+    /// a tap just ended.
+    #[cfg(target_os = "android")]
+    fn sync_keyboard(&mut self, tapped: bool) {
+        let Some(win) = self.main_id.and_then(|id| self.windows.get_mut(&id)) else {
+            return;
+        };
+        if self.keyboard.sync(&win.view.window, tapped) {
+            win.view.show_field = true;
+            win.os.request_redraw();
+        }
+    }
+
+}
+
 impl ApplicationHandler for Runtime {
     fn resumed(&mut self, el: &ActiveEventLoop) {
         if let Some(main) = self.main.take() {
             let id = self.create_window(el, main);
             self.main_id = Some(id);
             self.open_queued(el);
+        }
+        // Back from the background: the windows need new surfaces.
+        self.suspended = false;
+        let bare: Vec<(WindowId, Arc<OsWindow>)> = self
+            .windows
+            .iter()
+            .filter(|(_, w)| matches!(w.output, Output::None))
+            .map(|(id, w)| (*id, w.os.clone()))
+            .collect();
+        for (id, os) in bare {
+            let output = self.output_for(el, &os);
+            if let Some(win) = self.windows.get_mut(&id) {
+                win.output = output;
+            }
+            os.request_redraw();
+        }
+    }
+
+    /// In the background. Android destroys the window's surface as soon as
+    /// this returns, so let go of it; elsewhere it stays.
+    fn suspended(&mut self, _el: &ActiveEventLoop) {
+        if !cfg!(target_os = "android") {
+            return;
+        }
+        self.suspended = true;
+        self.paced.clear();
+        #[cfg(feature = "gpu")]
+        self.unpresented.clear();
+        for win in self.windows.values_mut() {
+            win.output = Output::None;
+            win.view.touch = None;
+            win.view.fling = None;
+        }
+    }
+
+    /// The on-screen keyboard did something.
+    #[cfg(target_os = "android")]
+    fn user_event(&mut self, el: &ActiveEventLoop, _: ()) {
+        while let Some(key) = self.keyboard.next_key() {
+            let Some(win) = self.main_id.and_then(|id| self.windows.get_mut(&id)) else {
+                return;
+            };
+            win.view.window.hide_tooltip();
+            win.view.window.dispatch_key(&key);
+            win.view.show_field = true; // the caret moved
+            self.after_handlers(el);
+            self.sync_keyboard(false);
         }
     }
 
@@ -569,6 +671,16 @@ impl ApplicationHandler for Runtime {
             self.switch_backend(el);
             self.apply_vsync();
             self.open_queued(el);
+            self.hold(el);
+            #[cfg(target_os = "android")]
+            self.sync_keyboard(false);
+            // The system bars or the keyboard came, went or moved.
+            #[cfg(target_os = "android")]
+            for w in self.windows.values() {
+                if w.view.insets != insets_now() {
+                    w.os.request_redraw();
+                }
+            }
         }
         // Run due timers, repaint what they may have changed, and sleep
         // until the next one.
@@ -589,7 +701,8 @@ impl ApplicationHandler for Runtime {
             }
             false
         });
-        let next = next.into_iter().chain(self.paced.values().copied()).min();
+        let held = self.windows.values().filter_map(|w| w.view.hold_due());
+        let next = next.into_iter().chain(self.paced.values().copied()).chain(held).min();
         el.set_control_flow(match next {
             Some(at) => ControlFlow::WaitUntil(at),
             None => ControlFlow::Wait,
@@ -606,164 +719,21 @@ impl ApplicationHandler for Runtime {
                 win.os.request_redraw();
             }
             WindowEvent::CursorMoved { position, .. } => {
-                win.cursor_px = Some((position.x as f32, position.y as f32));
-                let s = win.scale();
-                let at = Point::new(position.x as f32 / s, position.y as f32 / s);
-                win.input.mouse = Some(at);
-                if let Some(drag) = win.drag.as_mut() {
-                    drag(at);
-                    win.window.pointer_moved(None);
-                } else if win.chrome_pressed.is_none() {
-                    let hit = win.hit(at);
-                    let cursor = match hit {
-                        Hit::Resize(edge) => resize_icon(edge),
-                        Hit::Content => icon(win.window.cursor_at(at).unwrap_or_default()),
-                        Hit::Caption | Hit::Button(_) => CursorIcon::Default,
-                    };
-                    win.set_cursor(cursor);
-                    win.window
-                        .pointer_moved((hit == Hit::Content).then_some(at));
-                }
-                win.os.request_redraw();
+                win.view.pointer_moved(&*win.os, (position.x as f32, position.y as f32));
             }
-            WindowEvent::CursorLeft { .. } => {
-                win.cursor_px = None;
-                win.input.mouse = None;
-                win.window.pointer_moved(None);
-                win.os.request_redraw();
-            }
+            WindowEvent::CursorLeft { .. } => win.view.pointer_left(&*win.os),
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
                 button: MouseButton::Left,
                 ..
-            } => {
-                // Presses on our own title bar, buttons and edges.
-                let hit = win.input.mouse.map_or(Hit::Content, |at| win.hit(at));
-                win.window.hide_tooltip();
-                win.press_layer = None;
-                if hit != Hit::Content {
-                    // Outside the content: just close open popups and menus.
-                    if win.window.close_transient_layers() {
-                        win.os.request_redraw();
-                        return;
-                    }
-                } else if let Some(at) = win.input.mouse {
-                    // A toast takes the press (and goes away); an open
-                    // popup takes presses inside it, a press anywhere else
-                    // just closes it; a dialog takes them all.
-                    if win.window.toasts().press(at) {
-                        win.os.request_redraw();
-                        return;
-                    }
-                    match win.window.press_target(at) {
-                        PressTarget::Content => {}
-                        PressTarget::Blocked => {
-                            win.os.request_redraw();
-                            return;
-                        }
-                        PressTarget::Layer(layer, kind) => {
-                            if kind == Layer::Modal {
-                                win.window.drop_focus_for_press();
-                            }
-                            win.input.pressed_at = Some(at);
-                            win.drag = layer.drag_start(at);
-                            win.press_layer = Some(layer);
-                            win.os.request_redraw();
-                            return;
-                        }
-                    }
-                }
-                match hit {
-                    Hit::Resize(edge) => {
-                        let _ = win.os.drag_resize_window(resize_direction(edge));
-                        return;
-                    }
-                    Hit::Caption => {
-                        let now = Instant::now();
-                        let double = win
-                            .last_caption_click
-                            .is_some_and(|t| now.duration_since(t) < DOUBLE_CLICK);
-                        if double && win.window.is_resizable() {
-                            win.last_caption_click = None;
-                            win.toggle_maximized();
-                        } else {
-                            win.last_caption_click = Some(now);
-                            let _ = win.os.drag_window();
-                        }
-                        return;
-                    }
-                    Hit::Button(button) => {
-                        win.chrome_pressed = Some(button);
-                        win.os.request_redraw();
-                        return;
-                    }
-                    Hit::Content => {}
-                }
-                win.input.pressed_at = win.input.mouse;
-                // Clicking anywhere drops focus; a text box under the
-                // pointer takes it back when the click completes.
-                win.window.drop_focus_for_press();
-                let _ = widget::take_drag_release(); // a leftover from an odd release
-                if let Some(at) = win.input.mouse {
-                    win.drag = win.window.content().drag_start(at);
-                }
-                win.os.request_redraw();
-            }
+            } => win.view.press(&*win.os),
             WindowEvent::MouseInput {
                 state: ElementState::Released,
                 button: MouseButton::Left,
                 ..
             } => {
-                // A title bar button acts if released over the same button.
-                if let Some(button) = win.chrome_pressed.take() {
-                    let over = win.input.mouse.map(|at| win.hit(at));
-                    if over == Some(Hit::Button(button)) {
-                        match button {
-                            ChromeButton::Minimize => win.os.set_minimized(true),
-                            ChromeButton::Maximize => win.toggle_maximized(),
-                            ChromeButton::Close => {
-                                self.close(el, id);
-                                return;
-                            }
-                        }
-                    }
-                    win.os.request_redraw();
-                    return;
-                }
-                // A finished drag is not also a click, unless the widget
-                // that started it says it never really started.
-                if let Some(drag) = win.drag.take() {
-                    drop(drag);
-                    let release = widget::take_drag_release();
-                    let click = release.is_some_and(|f| f(win.input.mouse));
-                    if !click {
-                        win.input.pressed_at = None;
-                        win.press_layer = None;
-                        win.window.settle_focus();
-                        win.os.request_redraw();
-                        return;
-                    }
-                }
-                let mut actions: Vec<Action> = Vec::new();
-                if let (Some(press), Some(release)) = (win.input.pressed_at.take(), win.input.mouse)
-                {
-                    match win.press_layer.take() {
-                        Some(layer) => layer.click(press, release, &mut actions),
-                        None => win.window.content().click(press, release, &mut actions),
-                    }
-                }
-                if actions.is_empty() {
-                    win.window.settle_focus();
-                    win.os.request_redraw();
-                    return;
-                }
-                // The tree is no longer borrowed, so handlers may change it.
-                let window = win.window.clone();
-                for action in actions {
-                    action();
-                }
-                window.settle_focus();
-                self.after_handlers(el);
+                let after = win.view.release(&*win.os);
+                self.after(el, id, after);
             }
             WindowEvent::ModifiersChanged(modifiers) => {
                 let m = modifiers.state();
@@ -776,6 +746,11 @@ impl ApplicationHandler for Runtime {
                 });
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                #[cfg(target_os = "android")]
+                if event.logical_key == OsKey::Named(NamedKey::BrowserBack) {
+                    self.back(el, id);
+                    return;
+                }
                 if win.modifiers.control_key() {
                     if let OsKey::Character(c) = &event.logical_key {
                         let zoom: Option<fn()> = match c.as_str() {
@@ -794,8 +769,8 @@ impl ApplicationHandler for Runtime {
                 let Some(key) = to_key(&event, win.modifiers) else {
                     return;
                 };
-                win.window.hide_tooltip();
-                win.window.dispatch_key(&key);
+                win.view.window.hide_tooltip();
+                win.view.window.dispatch_key(&key);
                 self.after_handlers(el);
             }
             WindowEvent::MouseWheel { delta, .. } if win.modifiers.control_key() => {
@@ -811,22 +786,22 @@ impl ApplicationHandler for Runtime {
                 self.after_handlers(el);
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                let Some(at) = win.input.mouse else {
+                let Some(at) = win.view.input.mouse else {
                     return;
                 };
                 let dy = match delta {
                     MouseScrollDelta::LineDelta(_, y) => y * WHEEL_STEP,
-                    MouseScrollDelta::PixelDelta(p) => p.y as f32 / win.scale(),
+                    MouseScrollDelta::PixelDelta(p) => p.y as f32 / Host::scale(&*win.os),
                 };
-                win.window.hide_tooltip();
-                if win.window.scroll(at, dy) {
+                win.view.window.hide_tooltip();
+                if win.view.window.scroll(at, dy) {
                     win.os.request_redraw();
                 }
             }
             WindowEvent::Focused(false) => {
-                win.window.hide_tooltip();
-                win.window.settle_focus();
-                if win.window.close_transient_layers() {
+                win.view.window.hide_tooltip();
+                win.view.window.settle_focus();
+                if win.view.window.close_transient_layers() {
                     win.os.request_redraw();
                 }
             }
@@ -835,23 +810,20 @@ impl ApplicationHandler for Runtime {
                 button: MouseButton::Right,
                 ..
             } => {
-                // Right-click: open the context menu of the widget under
-                // the pointer, if it has one.
-                let Some(at) = win.input.mouse else {
-                    return;
-                };
-                if win.drag.is_some() || win.chrome_pressed.is_some() || win.hit(at) != Hit::Content {
-                    return;
+                if win.view.context_menu(&*win.os) {
+                    self.after_handlers(el);
                 }
-                win.window.hide_tooltip();
-                match win.window.context_at(at) {
-                    Some(open) => {
-                        let window = win.window.clone();
-                        open(&window, at);
-                        self.after_handlers(el);
-                    }
-                    None => win.os.request_redraw(),
+            }
+            WindowEvent::Touch(touch) => {
+                let px = (touch.location.x as f32, touch.location.y as f32);
+                let after = win.view.touch(&*win.os, touch.id, touch.phase, px);
+                let tapped = win.view.take_tapped();
+                self.after(el, id, after);
+                #[cfg(target_os = "android")]
+                if tapped {
+                    self.sync_keyboard(true);
                 }
+                let _ = tapped;
             }
             WindowEvent::RedrawRequested => self.redraw(id),
             _ => {}
@@ -961,28 +933,6 @@ fn to_key(event: &KeyEvent, modifiers: ModifiersState) -> Option<Key> {
         .filter(|c| !c.is_control())
         .collect();
     (!text.is_empty()).then_some(Key::Text(text))
-}
-
-fn icon(cursor: Cursor) -> CursorIcon {
-    match cursor {
-        Cursor::Arrow => CursorIcon::Default,
-        Cursor::Text => CursorIcon::Text,
-        Cursor::ResizeColumn => CursorIcon::ColResize,
-        Cursor::ResizeRow => CursorIcon::RowResize,
-    }
-}
-
-fn resize_icon(edge: Edge) -> CursorIcon {
-    match edge {
-        Edge::N => CursorIcon::NResize,
-        Edge::S => CursorIcon::SResize,
-        Edge::E => CursorIcon::EResize,
-        Edge::W => CursorIcon::WResize,
-        Edge::NE => CursorIcon::NeResize,
-        Edge::NW => CursorIcon::NwResize,
-        Edge::SE => CursorIcon::SeResize,
-        Edge::SW => CursorIcon::SwResize,
-    }
 }
 
 fn resize_direction(edge: Edge) -> ResizeDirection {

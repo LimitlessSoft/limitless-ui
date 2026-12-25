@@ -26,8 +26,9 @@ use std::error::Error;
 use crate::platform::backend::Backend;
 use std::rc::{Rc, Weak};
 
-use crate::base::geometry::{Point, Size};
+use crate::base::geometry::{Point, Rect, Size};
 use crate::platform::runtime;
+use crate::platform::simulator::{self, Owner};
 use crate::ui::chrome::Decorations;
 use crate::ui::container::Container;
 use crate::ui::modifiers;
@@ -376,6 +377,53 @@ impl Window {
         self.0.focused.borrow().as_ref().map(|w| w.clone_box())
     }
 
+    /// The widget being typed into: the focused one, also while a press
+    /// that may give focus back to it is held.
+    pub(crate) fn typing_in(&self) -> Option<Box<dyn Widget>> {
+        self.focused().or_else(|| self.0.press_focus.borrow().as_ref().map(|w| w.clone_box()))
+    }
+
+    /// Scroll `widget` and everything it is in so that `area` of it shows.
+    pub(crate) fn scroll_to_show(&self, widget: &WidgetBase, area: Rect) {
+        fn show(at: &dyn Widget, widget: &WidgetBase, area: Rect) -> bool {
+            let mut found = std::ptr::eq(at.base(), widget);
+            if let (false, Some(container)) = (found, at.as_container()) {
+                container.children().for_each(|child| found = found || show(child, widget, area));
+            }
+            if found {
+                at.scroll_to_show(area);
+            }
+            found
+        }
+        if !show(&self.0.content, widget, area) {
+            for (layer, _) in self.layers() {
+                show(layer.as_ref(), widget, area);
+            }
+        }
+    }
+
+    /// Whether all of `area`, inside `widget`, shows in the last layout: in
+    /// `free` and in every container it is in.
+    pub(crate) fn shows_area(&self, widget: &WidgetBase, area: Rect, free: Rect) -> bool {
+        // From the top of what shows of `at` to its bottom, if `widget` is
+        // in it.
+        fn visible(at: &dyn Widget, widget: &WidgetBase, (top, bottom): (f32, f32)) -> Option<(f32, f32)> {
+            let r = at.rect();
+            let part = (top.max(r.y), bottom.min(r.y + r.h));
+            if std::ptr::eq(at.base(), widget) {
+                return Some(part);
+            }
+            let mut found = None;
+            at.as_container()?.children().for_each(|child| found = found.or_else(|| visible(child, widget, part)));
+            found
+        }
+        let all = (free.y, free.y + free.h);
+        let part = visible(&self.0.content, widget, all)
+            .or_else(|| self.layers().iter().find_map(|(layer, _)| visible(layer.as_ref(), widget, all)));
+        // Half a pixel of rounding doesn't matter.
+        part.is_some_and(|(top, bottom)| top <= area.y + 0.5 && bottom >= area.y + area.h - 0.5)
+    }
+
     pub(crate) fn is_focused(&self, base: &WidgetBase) -> bool {
         self.0
             .focused
@@ -649,8 +697,12 @@ impl Window {
         self.0.icon_changed.replace(false)
     }
 
-    /// The decorations in effect: the window's own, or the theme's.
+    /// The decorations in effect: the window's own, or the theme's. Phones
+    /// have no title bars.
     pub(crate) fn decorations_now(&self) -> Decorations {
+        if cfg!(any(target_os = "android", target_os = "ios")) {
+            return Decorations::System;
+        }
         self.0
             .decorations
             .borrow()
@@ -681,18 +733,31 @@ impl Window {
 }
 
 thread_local! {
-    /// Windows passed to `show()` that the runtime has not opened yet.
-    static QUEUE: RefCell<Vec<Window>> = const { RefCell::new(Vec::new()) };
+    /// Windows passed to `show()` that the runtime has not opened yet, and
+    /// the app that did.
+    static QUEUE: RefCell<Vec<(Owner, Window)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Open `window` next to the main one. Call before `run`, or anywhere while
 /// it is running (e.g. in a button's `on_click`).
 pub fn show(window: Window) {
-    QUEUE.with(|q| q.borrow_mut().push(window));
+    QUEUE.with(|q| q.borrow_mut().push((simulator::owner(), window)));
 }
 
 pub(crate) fn take_queued() -> Vec<Window> {
-    QUEUE.with(|q| std::mem::take(&mut *q.borrow_mut()))
+    QUEUE.with(|q| q.borrow_mut().drain(..).map(|(_, window)| window).collect())
+}
+
+/// The ones `owner` passed to `show()`, or nobody in particular did.
+pub(crate) fn take_queued_by(owner: Owner) -> Vec<Window> {
+    let nobody = Owner::default();
+    QUEUE.with(|q| {
+        let mut queue = q.borrow_mut();
+        let (taken, left) = queue.drain(..).partition(|(by, _)| *by == owner || *by == nobody);
+        *queue = left;
+        let taken: Vec<(Owner, Window)> = taken;
+        taken.into_iter().map(|(_, window)| window).collect()
+    })
 }
 
 /// Open `main` plus every window passed to `show()`, and block until `main`

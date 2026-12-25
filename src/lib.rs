@@ -11,6 +11,8 @@ pub mod platform;
 pub mod render;
 pub mod ui;
 
+#[cfg(target_os = "android")]
+pub use platform::android;
 pub use ui::icons::set_icons;
 pub use ui::scale::set_scale;
 pub use ui::theme::{clear_overrides, override_theme, remove_override, set_theme};
@@ -19,6 +21,8 @@ pub use platform::backend::{active_backend, set_backends, set_vsync, simulate_gp
 pub use ui::window::{run, show, Window, WindowIcon};
 #[doc(hidden)]
 pub use platform::offscreen::Offscreen;
+#[doc(hidden)]
+pub use platform::simulator::{Screen, Simulator};
 
 pub mod prelude {
     pub use crate::platform::backend::{active_backend, set_backends, set_vsync, simulate_gpu_loss, vsync, Backend};
@@ -41,7 +45,7 @@ pub mod prelude {
     };
     pub use crate::ui::timer::{after, every, every_frame, Timer};
     pub use crate::ui::widget::{
-        Action, Align, Constraints, Cursor, DragFn, Input, Key, Sizing, Widget, WidgetBase,
+        Action, Align, Constraints, Cursor, DragFn, Input, Key, Sizing, TextEdit, TextInput, TextKind, Widget, WidgetBase,
     };
     pub use crate::ui::modifiers::{self, Modifiers};
     pub use crate::ui::widgets::{

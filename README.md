@@ -2,11 +2,51 @@
 
 A GUI toolkit that draws every pixel itself. No GTK, Qt or native widgets.
 
+**License:** source-available, not open source. A company may use it if it has fewer than 10 people and
+made less than 100,000 USD in the prior tax year; [`LICENSE.md`](LICENSE.md) has the exact terms.
+
+## Use it in your project
+
+```sh
+cargo add limitless-ui
+cargo add limitless-theme-light   # optional; limitless-themes has more
+```
+
+```rust
+use limitless_ui::prelude::*;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    set_theme(limitless_theme_light::theme()); // leave out for the built-in dark theme
+
+    let window = Window::new("Hello").size(300.0, 400.0);
+    let list = Stack::vertical().spacing(8.0).padding(24.0);
+
+    let add = Button::new("Add button");
+    add.on_click(|button| button.parent().add(&Button::new("Another one")));
+
+    list.add(&add);
+    window.add(&list);
+    run(window, &[]) // draws with the GPU if it can, else the CPU
+}
+```
+
+Drawing on the CPU is very slow without optimizations. For usable debug builds, add to your `Cargo.toml`:
+
+```toml
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+```
+
+Cargo features: `gpu` (on by default; `default-features = false` leaves only the CPU renderer) and `png` (load PNG images).
+
 ## What comes from outside vs. what is ours
 
 | Layer | Source |
 |---|---|
-| Window, input events | `winit` (Wayland/X11, Win32, Cocoa) |
+| Window, input events | `winit` (Wayland/X11, Win32, Cocoa, Android) |
 | Raw pixel buffer | `softbuffer` (`&mut [u32]`, never draws) |
 | GPU access (optional) | `wgpu` (Vulkan, Metal, DX12, OpenGL; never draws on its own) |
 | Glyph bitmaps | `ab_glyph` |
@@ -26,6 +66,74 @@ If no font is found, point it at one:
 ```sh
 LIMITLESS_UI_FONT=/path/to/font.ttf cargo run --example general
 ```
+
+## Android
+
+```sh
+tools/android.sh          # build, install and open the demo on the connected phone or emulator
+tools/android.sh --log    # the same, then print what the app prints
+```
+
+The demo app (`demos/android/`) is the general demo, page for page; the script lists what it needs at the top. An app of your own is a
+`cdylib` whose `android_main` hands over the app Android started and then calls `run` as `main` would:
+
+```rust
+#[no_mangle]
+fn android_main(app: limitless_ui::android::AndroidApp) {
+    limitless_ui::android::init(app);
+    run(window, &[Backend::Vulkan, Backend::Gl, Backend::Cpu]).unwrap();
+}
+```
+
+What differs on a phone:
+
+- The window fills the screen, minus the status bar, navigation bar and camera cutout. It has no title bar, whatever its `Decorations`.
+- `show(window)` opens a page over the current one. Back closes an open menu, popup or dialog, then the page, then puts the app in the background.
+- The on-screen keyboard opens while a text field has focus, with suggestions, correction and swipe typing, and shows the keys that fit: numbers
+  for a `NumberBox`, nothing corrected in passwords and code. The page is fitted into what the keyboard leaves free; if the field doesn't fit,
+  the page moves up instead. A widget of your own gets the keyboard by returning its text from `Widget::text_input` and handling
+  `Key::Text`, `Key::Backspace` and `Key::Edit`.
+- Not there yet: the system clipboard, pinch to zoom, emoji (they are typed, but drawn as a box).
+- After the CPU has drawn into the window, Android keeps the GPU out of it until the app has been in the background once.
+- On devices where wgpu's OpenGL can't do sRGB (the emulator), it draws in 16-bit color. Vulkan is not affected.
+
+### Without a phone: the device preview
+
+```sh
+cargo run -p limitless-device-preview --example demo              # the demo on a phone, on your desktop
+cargo run -p limitless-device-preview --example demo -- ipad-mini # on another device, or a size: 600x900
+cargo run -p limitless-device-preview --example demo -- pixel-9,ipad-mini,laptop # side by side; `all` for every device
+cargo run -p limitless-device-preview --example demo -- --screenshots shots      # pictures of it on every device, in shots/
+```
+
+`packages/device-preview` shows an app on simulated phones, foldables, tablets and computer screens: with their size, system bars and
+camera cutout, an on-screen keyboard, Back, rotation, themes and UI scale. The mouse acts as a finger. It is the same app and the same
+input code as on a device, not an emulator, so it needs no Android SDK and starts at once. In your own app, call its `run` in place of
+`limitless_ui::run`, with a function that builds the main window. The app then opens on the devices `LIMITLESS_UI_DEVICE` names, and as
+always otherwise:
+
+```rust
+limitless_device_preview::run(main_window, &[Backend::Vulkan, Backend::Gl, Backend::Cpu]) // LIMITLESS_UI_DEVICE=pixel-9,laptop cargo run
+```
+
+Side by side, all devices are drawn at the same scale. Each runs its own copy of the app, so you can be on a different page on each. The
+controls and your keyboard are for the one you clicked last. The copies share the theme, the UI scale and whatever the app keeps in statics.
+
+To save pictures instead, name a folder: `LIMITLESS_UI_SCREENSHOTS=shots cargo run`. No window opens, so it also works on a server. Each
+device gets its screen as a PNG, phones and tablets also turned, and `overview.png` has them all side by side. `LIMITLESS_UI_DEVICE`
+limits which devices. They show the app about a second after it starts; for other pages or themes call `Preview::screenshots` with a
+function that opens them:
+
+```rust
+Preview::new(settings_page).screenshots("shots/settings")?;
+```
+
+It shows layout and touch. It can't show what only the real system has: its keyboard's suggestions, its fonts, graphics drivers, speed, or
+going to the background. How much the system bars cover is approximate. Every window the app opens is a page on the device, also on the
+computer screens.
+
+Touch works on any touchscreen, not just on Android: tap to click, swipe to scroll (it keeps going when let go), swipe sideways to drag a
+slider, hold for the context menu, or hold and then move to drag or select text.
 
 ## Rendering
 
@@ -131,6 +239,8 @@ same PR, so its first run builds from scratch. Benchmarks share one cache
 - **Tests (shard 1–4)**: four runners each run a quarter of the prebuilt tests
   (`--partition count:N/4`). To change the count, edit `SHARDS` and the `shard` list.
 - **Doc tests**, **Tests (feature png)**, **Build demos and benchmarks**: run in parallel.
+- Tests draw text with the font in `tests/fonts/` (`LIMITLESS_UI_FONT` in the workflow), since the
+  runners have none. Without any font, the tests that need one skip themselves.
 - **Format** / **Clippy**: advisory only for now; they don't block the PR.
 - **CI OK**: passes only if all required jobs pass. Make this the required check
   in branch protection.
@@ -167,14 +277,35 @@ git push origin v0.1.0
 | `limitless-ui-demo-<tag>-linux-x86_64.tar.gz` | glibc 2.28 or newer, Wayland or X11 |
 | `limitless-ui-demo-<tag>-windows-x86_64.zip` | 64-bit Windows 10 and 11, nothing to install |
 | `limitless-ui-demo-<tag>-macos-universal.zip` | macOS 11 or newer, Apple Silicon and Intel |
+| `limitless-ui-demo-<tag>-android.apk` | Android 8 or newer, 64-bit ARM phones and x86_64 emulators |
 
+- The release notes are `tools/release/notes.md` (how to run the demo) followed by GitHub's
+  generated list of changes.
 - A tag with a suffix (`v0.2.0-rc.1`) becomes a pre-release.
-- Every binary is started once on its platform before anything is published, and nothing is
-  published unless all three pass.
+- Every desktop binary is started once on its platform before anything is published. The Android
+  app is built and its signature checked, but not started: our runners have no emulator. Nothing
+  is published unless all four pass.
+- The Android app is signed with our own key, from the repository secrets
+  `ANDROID_KEYSTORE_BASE64` (the keystore file, base64) and `ANDROID_KEYSTORE_PASSWORD`. Without
+  them a tag fails. Keep a copy of the key: Android refuses an update signed with another one.
+  Builds that aren't published use a debug key.
 - A manual run (Actions tab), or a PR that changes the release setup, builds the same files as
   workflow artifacts without publishing.
 - The binaries aren't signed with a paid certificate. Windows SmartScreen: **More info > Run
   anyway**. macOS: try to open it once, then **System Settings > Privacy & Security > Open Anyway**.
+
+### crates.io
+
+The library, the themes and the device preview are published by hand, from the tagged commit:
+
+```sh
+cargo publish --workspace --dry-run   # packages and builds all of them, uploads nothing
+cargo publish --workspace             # uploads them, dependencies first
+```
+
+- A published version is permanent: it can be yanked, but its number can't be used again.
+- The packages in `packages/` name the `limitless-ui` version they need. When the version changes,
+  change it in every `Cargo.toml` and in those dependency lines.
 
 ## Branches
 
@@ -197,6 +328,10 @@ makes a worktree off `origin/develop` next to this checkout.
 - [ ] Borders/strokes, shadows
 - [x] Dirty-region redraw (only changed 32x32 tiles are repainted; `LIMITLESS_UI_FULL_REDRAW=1` turns it off)
 - [x] GPU renderer (wgpu: Vulkan, Metal, DX12, OpenGL) behind the same `Canvas` API, picked in `run` (see Rendering)
+- [x] Touch, and Android (see Android)
+- [x] On-screen keyboard on Android
+- [x] Device preview: the app on simulated phones and tablets, one or several side by side, and screenshots of all of them
+- [ ] iOS
 - [ ] Shaping (HarfBuzz/rustybuzz) for complex scripts
 - [ ] Accessibility tree (AccessKit)
 - [ ] The DSL

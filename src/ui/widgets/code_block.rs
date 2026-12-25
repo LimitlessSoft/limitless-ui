@@ -8,12 +8,12 @@ use crate::render::canvas::Canvas;
 use crate::render::text::Text;
 use crate::ui::clipboard;
 use crate::ui::icons::{self, Icon};
-use crate::ui::modifiers;
+use crate::ui::finger;
 use crate::ui::syntax::{Span, Syntax};
 use crate::ui::theme;
 use crate::ui::timer::{self, Timer};
 use crate::ui::widget::{Action, Constraints, Input, Widget, WidgetBase};
-use crate::ui::widgets::display_kit;
+use crate::ui::widgets::{display_kit, Axis};
 
 /// Space between the frame and the code.
 const PAD_X: f32 = 12.0;
@@ -677,11 +677,10 @@ impl Widget for CodeBlock {
         let before = self.0.scroll.get();
         let max = self.max_scroll();
         let mut s = before;
-        // Up and down, or sideways with Shift held or if only that is possible.
-        if max.y > 0.0 && !(modifiers::current().shift && max.x > 0.0) {
-            s.y -= delta;
-        } else {
-            s.x -= delta;
+        match finger::scroll_axis(max.x > 0.0, max.y > 0.0) {
+            Some(Axis::Vertical) => s.y -= delta,
+            Some(Axis::Horizontal) => s.x -= delta,
+            None => return false,
         }
         self.0.scroll.set(s);
         self.clamp_scroll();

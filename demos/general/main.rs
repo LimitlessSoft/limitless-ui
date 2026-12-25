@@ -25,15 +25,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.first().is_some_and(|a| a == "--gpu-audit") {
         std::process::exit(gpu_audit::run(&args[1..]));
     }
+    // `general "Live Chart"` opens that example right away.
+    start(args.first().map(String::as_str))
+}
+
+/// Open the demo, showing the example called `open`, if any. The Android
+/// app (demos/android) starts here too.
+pub fn start(open: Option<&str>) -> Result<(), Box<dyn std::error::Error>> {
     // Draw with the GPU when there is one (Vulkan, then Metal or DX12,
     // then OpenGL), else with the CPU. LIMITLESS_UI_BACKEND=cpu overrides.
-    // `general "Live Chart"` opens that example right away.
-    run(main_window(args.first().map(String::as_str)), &[Backend::Vulkan, Backend::Metal, Backend::Dx12, Backend::Gl, Backend::Cpu])
+    run(main_window(open), &[Backend::Vulkan, Backend::Metal, Backend::Dx12, Backend::Gl, Backend::Cpu])
 }
 
 /// Build the demo's main window with all its content, showing the
 /// example called `open` (any case), if any.
-fn main_window(open: Option<&str>) -> Window {
+pub fn main_window(open: Option<&str>) -> Window {
     let window = Window::new("limitless-ui")
         .decorations(Decorations::Custom(TitleBar::new()))
         .icon(app_icon());
@@ -218,6 +224,8 @@ fn main_window(open: Option<&str>) -> Window {
         .min_width(200.0)
         .indent(12.0)
         .height(Sizing::Fill);
+    // Phones are narrow: start as a strip of icons that open their section.
+    menu.set_collapsed(cfg!(any(target_os = "android", target_os = "ios")));
     // The example buttons act as one group: turning one on turns the others off.
     let picked: Group = Default::default();
     for (i, (title, icon, list)) in examples().into_iter().enumerate() {
@@ -296,7 +304,7 @@ fn main_window(open: Option<&str>) -> Window {
     layout.add(&right);
     window.add(&layout);
     if let Some(name) = open {
-        match picked.borrow().iter().find(|b| b.text().eq_ignore_ascii_case(name)) {
+        match picked.buttons.borrow().iter().find(|b| b.text().eq_ignore_ascii_case(name)) {
             Some(button) => button.click(),
             None => eprintln!("no example called {name:?}"),
         }
@@ -485,19 +493,28 @@ type Example = (&'static str, Icon, &'static [Variant]);
 /// widgets to a panel and returns its own code.
 type Variant = (&'static str, fn(&Panel) -> &'static str);
 
+/// Timers of the example on screen, stopped when another is picked. Each
+/// main window has its own: the device preview shows several.
+type PageTimers = std::rc::Rc<std::cell::RefCell<Vec<Timer>>>;
+
 thread_local! {
-    /// Timers of the example on screen, stopped when another is picked.
-    static PAGE_TIMERS: std::cell::RefCell<Vec<Timer>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Those of the window an example was last picked in.
+    static PAGE_TIMERS: std::cell::RefCell<PageTimers> = std::cell::RefCell::default();
 }
 
-/// Keep `timer` running only while its example is shown.
+/// While an example is being built: where its timers go.
+fn page_timers() -> PageTimers {
+    PAGE_TIMERS.with(|t| t.borrow().clone())
+}
+
+/// Keep `timer` running only while the example being built is shown.
 fn page_timer(timer: Timer) {
-    PAGE_TIMERS.with(|t| t.borrow_mut().push(timer));
+    page_timers().borrow_mut().push(timer);
 }
 
 /// Stop the timers of the example on screen.
 fn stop_page_timers() {
-    PAGE_TIMERS.with(|t| t.borrow_mut().drain(..).for_each(|t| t.stop()));
+    page_timers().borrow_mut().drain(..).for_each(|t| t.stop());
 }
 
 /// The code view used for every example.
@@ -508,8 +525,13 @@ fn code_area() -> TextArea {
 /// A button that, when clicked, shows `variants` in `preview` and their
 /// code in `code`. One variant is shown on its own; several get a tab panel
 /// each in the preview and the code, kept on the same tab.
-/// The menu's example buttons; at most one is on.
-type Group = std::rc::Rc<std::cell::RefCell<Vec<Button>>>;
+/// The menu's example buttons, at most one of which is on, and the timers
+/// of that one's example.
+#[derive(Clone, Default)]
+struct Group {
+    buttons: std::rc::Rc<std::cell::RefCell<Vec<Button>>>,
+    timers: PageTimers,
+}
 
 /// A toggle button in the left menu; turning it on shows the example (and
 /// turns the group's other buttons off). Clicking the shown one keeps it on.
@@ -521,7 +543,7 @@ fn example_button(
     group: &Group,
 ) -> Button {
     let button = Button::new(name).toggle(true).content_align(Align::Start);
-    group.borrow_mut().push(button.clone());
+    group.buttons.borrow_mut().push(button.clone());
     let (preview, code, group) = (preview.clone(), code.clone(), group.clone());
     button.on_click(move |this| {
         if !this.is_on() {
@@ -529,13 +551,14 @@ fn example_button(
             this.set_on(true);
             return;
         }
-        for other in group.borrow().iter() {
+        for other in group.buttons.borrow().iter() {
             if !std::ptr::eq(other.base(), this.base()) {
                 other.set_on(false);
             }
         }
         preview.clear();
         code.clear();
+        PAGE_TIMERS.with(|t| *t.borrow_mut() = group.timers.clone());
         stop_page_timers();
         if let [(_, build)] = variants {
             // The example scrolls when it is taller than the preview.

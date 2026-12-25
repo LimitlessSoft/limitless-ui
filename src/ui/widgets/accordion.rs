@@ -11,6 +11,7 @@ use crate::render::canvas::Canvas;
 use crate::render::text::Text;
 use crate::ui::container::{ChildData, Children, Container};
 use crate::ui::icons::{self, Icon};
+use crate::ui::finger;
 use crate::ui::theme;
 use crate::ui::widget::{self, Action, Constraints, Cursor, DragFn, Input, Key, Sizing, Widget, WidgetBase};
 use crate::ui::widgets::{Axis, Badge, Button};
@@ -644,6 +645,8 @@ impl Accordion {
             accordion: Rc::downgrade(&self.0),
             content: content.clone_box(),
             header: Cell::new(Rect::default()),
+            view: Cell::new(Rect::default()),
+            scroll: Cell::new(0.0),
         }));
         window.open_popup(&popup);
         *self.0.popup.borrow_mut() = Some(popup);
@@ -1104,6 +1107,9 @@ impl Widget for Accordion {
             if done {
                 return true;
             }
+        }
+        if finger::axis() == Some(Axis::Horizontal) {
+            return false;
         }
         let before = self.0.scroll.get();
         self.scroll_to((before - delta).min(self.max_scroll()));
@@ -1737,6 +1743,10 @@ struct PopupInner {
     content: Box<dyn Widget>,
     /// The title row, level with the section's square in the strip.
     header: Cell<Rect>,
+    /// Where the content shows, below the title row.
+    view: Cell<Rect>,
+    /// How far down the content is scrolled, when it is taller than fits.
+    scroll: Cell<f32>,
 }
 
 impl SectionPopup {
@@ -1797,12 +1807,22 @@ impl Widget for SectionPopup {
         let x = x.min(area.x + area.w - width).max(area.x);
         let inner_width = (width - 2.0 * p).max(0.0);
 
-        let content_constraints = Constraints {
+        // As in the expanded accordion, content keeps its natural height;
+        // taller than fits, it scrolls.
+        let within = |h: f32| Constraints {
             min: Size::new(inner_width, 0.0),
-            max: Size::new(inner_width, room),
+            max: Size::new(inner_width, h),
         };
-        let content_h = content.layout(text, Point::ZERO, content_constraints).h;
-        let height = (top_part + content_h + p).min(area.h);
+        let mut content_constraints = within(f32::INFINITY);
+        let mut content_h = content.layout(text, Point::ZERO, content_constraints).h;
+        if !content_h.is_finite() {
+            content_constraints = within(room);
+            content_h = content.layout(text, Point::ZERO, content_constraints).h;
+        }
+        let view_h = content_h.min(room);
+        let scroll = self.0.scroll.get().clamp(0.0, content_h - view_h);
+        self.0.scroll.set(scroll);
+        let height = (top_part + view_h + p).min(area.h);
         let y = if row {
             let above = strip.y - POPUP_GAP - height;
             if above >= area.y { above } else { strip.y + strip.h + POPUP_GAP }
@@ -1815,7 +1835,9 @@ impl Widget for SectionPopup {
             Point::new(x + p, y + p),
             Size::new(inner_width, header_height),
         ));
-        content.layout(text, Point::new(x + p, y + top_part), content_constraints);
+        let view = Rect::new(Point::new(x + p, y + top_part), Size::new(inner_width, view_h));
+        self.0.view.set(view);
+        content.layout(text, Point::new(view.x, view.y - scroll), content_constraints);
         let size = Size::new(width, height);
         self.0.base.set_rect(Rect::new(Point::new(x, y), size));
         size
@@ -1857,13 +1879,25 @@ impl Widget for SectionPopup {
             canvas.with_clip(header, |canvas| {
                 canvas.draw_text(&self.title(), title_at, t.font_size, t.text);
             });
-            crate::ui::widget::paint_with_badge(&*self.0.content, canvas, input);
+        });
+        let view = self.0.view.get();
+        // What is scrolled out of view is not under the pointer either.
+        let mut input = *input;
+        input.mouse = input.mouse.filter(|at| view.contains(*at));
+        // A badge may stick out of the content, unless it scrolls.
+        let clip = if self.0.content.rect().h > view.h { view } else { rect };
+        canvas.with_clip(clip, |canvas| {
+            crate::ui::widget::paint_with_badge(&*self.0.content, canvas, &input);
         });
     }
 
     /// Clicks go to the content; one that does something (e.g. a button
     /// in it) also closes the popup, like a menu.
     fn click(&self, press: Point, release: Point, out: &mut Vec<Action>) {
+        let view = self.0.view.get();
+        if !view.contains(press) || !view.contains(release) {
+            return;
+        }
         let before = out.len();
         self.0.content.click(press, release, out);
         if out.len() > before {
@@ -1874,15 +1908,24 @@ impl Widget for SectionPopup {
     }
 
     fn drag_start(&self, at: Point) -> Option<DragFn> {
-        self.0.content.drag_start(at)
+        self.0.view.get().contains(at).then(|| self.0.content.drag_start(at)).flatten()
     }
 
     fn cursor_at(&self, at: Point) -> Option<Cursor> {
-        self.0.content.cursor_at(at)
+        self.0.view.get().contains(at).then(|| self.0.content.cursor_at(at)).flatten()
     }
 
     fn scroll(&self, at: Point, delta: f32) -> bool {
-        self.0.content.scroll(at, delta)
+        if !self.rect().contains(at) || finger::axis() == Some(Axis::Horizontal) {
+            return false;
+        }
+        if self.0.content.scroll(at, delta) {
+            return true;
+        }
+        let max = (self.0.content.rect().h - self.0.view.get().h).max(0.0);
+        let before = self.0.scroll.get();
+        self.0.scroll.set((before - delta).clamp(0.0, max));
+        self.0.scroll.get() != before
     }
 }
 
@@ -1936,6 +1979,57 @@ mod tests {
         assert_eq!(list.rect().h, natural);
         let (first, last) = (buttons[0].rect(), buttons[29].rect());
         assert!(last.y - first.y > 29.0 * first.h * 0.9, "items overlap");
+    }
+
+    /// A section too tall for the window scrolls in its popup instead of
+    /// having its items squeezed together.
+    #[test]
+    fn long_section_scrolls_in_its_popup() {
+        let Ok(text) = Text::load_default() else { return };
+        let list = Stack::vertical().content_width(Sizing::Fill);
+        let picked = std::rc::Rc::new(std::cell::Cell::new(None));
+        let buttons: Vec<Button> = (0..30).map(|i| Button::new(format!("Item {i}"))).collect();
+        for (i, b) in buttons.iter().enumerate() {
+            let picked = picked.clone();
+            b.on_click(move |_| picked.set(Some(i)));
+            list.add(b);
+        }
+        let accordion = Accordion::new().collapsed(true).height(Sizing::Fill);
+        accordion.add_section("Long", &list);
+        let window = Window::new("test");
+        window.add(&accordion);
+        let (area, height) = (Size::new(400.0, 300.0), 300.0);
+        let layout = || {
+            window.begin_layout();
+            window.content().layout(&text, Point::ZERO, Constraints::tight(area));
+            if let Some(popup) = window.popup() {
+                popup.layout(&text, Point::ZERO, Constraints::loose(area));
+            }
+        };
+        layout();
+        accordion.open_popup(&list);
+        layout();
+        let (first, last) = (buttons[0].rect(), buttons[29].rect());
+        assert!(last.y - first.y > 29.0 * first.h * 0.9, "items overlap");
+        assert!(last.y > height, "doesn't fit");
+
+        let popup = window.popup().unwrap();
+        assert!(popup.rect().y + popup.rect().h <= height);
+        let at = Point::new(first.x + 5.0, first.y + 5.0);
+        while window.scroll(at, -40.0) {
+            layout();
+        }
+        let last = buttons[29].rect();
+        assert!(last.y + last.h <= height, "the last item can be reached");
+        let mut out = Vec::new();
+        // The first items are above the view now: not there to be clicked.
+        let hidden = buttons[0].rect();
+        popup.click(hidden.origin(), hidden.origin(), &mut out);
+        assert!(out.is_empty());
+        let p = Point::new(last.x + 5.0, last.y + 5.0);
+        popup.click(p, p, &mut out);
+        out.into_iter().for_each(|f| f());
+        assert_eq!(picked.get(), Some(29));
     }
 
     /// Two accordions in a window, side by side, sharing a drag group.

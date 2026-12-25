@@ -16,10 +16,12 @@ use crate::render::canvas::Canvas;
 use crate::render::text::Text;
 use crate::ui::clipboard;
 use crate::ui::icons::{self, Icon};
+use crate::ui::finger;
 use crate::ui::modifiers;
 use crate::ui::syntax::{Span, Syntax};
 use crate::ui::theme;
-use crate::ui::widget::{Align, Constraints, Key, WidgetBase};
+use crate::ui::widgets::Axis;
+use crate::ui::widget::{Align, Constraints, Key, TextEdit, TextInput, TextKind, WidgetBase};
 
 const PAD_X: f32 = 10.0;
 const PAD_Y: f32 = 8.0;
@@ -148,6 +150,8 @@ pub(crate) struct Editor {
     mask: Cell<Option<char>>,
     /// Which characters the user may type or paste; all when `None`.
     filter: RefCell<Option<Rc<dyn Fn(char) -> bool>>>,
+    /// What a one-line text is, for on-screen keyboards.
+    kind: Cell<TextKind>,
     /// An icon left of the text.
     icon: Cell<Option<Icon>>,
     /// Fixed text before and after the editable text (units, `https://`).
@@ -218,6 +222,7 @@ impl Editor {
             auto_grow: Cell::new(None),
             mask: Cell::new(None),
             filter: RefCell::new(None),
+            kind: Cell::new(TextKind::Line),
             icon: Cell::new(None),
             prefix: RefCell::new(String::new()),
             suffix: RefCell::new(String::new()),
@@ -352,6 +357,10 @@ impl Editor {
         *self.filter.borrow_mut() = filter;
     }
 
+    pub(crate) fn set_kind(&self, kind: TextKind) {
+        self.kind.set(kind);
+    }
+
     pub(crate) fn set_icon(&self, icon: Option<Icon>) {
         self.icon.set(icon);
     }
@@ -400,6 +409,11 @@ impl Editor {
         self.follow_caret.set(true);
         *self.history.borrow_mut() = History::default();
         *self.text.borrow_mut() = text;
+    }
+
+    /// Bring the caret into view on the next layout.
+    pub(crate) fn show_caret(&self) {
+        self.follow_caret.set(true);
     }
 
     /// Put the caret after the last character.
@@ -607,7 +621,7 @@ impl Editor {
             return false;
         }
         self.follow_caret.set(true);
-        if !matches!(key, Key::Text(_) | Key::Backspace) {
+        if !matches!(key, Key::Text(_) | Key::Backspace | Key::Edit(_)) {
             self.history.borrow_mut().typing = false;
         }
         let before = (self.caret.get(), self.anchor.get());
@@ -616,6 +630,7 @@ impl Editor {
         let multi = self.multiline;
         let changed = match key {
             Key::Text(s) => self.type_text(&self.allowed(&self.clean(s))),
+            Key::Edit(edit) => self.edit(edit),
             Key::Enter if multi && m.command() && self.on_submit.borrow().is_some() => {
                 self.submit();
                 false
@@ -712,6 +727,47 @@ impl Editor {
             self.notify_select();
         }
         true
+    }
+
+    /// What an on-screen keyboard needs to know; `None` if nothing can be
+    /// typed here.
+    pub(crate) fn text_input(&self) -> Option<TextInput> {
+        if !self.enabled.get() || self.read_only.get() {
+            return None;
+        }
+        let kind = match (self.mask.get(), self.multiline) {
+            (Some(_), _) => TextKind::Password,
+            (None, false) => self.kind.get(),
+            (None, true) if self.syntax.borrow().is_some() || self.auto_close.get() => TextKind::Code,
+            (None, true) => TextKind::Lines,
+        };
+        let area = if self.multiline {
+            let view = self.inner();
+            let y = view.y + self.caret_at.get().y - self.scroll.get().y;
+            Rect::new(Point::new(view.x, y - PAD_Y), Size::new(view.w, self.line_height.get() + 2.0 * PAD_Y))
+        } else {
+            self.base.rect()
+        };
+        Some(TextInput { kind, text: self.text(), selection: self.selection(), area })
+    }
+
+    /// A change by an on-screen keyboard. Undoes with the typing around it.
+    fn edit(&self, edit: &TextEdit) -> bool {
+        if self.read_only.get() {
+            return false;
+        }
+        let text = self.allowed(&self.clean(&edit.text));
+        let from = self.boundary(edit.range.start);
+        let to = self.boundary(edit.range.end).max(from);
+        let changed = self.replace(from, to, &text, EditKind::Typing);
+        // Where the caret goes only holds for the text the keyboard meant.
+        if text == edit.text {
+            self.set_caret_and_anchor(edit.selection.end, edit.selection.start);
+        }
+        if !changed {
+            self.history.borrow_mut().typing = false;
+        }
+        changed
     }
 
     /// Typed text: replaces the selection. With `auto_close`, an opening
@@ -1689,10 +1745,10 @@ impl Editor {
     pub(crate) fn scroll_wheel(&self, delta: f32) -> bool {
         let (before, max) = (self.scroll.get(), self.max_scroll());
         let mut s = before;
-        if max.y > 0.0 && !(modifiers::current().shift && max.x > 0.0) {
-            s.y = (s.y - delta).clamp(0.0, max.y);
-        } else {
-            s.x = (s.x - delta).clamp(0.0, max.x);
+        match finger::scroll_axis(max.x > 0.0, max.y > 0.0) {
+            Some(Axis::Vertical) => s.y = (s.y - delta).clamp(0.0, max.y),
+            Some(Axis::Horizontal) => s.x = (s.x - delta).clamp(0.0, max.x),
+            None => return false,
         }
         self.scroll.set(s);
         s != before
@@ -2099,6 +2155,26 @@ mod tests {
         e.key(&text("["));
         e.key(&Key::Backspace);
         assert_eq!(e.text(), "");
+    }
+
+    #[test]
+    fn keyboard_edits_undo_with_the_typing() {
+        let e = editor("");
+        e.key(&text("t"));
+        e.key(&text("eh"));
+        assert_eq!(e.text(), "teh");
+        // Corrected, as an on-screen keyboard does it.
+        e.key(&Key::Edit(TextEdit { range: 1..3, text: "he ".into(), selection: 4..4 }));
+        assert_eq!((e.text().as_str(), e.caret()), ("the ", 4));
+        e.key(&Key::Edit(TextEdit { range: 4..4, text: String::new(), selection: 0..3 }));
+        assert_eq!(e.selected_text(), "the");
+        // Out of range or inside a character: clamped, never a panic.
+        e.key(&Key::Edit(TextEdit { range: 90..99, text: "č".into(), selection: 5..5 }));
+        assert_eq!((e.text().as_str(), e.caret()), ("the č", 4));
+        e.set_read_only(true);
+        e.key(&Key::Edit(TextEdit { range: 0..4, text: String::new(), selection: 0..0 }));
+        assert_eq!(e.text(), "the č");
+        assert!(e.text_input().is_none(), "no keyboard for a read-only text");
     }
 
     #[test]

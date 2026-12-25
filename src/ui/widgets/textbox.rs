@@ -7,7 +7,7 @@ use crate::render::canvas::Canvas;
 use crate::render::text::Text;
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
-use crate::ui::widget::{Action, Align, Constraints, Cursor, DragFn, Input, Key, Widget, WidgetBase};
+use crate::ui::widget::{Action, Align, Constraints, Cursor, DragFn, Input, Key, TextInput, TextKind, Widget, WidgetBase};
 use crate::ui::widgets::editor::{Editor, ERROR_COLOR};
 use crate::ui::widgets::textarea::select_by_drag;
 
@@ -215,6 +215,7 @@ impl TextBox {
 
     /// Only let the user type digits (0-9).
     pub fn digits_only(self) -> Self {
+        self.0.editor.set_kind(TextKind::Number);
         self.filter(|c| c.is_ascii_digit())
     }
 
@@ -497,6 +498,10 @@ impl Widget for TextBox {
         self.0.editor.key(key)
     }
 
+    fn text_input(&self) -> Option<TextInput> {
+        self.0.editor.text_input()
+    }
+
     fn blur(&self) {
         if self.0.validator.borrow().is_some() {
             self.check();
@@ -522,6 +527,7 @@ mod tests {
     #[test]
     fn filter_keeps_only_allowed_characters() {
         let tb = TextBox::new().digits_only();
+        assert_eq!(tb.text_input().unwrap().kind, TextKind::Number);
         type_text(&tb, "a1b2 3");
         assert_eq!(tb.text(), "123");
         tb.set_text("abc"); // the program is not filtered

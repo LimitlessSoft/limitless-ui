@@ -938,25 +938,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "limitless-device-preview"
+version = "0.2.0"
+dependencies = [
+ "limitless-theme-light",
+ "limitless-themes",
+ "limitless-ui",
+ "png",
+]
+
+[[package]]
 name = "limitless-theme-light"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "limitless-ui",
 ]
 
 [[package]]
 name = "limitless-themes"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "limitless-ui",
 ]
 
 [[package]]
 name = "limitless-ui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ab_glyph",
  "criterion",
+ "jni",
  "limitless-theme-light",
  "limitless-themes",
  "png",
@@ -964,6 +975,15 @@ dependencies = [
  "softbuffer",
  "wgpu",
  "winit",
+]
+
+[[package]]
+name = "limitless-ui-demo-android"
+version = "0.2.0"
+dependencies = [
+ "limitless-theme-light",
+ "limitless-themes",
+ "limitless-ui",
 ]
 
 [[package]]

@@ -2,6 +2,7 @@ pub mod animation;
 pub mod chrome;
 pub mod clipboard;
 pub mod container;
+pub(crate) mod finger;
 pub mod icons;
 pub mod modifiers;
 pub mod power_window;

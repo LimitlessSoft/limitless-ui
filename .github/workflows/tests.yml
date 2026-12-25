@@ -15,6 +15,9 @@ env:
   # Number of runners the unit tests are split across. Keep in sync with
   # the `shard` list in the `test` job.
   SHARDS: 4
+  # Our runners have no system font, and tests that need one skip themselves
+  # without it.
+  LIMITLESS_UI_FONT: ${{ github.workspace }}/tests/fonts/DejaVuSans.ttf
 
 jobs:
   # Compile the tests once and package them, so the shards don't each rebuild.

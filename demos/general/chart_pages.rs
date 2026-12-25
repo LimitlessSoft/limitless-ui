@@ -1646,7 +1646,7 @@ fn live(panel: &Panel) -> &'static str {
     update();
     let ticker = Rc::new(std::cell::RefCell::new(None::<Timer>));
     let start_ticker = {
-        let ticker = ticker.clone();
+        let (ticker, timers) = (ticker.clone(), super::page_timers());
         move |ms: u64| {
             if let Some(old) = ticker.borrow_mut().take() {
                 old.stop();
@@ -1656,7 +1656,7 @@ fn live(panel: &Panel) -> &'static str {
             } else {
                 every(Duration::from_millis(ms), update.clone())
             };
-            super::page_timer(timer.clone());
+            timers.borrow_mut().push(timer.clone());
             *ticker.borrow_mut() = Some(timer);
         }
     };

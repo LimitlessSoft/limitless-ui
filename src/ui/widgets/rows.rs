@@ -13,10 +13,11 @@ use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::finger;
 use crate::ui::modifiers::{self, Modifiers};
 use crate::ui::theme;
 use crate::ui::widget::{Constraints, DragFn, Input, Key, Sizing};
-use crate::ui::widgets::CheckState;
+use crate::ui::widgets::{Axis, CheckState};
 
 /// Space left and right of a row's text.
 pub(super) const PAD_X: f32 = 8.0;
@@ -395,10 +396,10 @@ impl Rows {
     /// Returns whether anything moved.
     pub fn wheel(&self, delta: f32) -> bool {
         let s = &self.0;
-        let (cell, max) = if modifiers::current().shift && self.max_x() > 0.0 {
-            (&s.scroll_x, self.max_x())
-        } else {
-            (&s.scroll_y, self.max_y())
+        let (cell, max) = match finger::scroll_axis(self.max_x() > 0.0, true) {
+            Some(Axis::Vertical) => (&s.scroll_y, self.max_y()),
+            Some(Axis::Horizontal) => (&s.scroll_x, self.max_x()),
+            None => return false,
         };
         let old = cell.get();
         cell.set((old - delta).clamp(0.0, max));

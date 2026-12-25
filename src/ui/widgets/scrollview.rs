@@ -9,8 +9,9 @@ use crate::render::canvas::Canvas;
 use crate::render::text::Text;
 use crate::ui::container::{Children, Container};
 use crate::ui::animation::request_frame;
-use crate::ui::modifiers;
+use crate::ui::finger;
 use crate::ui::theme;
+use crate::ui::widgets::Axis;
 use crate::ui::timer;
 use crate::ui::widget::{
     on_drag_release, Action, Align, Constraints, Cursor, DragFn, Input, Sizing, Widget, WidgetBase,
@@ -450,7 +451,11 @@ impl ScrollView {
     /// Scroll just enough to show `widget` (somewhere inside the content),
     /// as placed by the last layout. Does nothing if it is already shown.
     pub fn scroll_into_view(&self, widget: &dyn Widget) {
-        let (r, view) = (widget.rect(), self.0.view.get());
+        self.show_area(widget.rect());
+    }
+
+    fn show_area(&self, r: Rect) {
+        let view = self.0.view.get();
         let o = self.offset();
         let fit = |pos: f32, len: f32, start: f32, room: f32, off: f32| {
             if pos < start {
@@ -767,15 +772,15 @@ impl Widget for ScrollView {
             return true;
         }
         let (before, max) = (self.offset(), self.max_offset());
-        let delta = delta * self.0.wheel_speed.get();
-        // The wheel scrolls up and down, or sideways with Shift held or if
-        // only that is possible.
-        let (dx, dy) = if max.y > 0.0 && !(modifiers::current().shift && max.x > 0.0) {
-            (0.0, -delta)
-        } else {
-            (-delta, 0.0)
+        // A finger drags the content along with it, exactly and at once.
+        let swiping = finger::swiping();
+        let delta = if swiping { delta } else { delta * self.0.wheel_speed.get() };
+        let (dx, dy) = match finger::scroll_axis(max.x > 0.0, max.y > 0.0) {
+            Some(Axis::Vertical) => (0.0, -delta),
+            Some(Axis::Horizontal) => (-delta, 0.0),
+            None => return false,
         };
-        if self.0.smooth.get() {
+        if self.0.smooth.get() && !swiping {
             // Head on from where the last turn was heading.
             let from = self.0.target.get().unwrap_or(before);
             let to = Point::new((from.x + dx).clamp(0.0, max.x), (from.y + dy).clamp(0.0, max.y));
@@ -791,6 +796,10 @@ impl Widget for ScrollView {
         self.clamp();
         // At the end already: let a scrollable parent have the wheel.
         self.offset() != before
+    }
+
+    fn scroll_to_show(&self, area: Rect) {
+        self.show_area(area);
     }
 
     fn as_container(&self) -> Option<&dyn Container> {

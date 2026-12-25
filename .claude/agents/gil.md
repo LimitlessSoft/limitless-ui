@@ -16,7 +16,8 @@ completion.
 
 - `README.md` is the reference for the model (containers, widgets, themes), CI and branches.
   Read the relevant `src/` module before changing a system.
-- Workspace: the library at the root, themes and icon sets in `packages/`. The demo
+- Workspace: the library at the root, themes, icon sets and the device preview (the app on simulated
+  phones, `cargo run -p limitless-device-preview --example demo`) in `packages/`. The demo
   (`cargo run --example general`, `demos/general/`) shows every widget; each demo example is a
   `fn(&Panel) -> &'static str` that adds widgets and returns its own code. Keep that shape: the
   website (`../limitless-ui-web`) renders these files unchanged into its gallery.
@@ -55,10 +56,12 @@ added, renamed or removed.
 | `.github/workflows/bench-pr.yml` | Advisory base-vs-PR benchmark comparison. |
 | `.github/workflows/benchmarks.yml` | Nightly benchmarks on `master`, history on the `bench-data` branch. |
 | `.github/workflows/pr-source.yml` | `from-develop`: fails PRs into `master` that don't come from `develop`. |
-| `.github/workflows/release.yml` | On a `v*` tag: demo binaries for Linux, Windows and macOS as a GitHub release. Windows/macOS build on GitHub-hosted runners. |
-| `tools/release/` | `smoke.sh` (does a built binary start), `headless.sh` (run something in an invisible Wayland session, no root), `Info.plist` (macOS app bundle). |
+| `.github/workflows/release.yml` | On a `v*` tag: demo binaries for Linux, Windows and macOS, and the Android APK, as a GitHub release. Windows/macOS build on GitHub-hosted runners. |
+| `tools/release/` | `smoke.sh` (does a built binary start), `headless.sh` (run something in an invisible Wayland session, no root), `android-sdk.sh` (install the SDK parts `tools/android.sh` needs), `Info.plist` (macOS app bundle), `notes.md` (top of every release's notes). |
 | `tools/bench/` | `compare.py` (PR comparison), `update_readme.py` (charts on `bench-data`). |
 | `tools/worktree.sh` | New worktree off `origin/develop`. |
+| `tools/android.sh` | Build the demo for Android, install it on the phone or emulator and open it (starts an emulator if none is connected). |
+| `tools/android-java.sh` | Compile `src/platform/android/TextInput.java` (what the on-screen keyboard types into) into the `text_input.dex` the library contains; run after changing it, commit both. `--check` in CI. |
 
 ## Rules
 

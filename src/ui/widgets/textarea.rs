@@ -1,11 +1,11 @@
 use std::ops::Range;
 use std::rc::Rc;
 
-use crate::base::geometry::{Point, Size};
+use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
 use crate::ui::syntax::Syntax;
-use crate::ui::widget::{self, Action, Constraints, Cursor, DragFn, Input, Key, Widget, WidgetBase};
+use crate::ui::widget::{self, Action, Constraints, Cursor, DragFn, Input, Key, TextInput, Widget, WidgetBase};
 use crate::ui::widgets::editor::Editor;
 
 /// A multi-line text input. Long lines scroll sideways, or with
@@ -380,6 +380,15 @@ impl Widget for TextArea {
         self.0.key(key)
     }
 
+    fn text_input(&self) -> Option<TextInput> {
+        self.0.text_input()
+    }
+
+    /// All that is ever asked for is the caret.
+    fn scroll_to_show(&self, _area: Rect) {
+        self.0.show_caret();
+    }
+
     fn focusable(&self) -> bool {
         self.is_enabled()
     }
@@ -391,6 +400,9 @@ impl Widget for TextArea {
 pub(crate) fn select_by_drag(widget: &dyn Widget, editor: &Rc<Editor>, at: Point) -> Option<DragFn> {
     if !widget.rect().contains(at) || modifiers_shift() {
         return None; // Shift+press: the click extends the selection
+    }
+    if crate::ui::finger::swiping() {
+        return None; // a swipe scrolls; holding still first selects
     }
     let moved = Rc::new(std::cell::Cell::new(false));
     {
