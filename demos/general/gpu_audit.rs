@@ -38,7 +38,7 @@ const LEVELS: u32 = 8;
 pub fn run(args: &[String]) -> i32 {
     let mut backends = vec![Backend::Vulkan, Backend::Metal, Backend::Dx12, Backend::Gl];
     let mut scales = vec![1.0, 1.5];
-    let mut themes: Vec<(&str, fn() -> Theme)> = vec![("dark", Theme::dark), ("light", limitless_theme_light::theme)];
+    let mut themes: Vec<super::NamedTheme> = vec![("dark", Theme::dark), ("light", limitless_theme_light::theme)];
     let mut out = std::path::PathBuf::from("target/gpu-audit");
     let mut filter = String::new();
     let mut save_all = false;
@@ -93,7 +93,7 @@ pub fn run(args: &[String]) -> i32 {
     println!("{:<44} {:<6} {:<5} {:<7} {:>7} {:>5}", "page/variant", "theme", "scale", "backend", "pixels", "worst");
     for (theme_name, theme) in &themes {
         set_theme(theme());
-        let mut pages_shown: Vec<(String, Window, Option<Box<dyn Fn()>>)> = Vec::new();
+        let mut pages_shown: Vec<(String, Window, Option<OpenFn>)> = Vec::new();
         for (_, _, list) in super::examples() {
             for (page, _, variants) in list {
                 // Each variant on its own, then the whole demo window
@@ -186,7 +186,8 @@ pub fn run(args: &[String]) -> i32 {
 
 /// Scenes with something open on top: each adds content to the window and
 /// returns what opens the overlay (called once the window is laid out).
-type Scene = fn(&Window) -> Box<dyn Fn()>;
+type Scene = fn(&Window) -> OpenFn;
+type OpenFn = Box<dyn Fn()>;
 
 const OVERLAYS: &[(&str, Scene)] = &[
     ("Open: combo box", |window| {

@@ -15,6 +15,8 @@ use crate::ui::widget::{
 };
 use crate::ui::widgets::panel::stroke_rounded_rect;
 
+type ToggleFn = Box<dyn FnMut(&Expander, bool)>;
+
 /// Room above and below the title in the header.
 const HEADER_PAD_Y: f32 = 8.0;
 /// Room left of the chevron and right of the title.
@@ -55,7 +57,7 @@ struct Inner {
     padding: Cell<Option<f32>>,
     /// When the last open/close started, and how open it was then (0..=1).
     animation: Cell<Option<(Instant, f32)>>,
-    on_toggle: RefCell<Option<Box<dyn FnMut(&Expander, bool)>>>,
+    on_toggle: RefCell<Option<ToggleFn>>,
     // From the last layout:
     header: Cell<Rect>,
     /// The part of the content shown (while sliding, less than all of it).

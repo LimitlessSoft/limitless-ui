@@ -292,6 +292,7 @@ impl Decorations {
 
     /// Draw the title bar and border. `mouse` is the pointer position (for
     /// hover), `pressed` the title bar button held down, if any.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn paint(
         &self,
         canvas: &mut Canvas,

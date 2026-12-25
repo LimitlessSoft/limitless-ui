@@ -10,6 +10,8 @@ use crate::ui::widget::{
     on_drag_release, paint_with_badge, Action, Constraints, Cursor, DragFn, Input, Widget, WidgetBase,
 };
 
+type CollapseFn = Box<dyn FnMut(&dyn Widget, bool)>;
+
 /// Which edge of a `DockPanel` a child sticks to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dock {
@@ -69,7 +71,7 @@ struct Inner {
     resizable: Cell<bool>,
     /// Dragging below half the minimum collapses.
     collapsible: Cell<bool>,
-    on_collapse: RefCell<Option<Box<dyn FnMut(&dyn Widget, bool)>>>,
+    on_collapse: RefCell<Option<CollapseFn>>,
     /// `None`: the theme's spacing.
     spacing: Cell<Option<f32>>,
     /// `None`: the theme's padding.

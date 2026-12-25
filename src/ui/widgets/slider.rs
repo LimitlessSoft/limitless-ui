@@ -423,11 +423,11 @@ impl Slider {
     /// The mark after `v` (or before it, going `down`), if any.
     fn next_mark(&self, v: f64, down: bool) -> Option<f64> {
         let marks = self.0.marks.borrow();
-        let values = marks.iter().map(|m| m.0);
+        let mut values = marks.iter().map(|m| m.0);
         if down {
-            values.filter(|&m| m < v).next_back()
+            values.rfind(|&m| m < v)
         } else {
-            values.into_iter().find(|&m| m > v)
+            values.find(|&m| m > v)
         }
     }
 

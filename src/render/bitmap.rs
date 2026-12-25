@@ -65,7 +65,7 @@ impl Bitmap {
         if bytes.starts_with(b"BM") {
             return decode_bmp(bytes);
         }
-        if bytes.len() > 2 && bytes[0] == b'P' && matches!(bytes[1], b'5' | b'6' | b'7') {
+        if bytes.len() > 2 && bytes[0] == b'P' && matches!(bytes[1], b'5'..=b'7') {
             return decode_pnm(bytes);
         }
         Err("unknown image format (supported: PNG, BMP, PPM, PGM, PAM)".into())

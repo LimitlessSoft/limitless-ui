@@ -490,8 +490,7 @@ impl DatePicker {
         }
         let format = self.0.format.borrow().clone();
         let patterns = [format.as_str(), "%Y-%m-%d", "%d.%m.%Y", "%m/%d/%Y", "%d %B %Y", "%B %d %Y", "%d.%m.%y"];
-        let date = patterns.into_iter().find_map(|pattern| Date::parse_in(text, pattern, &locale));
-        date
+        patterns.iter().find_map(|pattern| Date::parse_in(text, pattern, &locale))
     }
 
     /// Read typed text as a range: two dates joined by the `separator`,

@@ -460,7 +460,7 @@ mod tests {
         for y in 0..4 {
             for x in 0..5 {
                 let want = if (1..4).contains(&x) && (1..3).contains(&y) {
-                    ((x as u32 - 1) * 50) << 16 | (y as u32 - 1) * 60
+                    (((x as u32 - 1) * 50) << 16) | ((y as u32 - 1) * 60)
                 } else {
                     0xFFFFFF
                 };

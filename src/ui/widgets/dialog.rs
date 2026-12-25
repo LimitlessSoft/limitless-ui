@@ -720,7 +720,7 @@ impl Widget for Message {
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {
         let font = theme::current().font_size;
         let line_h = text.line_height(font);
-        let lines = wrap(text, &self.0.text, font, constraints.max.w.min(MESSAGE_W).max(40.0));
+        let lines = wrap(text, &self.0.text, font, constraints.max.w.clamp(40.0, MESSAGE_W));
         let w = lines.iter().map(|l| text.measure(l, font).w).fold(0.0, f32::max);
         let size = constraints.constrain(Size::new(w, lines.len() as f32 * line_h));
         *self.0.lines.borrow_mut() = lines;
