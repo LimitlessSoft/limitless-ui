@@ -7,9 +7,10 @@ use crate::render::text::Text;
 use crate::ui::container::{ChildData, Children, Container};
 use crate::ui::theme;
 use crate::ui::widget::{
-    on_drag_release, paint_with_badge, Action, Constraints, Cursor, DragFn, Input, Widget,
-    WidgetBase,
+    on_drag_release, paint_with_badge, Action, Constraints, Cursor, DragFn, Input, Widget, WidgetBase,
 };
+
+type CollapseFn = Box<dyn FnMut(&dyn Widget, bool)>;
 
 /// Which edge of a `DockPanel` a child sticks to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,7 +71,7 @@ struct Inner {
     resizable: Cell<bool>,
     /// Dragging below half the minimum collapses.
     collapsible: Cell<bool>,
-    on_collapse: RefCell<Option<Box<dyn FnMut(&dyn Widget, bool)>>>,
+    on_collapse: RefCell<Option<CollapseFn>>,
     /// `None`: the theme's spacing.
     spacing: Cell<Option<f32>>,
     /// `None`: the theme's padding.
@@ -259,15 +260,9 @@ impl Widget for DockPanel {
                 let strip = grip.min(free.w).min(free.h);
                 let rect = match side {
                     Dock::Top => Rect::new(free.origin(), Size::new(free.w, strip)),
-                    Dock::Bottom => Rect::new(
-                        Point::new(free.x, free.y + free.h - strip),
-                        Size::new(free.w, strip),
-                    ),
+                    Dock::Bottom => Rect::new(Point::new(free.x, free.y + free.h - strip), Size::new(free.w, strip)),
                     Dock::Left => Rect::new(free.origin(), Size::new(strip, free.h)),
-                    _ => Rect::new(
-                        Point::new(free.x + free.w - strip, free.y),
-                        Size::new(strip, free.h),
-                    ),
+                    _ => Rect::new(Point::new(free.x + free.w - strip, free.y), Size::new(strip, free.h)),
                 };
                 match side {
                     Dock::Top => {
@@ -302,11 +297,13 @@ impl Widget for DockPanel {
             let min = self.min_size(child);
             // A dragged size is forced on the child, within the free space.
             if let Some(size) = self.0.sizes.get(child) {
-                let size = |whole: f32| match size {
-                    DockSize::Pixels(px) => px,
-                    DockSize::Fraction(f) => whole * f,
-                }
-                .max(min);
+                let size = |whole: f32| {
+                    match size {
+                        DockSize::Pixels(px) => px,
+                        DockSize::Fraction(f) => whole * f,
+                    }
+                    .max(min)
+                };
                 match side {
                     Dock::Left | Dock::Right => {
                         let w = size(inner.w).min(free.w);
@@ -323,8 +320,7 @@ impl Widget for DockPanel {
             let s = child.layout(text, free.origin(), room);
             let handle = match side {
                 Dock::Top => {
-                    let handle =
-                        Rect::new(Point::new(free.x, free.y + s.h), Size::new(free.w, grip));
+                    let handle = Rect::new(Point::new(free.x, free.y + s.h), Size::new(free.w, grip));
                     let used = (s.h + spacing).min(free.h);
                     free.y += used;
                     free.h -= used;
@@ -334,14 +330,10 @@ impl Widget for DockPanel {
                     let top = free.y + free.h - s.h;
                     child.layout(text, Point::new(free.x, top), room);
                     free.h -= (s.h + spacing).min(free.h);
-                    Some((
-                        Rect::new(Point::new(free.x, top - grip), Size::new(free.w, grip)),
-                        s.h,
-                    ))
+                    Some((Rect::new(Point::new(free.x, top - grip), Size::new(free.w, grip)), s.h))
                 }
                 Dock::Left => {
-                    let handle =
-                        Rect::new(Point::new(free.x + s.w, free.y), Size::new(grip, free.h));
+                    let handle = Rect::new(Point::new(free.x + s.w, free.y), Size::new(grip, free.h));
                     let used = (s.w + spacing).min(free.w);
                     free.x += used;
                     free.w -= used;
@@ -351,10 +343,7 @@ impl Widget for DockPanel {
                     let left = free.x + free.w - s.w;
                     child.layout(text, Point::new(left, free.y), room);
                     free.w -= (s.w + spacing).min(free.w);
-                    Some((
-                        Rect::new(Point::new(left - grip, free.y), Size::new(grip, free.h)),
-                        s.w,
-                    ))
+                    Some((Rect::new(Point::new(left - grip, free.y), Size::new(grip, free.h)), s.w))
                 }
                 Dock::Fill => None,
             };
@@ -390,14 +379,10 @@ impl Widget for DockPanel {
             } else if hot && resizable && child.resizable() {
                 let r = handle.rect;
                 let line = match handle.side {
-                    Dock::Left | Dock::Right => Rect::new(
-                        Point::new((r.x + r.w / 2.0 - 1.0).round(), r.y),
-                        Size::new(2.0, r.h),
-                    ),
-                    _ => Rect::new(
-                        Point::new(r.x, (r.y + r.h / 2.0 - 1.0).round()),
-                        Size::new(r.w, 2.0),
-                    ),
+                    Dock::Left | Dock::Right => {
+                        Rect::new(Point::new((r.x + r.w / 2.0 - 1.0).round(), r.y), Size::new(2.0, r.h))
+                    }
+                    _ => Rect::new(Point::new(r.x, (r.y + r.h / 2.0 - 1.0).round()), Size::new(r.w, 2.0)),
                 };
                 canvas.fill_rect(line, t.accent);
             }
@@ -507,11 +492,7 @@ impl DockPanel {
         let mut found = None;
         self.0.children.for_each(|child| {
             // Collapsed strips always work; open children only if resizing is on.
-            let usable = if self.is_collapsed(child) {
-                true
-            } else {
-                self.0.resizable.get() && child.resizable()
-            };
+            let usable = if self.is_collapsed(child) { true } else { self.0.resizable.get() && child.resizable() };
             if found.is_none() && self.dock_of(child) != Dock::Fill && usable {
                 if let Some(handle) = self.0.handles.get(child) {
                     if handle.rect.contains(at) {

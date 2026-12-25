@@ -8,13 +8,8 @@ use limitless_ui::prelude::*;
 // ---------------------------------------------------------------- Calculator
 
 /// The keypad, row by row.
-const KEYS: [[&str; 4]; 5] = [
-    ["C", "CE", "%", "÷"],
-    ["7", "8", "9", "×"],
-    ["4", "5", "6", "−"],
-    ["1", "2", "3", "+"],
-    ["±", "0", ".", "="],
-];
+const KEYS: [[&str; 4]; 5] =
+    [["C", "CE", "%", "÷"], ["7", "8", "9", "×"], ["4", "5", "6", "−"], ["1", "2", "3", "+"], ["±", "0", ".", "="]];
 
 /// Opens the calculator in a window of its own.
 pub fn open_calculator() {
@@ -58,10 +53,7 @@ pub fn open_calculator() {
     // Sized to fit exactly (the size includes the title bar), and fixed:
     // the keypad doesn't stretch, so resizing would only add empty space.
     let bar = TitleBar::new().maximize(false);
-    let window = Window::new("Calculator")
-        .size(336.0, 472.0)
-        .decorations(Decorations::Custom(bar))
-        .resizable(false);
+    let window = Window::new("Calculator").size(336.0, 472.0).decorations(Decorations::Custom(bar)).resizable(false);
     window.add(&body);
     show(window);
 }

@@ -161,10 +161,7 @@ impl Widget for EmptyState {
         };
         let body_w = lines.iter().map(|l| text.measure(l, body_font).w).fold(0.0, f32::max);
         let buttons = self.0.buttons.borrow();
-        let widths: Vec<f32> = buttons
-            .iter()
-            .map(|b| text.measure(&b.label, body_font).w + 2.0 * BUTTON_PAD)
-            .collect();
+        let widths: Vec<f32> = buttons.iter().map(|b| text.measure(&b.label, body_font).w + 2.0 * BUTTON_PAD).collect();
         let row_w = widths.iter().sum::<f32>() + BUTTON_GAP * widths.len().saturating_sub(1) as f32;
 
         let mut h = 0.0;
@@ -225,10 +222,7 @@ impl Widget for EmptyState {
             if let Some(icon) = self.0.icon.get() {
                 let bubble = Rect::new(Point::new(cx - BUBBLE / 2.0, y), Size::new(BUBBLE, BUBBLE));
                 canvas.fill_rounded_rect(bubble, BUBBLE, t.surface);
-                let a = Rect::new(
-                    Point::new(cx - ICON / 2.0, y + (BUBBLE - ICON) / 2.0),
-                    Size::new(ICON, ICON),
-                );
+                let a = Rect::new(Point::new(cx - ICON / 2.0, y + (BUBBLE - ICON) / 2.0), Size::new(ICON, ICON));
                 icons::draw(canvas, icon, a, t.text_dim);
                 y += BUBBLE + GAP;
             }

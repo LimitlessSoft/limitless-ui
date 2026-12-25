@@ -1,13 +1,13 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use super::button::{paint_look, stroke_rounded_rect, ButtonVariant, ControlSize, Look, DISABLED_OPACITY};
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
 use crate::ui::widget::{Action, Constraints, Input, Key, Widget, WidgetBase};
-use super::button::{paint_look, stroke_rounded_rect, ButtonVariant, ControlSize, Look, DISABLED_OPACITY};
 
 /// Space between a segment's icon and text.
 const ICON_GAP: f32 = 6.0;
@@ -78,10 +78,8 @@ struct Inner {
 
 impl ButtonGroup {
     pub fn new<S: Into<String>>(segments: impl IntoIterator<Item = S>) -> Self {
-        let segments = segments
-            .into_iter()
-            .map(|s| Segment { text: s.into(), icon: None, on: false, enabled: true })
-            .collect();
+        let segments =
+            segments.into_iter().map(|s| Segment { text: s.into(), icon: None, on: false, enabled: true }).collect();
         ButtonGroup(Rc::new(Inner {
             base: WidgetBase::default(),
             segments: RefCell::new(segments),
@@ -295,9 +293,7 @@ impl ButtonGroup {
     /// The next enabled segment from `from` in direction `step`, wrapping.
     fn step(&self, from: usize, step: isize) -> Option<usize> {
         let len = self.len() as isize;
-        (1..=len)
-            .map(|k| (from as isize + step * k).rem_euclid(len) as usize)
-            .find(|&i| self.is_item_enabled(i))
+        (1..=len).map(|k| (from as isize + step * k).rem_euclid(len) as usize).find(|&i| self.is_item_enabled(i))
     }
 
     fn segment_at(&self, p: Point) -> Option<usize> {

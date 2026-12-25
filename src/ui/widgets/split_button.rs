@@ -1,6 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use super::button::{paint_look, stroke_rounded_rect, ButtonVariant, ControlSize, DISABLED_OPACITY};
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
@@ -8,7 +9,6 @@ use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
 use crate::ui::widget::{Action, Constraints, Input, Key, Widget, WidgetBase};
 use crate::ui::widgets::Menu;
-use super::button::{paint_look, stroke_rounded_rect, ButtonVariant, ControlSize, DISABLED_OPACITY};
 
 /// Space between the icon and the text.
 const ICON_GAP: f32 = 6.0;
@@ -173,10 +173,9 @@ impl SplitButton {
         let (arrow_hover, arrow_pressed) = state(arrow);
         let base = variant.look(false, false);
         paint_look(canvas, rect, radius, &base);
-        for (part, hover, pressed) in [
-            (main, main_hover, main_pressed),
-            (arrow, arrow_hover, arrow_pressed || menu_open),
-        ] {
+        for (part, hover, pressed) in
+            [(main, main_hover, main_pressed), (arrow, arrow_hover, arrow_pressed || menu_open)]
+        {
             let look = variant.look(hover, pressed);
             if (hover || pressed) && look.bg.a > 0 {
                 canvas.with_clip(part, |canvas| canvas.fill_rounded_rect(rect, radius, look.bg));

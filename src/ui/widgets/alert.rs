@@ -325,11 +325,19 @@ impl Alert {
     }
 
     fn pad(&self) -> f32 {
-        if self.0.compact.get() { COMPACT_PAD } else { PAD }
+        if self.0.compact.get() {
+            COMPACT_PAD
+        } else {
+            PAD
+        }
     }
 
     fn icon_w(&self) -> f32 {
-        if self.0.show_icon.get() { ICON + GAP } else { 0.0 }
+        if self.0.show_icon.get() {
+            ICON + GAP
+        } else {
+            0.0
+        }
     }
 
     pub fn set_kind(&self, kind: AlertKind) {
@@ -426,10 +434,7 @@ impl Widget for Alert {
             self.0.message.borrow().clone()
         };
         let lines = display_kit::wrap_ranges(text, &wrapped, font, text_max);
-        let mut text_w = lines
-            .iter()
-            .map(|&(a, b)| text.measure(&wrapped[a..b], font).w + bold)
-            .fold(0.0, f32::max);
+        let mut text_w = lines.iter().map(|&(a, b)| text.measure(&wrapped[a..b], font).w + bold).fold(0.0, f32::max);
         let mut text_h = lines.len() as f32 * line_h;
         if !title.is_empty() && !compact {
             text_w = text_w.max(text.measure(&title, font).w + bold);
@@ -516,10 +521,8 @@ impl Widget for Alert {
 
         let text_x = self.text_x();
         let close_w = if self.0.closable.get() { GAP + CLOSE - pad / 2.0 } else { 0.0 };
-        let text_clip = Rect::new(
-            Point::new(text_x, r.y),
-            Size::new((r.x + r.w - pad - close_w - text_x + 2.0).max(0.0), r.h),
-        );
+        let text_clip =
+            Rect::new(Point::new(text_x, r.y), Size::new((r.x + r.w - pad - close_w - text_x + 2.0).max(0.0), r.h));
         let mut y = r.y + pad;
         let compact = self.0.compact.get();
         canvas.with_clip(text_clip, |canvas| {
@@ -562,7 +565,11 @@ impl Widget for Alert {
                     canvas.fill_rounded_rect(b, radius.min(b.h / 2.0), Color { a: 0x30, ..accent });
                 }
                 display_kit::ring(canvas, b, radius.min(b.h / 2.0), 1.0, accent);
-                if style == AlertStyle::Filled { fg } else { t.text }
+                if style == AlertStyle::Filled {
+                    fg
+                } else {
+                    t.text
+                }
             };
             let w = canvas.text().measure(&a.label, font).w;
             let pos = Point::new(b.x + (b.w - w) / 2.0, b.y + (b.h - line_h) / 2.0);
@@ -619,8 +626,7 @@ mod tests {
     #[test]
     fn wraps_to_the_width_given() {
         let Ok(text) = Text::load_default() else { return };
-        let alert = Alert::new("A fairly long message that will not fit on one narrow line at all")
-            .title("Title");
+        let alert = Alert::new("A fairly long message that will not fit on one narrow line at all").title("Title");
         let size = alert.layout(&text, Point::ZERO, Constraints::loose(Size::new(220.0, 1000.0)));
         assert!(size.w <= 220.0);
         assert!(alert.0.lines.borrow().len() > 1);

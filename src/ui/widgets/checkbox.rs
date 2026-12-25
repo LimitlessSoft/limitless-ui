@@ -2,16 +2,16 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use crate::ui::animation::FrameClock;
+use super::button::DISABLED_OPACITY;
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::animation::FrameClock;
 use crate::ui::animation::{ease_out, request_frame};
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
 use crate::ui::widget::{Action, Constraints, Input, Key, Widget, WidgetBase};
-use super::button::DISABLED_OPACITY;
 
 /// Side of the box.
 const BOX: f32 = 18.0;
@@ -326,10 +326,7 @@ impl CheckBox {
         } else {
             rect.h
         };
-        Rect::new(
-            Point::new(rect.x + FOCUS_GAP + EDGE, rect.y + (line_h - BOX) / 2.0),
-            Size::new(BOX, BOX),
-        )
+        Rect::new(Point::new(rect.x + FOCUS_GAP + EDGE, rect.y + (line_h - BOX) / 2.0), Size::new(BOX, BOX))
     }
 
     fn paint_all(&self, canvas: &mut Canvas, hover: bool) {
@@ -349,11 +346,7 @@ impl CheckBox {
         let label_h = self.0.label_h.get();
         let description_h = self.0.description_h.get();
         let x = bx.x + BOX + FOCUS_GAP + EDGE + LABEL_GAP;
-        let y = if description_h > 0.0 {
-            bx.y + BOX / 2.0 - label_h / 2.0
-        } else {
-            rect.y + (rect.h - label_h) / 2.0
-        };
+        let y = if description_h > 0.0 { bx.y + BOX / 2.0 - label_h / 2.0 } else { rect.y + (rect.h - label_h) / 2.0 };
         canvas.draw_text(&self.0.text.borrow(), Point::new(x, y), theme.font_size, theme.text);
         if description_h > 0.0 {
             let pos = Point::new(x, y + label_h + DESCRIPTION_GAP);
@@ -393,10 +386,7 @@ pub(crate) fn paint_box(canvas: &mut Canvas, bx: Rect, level: f32, mark: Mark, h
         match mark {
             Mark::Dash => {
                 let h = (side * 0.14).max(1.0);
-                let dash = Rect::new(
-                    Point::new(inner.x, inner.y + (inner.h - h) / 2.0),
-                    Size::new(inner.w, h),
-                );
+                let dash = Rect::new(Point::new(inner.x, inner.y + (inner.h - h) / 2.0), Size::new(inner.w, h));
                 canvas.fill_rounded_rect(dash, h / 2.0, theme.switch_knob_on);
             }
             Mark::Check => icons::draw(canvas, Icon::Check, inner, theme.switch_knob_on),
@@ -407,10 +397,7 @@ pub(crate) fn paint_box(canvas: &mut Canvas, bx: Rect, level: f32, mark: Mark, h
 
 /// `color` with its alpha scaled by `amount` (0..=1).
 pub(crate) fn faded(color: Color, amount: f32) -> Color {
-    Color {
-        a: (color.a as f32 * amount.clamp(0.0, 1.0)).round() as u8,
-        ..color
-    }
+    Color { a: (color.a as f32 * amount.clamp(0.0, 1.0)).round() as u8, ..color }
 }
 
 impl Widget for CheckBox {
@@ -422,11 +409,8 @@ impl Widget for CheckBox {
         let label = text.measure(&self.0.text.borrow(), theme::current().font_size);
         self.0.label_h.set(label.h);
         let description = self.0.description.borrow();
-        let below = if description.is_empty() {
-            Size::default()
-        } else {
-            text.measure(&description, description_font())
-        };
+        let below =
+            if description.is_empty() { Size::default() } else { text.measure(&description, description_font()) };
         self.0.description_h.set(below.h);
         // Room for the focus ring on both sides of the box.
         let lead = BOX + 2.0 * (FOCUS_GAP + EDGE);
@@ -529,10 +513,7 @@ mod tests {
         check.toggle();
         check.toggle();
         check.toggle();
-        assert_eq!(
-            *seen.borrow(),
-            vec![CheckState::Checked, CheckState::Indeterminate, CheckState::Unchecked]
-        );
+        assert_eq!(*seen.borrow(), vec![CheckState::Checked, CheckState::Indeterminate, CheckState::Unchecked]);
         check.set_state(CheckState::Unchecked); // no change
         assert_eq!(seen.borrow().len(), 3);
         let start = CheckBox::new("y").with_state(CheckState::Indeterminate);
@@ -554,9 +535,8 @@ mod tests {
         let Ok(text) = Text::load_default() else { return };
         let loose = Constraints::loose(Size::new(400.0, 100.0));
         let plain = CheckBox::new("Label").layout(&text, Point::ZERO, loose);
-        let described = CheckBox::new("Label")
-            .description("A much longer explanation")
-            .layout(&text, Point::ZERO, loose);
+        let described =
+            CheckBox::new("Label").description("A much longer explanation").layout(&text, Point::ZERO, loose);
         assert!(described.h > plain.h);
         assert!(described.w > plain.w);
     }

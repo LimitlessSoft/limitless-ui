@@ -106,10 +106,7 @@ pub struct Syntax {
 impl Syntax {
     /// An empty language: nothing is colored until you add rules.
     pub fn new(name: impl Into<String>) -> Self {
-        Syntax {
-            name: name.into(),
-            ..Default::default()
-        }
+        Syntax { name: name.into(), ..Default::default() }
     }
 
     pub fn name(&self) -> &str {
@@ -179,14 +176,14 @@ impl Syntax {
     pub fn rust() -> Self {
         Syntax::new("Rust")
             .keywords(&[
-                "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else",
-                "enum", "extern", "false", "fn", "for", "if", "impl", "in", "let", "loop",
-                "match", "mod", "move", "mut", "pub", "ref", "return", "self", "Self", "static",
-                "struct", "super", "trait", "true", "type", "unsafe", "use", "where", "while",
+                "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum", "extern",
+                "false", "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref",
+                "return", "self", "Self", "static", "struct", "super", "trait", "true", "type", "unsafe", "use",
+                "where", "while",
             ])
             .types(&[
-                "bool", "char", "str", "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16",
-                "i32", "i64", "i128", "isize", "f32", "f64",
+                "bool", "char", "str", "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128",
+                "isize", "f32", "f64",
             ])
             .line_comment("//")
             .block_comment("/*", "*/")
@@ -199,16 +196,14 @@ impl Syntax {
     pub fn c() -> Self {
         Syntax::new("C")
             .keywords(&[
-                "auto", "break", "case", "const", "continue", "default", "do", "else", "enum",
-                "extern", "for", "goto", "if", "inline", "register", "restrict", "return",
-                "sizeof", "static", "struct", "switch", "typedef", "union", "volatile", "while",
-                "#include", "#define", "#if", "#ifdef", "#ifndef", "#else", "#endif", "NULL",
-                "true", "false",
+                "auto", "break", "case", "const", "continue", "default", "do", "else", "enum", "extern", "for", "goto",
+                "if", "inline", "register", "restrict", "return", "sizeof", "static", "struct", "switch", "typedef",
+                "union", "volatile", "while", "#include", "#define", "#if", "#ifdef", "#ifndef", "#else", "#endif",
+                "NULL", "true", "false",
             ])
             .types(&[
-                "void", "char", "short", "int", "long", "float", "double", "signed", "unsigned",
-                "bool", "size_t", "int8_t", "int16_t", "int32_t", "int64_t", "uint8_t",
-                "uint16_t", "uint32_t", "uint64_t",
+                "void", "char", "short", "int", "long", "float", "double", "signed", "unsigned", "bool", "size_t",
+                "int8_t", "int16_t", "int32_t", "int64_t", "uint8_t", "uint16_t", "uint32_t", "uint64_t",
             ])
             .line_comment("//")
             .block_comment("/*", "*/")
@@ -219,18 +214,75 @@ impl Syntax {
     pub fn csharp() -> Self {
         Syntax::new("C#")
             .keywords(&[
-                "abstract", "as", "async", "await", "base", "break", "case", "catch", "class",
-                "const", "continue", "default", "delegate", "do", "else", "enum", "event",
-                "explicit", "extern", "false", "finally", "fixed", "for", "foreach", "get",
-                "goto", "if", "implicit", "in", "init", "interface", "internal", "is", "lock",
-                "namespace", "new", "null", "operator", "out", "override", "params", "private",
-                "protected", "public", "readonly", "record", "ref", "return", "sealed", "set",
-                "static", "struct", "switch", "this", "throw", "true", "try", "typeof", "using",
-                "var", "virtual", "void", "volatile", "while", "yield",
+                "abstract",
+                "as",
+                "async",
+                "await",
+                "base",
+                "break",
+                "case",
+                "catch",
+                "class",
+                "const",
+                "continue",
+                "default",
+                "delegate",
+                "do",
+                "else",
+                "enum",
+                "event",
+                "explicit",
+                "extern",
+                "false",
+                "finally",
+                "fixed",
+                "for",
+                "foreach",
+                "get",
+                "goto",
+                "if",
+                "implicit",
+                "in",
+                "init",
+                "interface",
+                "internal",
+                "is",
+                "lock",
+                "namespace",
+                "new",
+                "null",
+                "operator",
+                "out",
+                "override",
+                "params",
+                "private",
+                "protected",
+                "public",
+                "readonly",
+                "record",
+                "ref",
+                "return",
+                "sealed",
+                "set",
+                "static",
+                "struct",
+                "switch",
+                "this",
+                "throw",
+                "true",
+                "try",
+                "typeof",
+                "using",
+                "var",
+                "virtual",
+                "void",
+                "volatile",
+                "while",
+                "yield",
             ])
             .types(&[
-                "bool", "byte", "sbyte", "char", "decimal", "double", "float", "int", "uint",
-                "long", "ulong", "short", "ushort", "object", "string", "dynamic",
+                "bool", "byte", "sbyte", "char", "decimal", "double", "float", "int", "uint", "long", "ulong", "short",
+                "ushort", "object", "string", "dynamic",
             ])
             .line_comment("//")
             .block_comment("/*", "*/")
@@ -242,11 +294,48 @@ impl Syntax {
     pub fn javascript() -> Self {
         Syntax::new("JavaScript")
             .keywords(&[
-                "async", "await", "break", "case", "catch", "class", "const", "continue",
-                "debugger", "default", "delete", "do", "else", "export", "extends", "false",
-                "finally", "for", "from", "function", "if", "import", "in", "instanceof", "let",
-                "new", "null", "of", "return", "static", "super", "switch", "this", "throw",
-                "true", "try", "typeof", "undefined", "var", "void", "while", "yield",
+                "async",
+                "await",
+                "break",
+                "case",
+                "catch",
+                "class",
+                "const",
+                "continue",
+                "debugger",
+                "default",
+                "delete",
+                "do",
+                "else",
+                "export",
+                "extends",
+                "false",
+                "finally",
+                "for",
+                "from",
+                "function",
+                "if",
+                "import",
+                "in",
+                "instanceof",
+                "let",
+                "new",
+                "null",
+                "of",
+                "return",
+                "static",
+                "super",
+                "switch",
+                "this",
+                "throw",
+                "true",
+                "try",
+                "typeof",
+                "undefined",
+                "var",
+                "void",
+                "while",
+                "yield",
             ])
             .line_comment("//")
             .block_comment("/*", "*/")
@@ -259,10 +348,9 @@ impl Syntax {
     pub fn python() -> Self {
         Syntax::new("Python")
             .keywords(&[
-                "and", "as", "assert", "async", "await", "break", "class", "continue", "def",
-                "del", "elif", "else", "except", "False", "finally", "for", "from", "global",
-                "if", "import", "in", "is", "lambda", "None", "nonlocal", "not", "or", "pass",
-                "raise", "return", "self", "True", "try", "while", "with", "yield",
+                "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del", "elif", "else",
+                "except", "False", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda", "None",
+                "nonlocal", "not", "or", "pass", "raise", "return", "self", "True", "try", "while", "with", "yield",
             ])
             .types(&["int", "float", "str", "bool", "list", "dict", "set", "tuple", "bytes"])
             .line_comment("#")
@@ -274,15 +362,58 @@ impl Syntax {
     pub fn go() -> Self {
         Syntax::new("Go")
             .keywords(&[
-                "break", "case", "chan", "const", "continue", "default", "defer", "else",
-                "fallthrough", "for", "func", "go", "goto", "if", "import", "interface", "map",
-                "package", "range", "return", "select", "struct", "switch", "type", "var", "nil",
-                "true", "false", "iota",
+                "break",
+                "case",
+                "chan",
+                "const",
+                "continue",
+                "default",
+                "defer",
+                "else",
+                "fallthrough",
+                "for",
+                "func",
+                "go",
+                "goto",
+                "if",
+                "import",
+                "interface",
+                "map",
+                "package",
+                "range",
+                "return",
+                "select",
+                "struct",
+                "switch",
+                "type",
+                "var",
+                "nil",
+                "true",
+                "false",
+                "iota",
             ])
             .types(&[
-                "bool", "byte", "complex64", "complex128", "error", "float32", "float64", "int",
-                "int8", "int16", "int32", "int64", "rune", "string", "uint", "uint8", "uint16",
-                "uint32", "uint64", "uintptr", "any",
+                "bool",
+                "byte",
+                "complex64",
+                "complex128",
+                "error",
+                "float32",
+                "float64",
+                "int",
+                "int8",
+                "int16",
+                "int32",
+                "int64",
+                "rune",
+                "string",
+                "uint",
+                "uint8",
+                "uint16",
+                "uint32",
+                "uint64",
+                "uintptr",
+                "any",
             ])
             .line_comment("//")
             .block_comment("/*", "*/")
@@ -295,16 +426,78 @@ impl Syntax {
     pub fn sql() -> Self {
         Syntax::new("SQL")
             .keywords(&[
-                "select", "from", "where", "and", "or", "not", "insert", "into", "values",
-                "update", "set", "delete", "create", "table", "drop", "alter", "add", "index",
-                "on", "join", "left", "right", "inner", "outer", "group", "by", "order", "asc",
-                "desc", "having", "limit", "offset", "as", "distinct", "union", "all", "null",
-                "is", "in", "like", "between", "case", "when", "then", "else", "end", "primary",
-                "key", "foreign", "references", "default", "true", "false", "exists",
+                "select",
+                "from",
+                "where",
+                "and",
+                "or",
+                "not",
+                "insert",
+                "into",
+                "values",
+                "update",
+                "set",
+                "delete",
+                "create",
+                "table",
+                "drop",
+                "alter",
+                "add",
+                "index",
+                "on",
+                "join",
+                "left",
+                "right",
+                "inner",
+                "outer",
+                "group",
+                "by",
+                "order",
+                "asc",
+                "desc",
+                "having",
+                "limit",
+                "offset",
+                "as",
+                "distinct",
+                "union",
+                "all",
+                "null",
+                "is",
+                "in",
+                "like",
+                "between",
+                "case",
+                "when",
+                "then",
+                "else",
+                "end",
+                "primary",
+                "key",
+                "foreign",
+                "references",
+                "default",
+                "true",
+                "false",
+                "exists",
             ])
             .types(&[
-                "int", "integer", "bigint", "smallint", "real", "float", "double", "decimal",
-                "numeric", "text", "varchar", "char", "boolean", "date", "time", "timestamp",
+                "int",
+                "integer",
+                "bigint",
+                "smallint",
+                "real",
+                "float",
+                "double",
+                "decimal",
+                "numeric",
+                "text",
+                "varchar",
+                "char",
+                "boolean",
+                "date",
+                "time",
+                "timestamp",
                 "blob",
             ])
             .line_comment("--")
@@ -319,20 +512,15 @@ impl Syntax {
     }
 
     pub fn toml() -> Self {
-        Syntax::new("TOML")
-            .keywords(&["true", "false"])
-            .line_comment("#")
-            .multiline_string('"')
-            .string('\'')
+        Syntax::new("TOML").keywords(&["true", "false"]).line_comment("#").multiline_string('"').string('\'')
     }
 
     /// Shell scripts (sh, bash).
     pub fn shell() -> Self {
         Syntax::new("Shell")
             .keywords(&[
-                "if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "case",
-                "esac", "in", "function", "return", "local", "export", "echo", "exit", "set",
-                "unset", "source", "true", "false",
+                "if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "case", "esac", "in",
+                "function", "return", "local", "export", "echo", "exit", "set", "unset", "source", "true", "false",
             ])
             .line_comment("#")
             .multiline_string('"')
@@ -408,9 +596,7 @@ impl Syntax {
             if let Some((start, end)) = &self.block_comment {
                 if rest.starts_with(start.as_str()) {
                     let after = i + start.len();
-                    let stop = text[after..]
-                        .find(end.as_str())
-                        .map_or(text.len(), |n| after + n + end.len());
+                    let stop = text[after..].find(end.as_str()).map_or(text.len(), |n| after + n + end.len());
                     spans.push((i..stop, TokenKind::Comment));
                     i = stop;
                     continue;
@@ -430,9 +616,7 @@ impl Syntax {
                 }
             }
             if ch.is_ascii_digit() {
-                let end = i + rest
-                    .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.'))
-                    .unwrap_or(rest.len());
+                let end = i + rest.find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.')).unwrap_or(rest.len());
                 spans.push((i..end, TokenKind::Number));
                 i = end;
                 continue;
@@ -526,11 +710,7 @@ mod tests {
     use super::*;
 
     fn kinds(syntax: &Syntax, text: &str) -> Vec<(String, TokenKind)> {
-        syntax
-            .highlight(text)
-            .into_iter()
-            .map(|(r, k)| (text[r].to_string(), k))
-            .collect()
+        syntax.highlight(text).into_iter().map(|(r, k)| (text[r].to_string(), k)).collect()
     }
 
     fn k(s: &str, kind: TokenKind) -> (String, TokenKind) {
@@ -578,10 +758,7 @@ mod tests {
     #[test]
     fn escapes_do_not_end_strings() {
         use TokenKind::*;
-        assert_eq!(
-            kinds(&Syntax::csharp(), r#""a\"b" '\n'"#),
-            vec![k(r#""a\"b""#, String), k(r"'\n'", String)]
-        );
+        assert_eq!(kinds(&Syntax::csharp(), r#""a\"b" '\n'"#), vec![k(r#""a\"b""#, String), k(r"'\n'", String)]);
     }
 
     #[test]
@@ -621,9 +798,6 @@ mod tests {
     #[test]
     fn c_preprocessor() {
         use TokenKind::*;
-        assert_eq!(
-            kinds(&Syntax::c(), "#include <stdio.h>"),
-            vec![k("#include", Keyword)]
-        );
+        assert_eq!(kinds(&Syntax::c(), "#include <stdio.h>"), vec![k("#include", Keyword)]);
     }
 }

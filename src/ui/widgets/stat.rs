@@ -163,7 +163,11 @@ impl Stat {
     fn delta_color(&self) -> Color {
         match self.0.delta.get() {
             Some(d) if d != 0.0 => {
-                if (d > 0.0) != self.0.invert.get() { GOOD } else { BAD }
+                if (d > 0.0) != self.0.invert.get() {
+                    GOOD
+                } else {
+                    BAD
+                }
             }
             _ => theme::current().text_dim,
         }
@@ -182,8 +186,8 @@ impl Widget for Stat {
 
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {
         let (small, big, _) = Self::fonts();
-        let title_w = text.measure(&self.0.title.borrow(), small).w
-            + if self.0.icon.get().is_some() { ICON + 6.0 } else { 0.0 };
+        let title_w =
+            text.measure(&self.0.title.borrow(), small).w + if self.0.icon.get().is_some() { ICON + 6.0 } else { 0.0 };
         let value_w = text.measure(&self.0.value.borrow(), big).w
             + display_kit::bold_extra(big)
             + if self.0.trend.borrow().len() > 1 { TREND_W + 12.0 } else { 0.0 };
@@ -198,11 +202,8 @@ impl Widget for Stat {
         if !delta.is_empty() || !caption.is_empty() {
             h += ROW_GAP + text.line_height(small);
         }
-        let natural_w = self
-            .0
-            .width
-            .get()
-            .unwrap_or_else(|| (title_w.max(value_w).max(change_w) + 2.0 * PAD).max(MIN_W));
+        let natural_w =
+            self.0.width.get().unwrap_or_else(|| (title_w.max(value_w).max(change_w) + 2.0 * PAD).max(MIN_W));
         let size = constraints.constrain(Size::new(natural_w, h + 2.0 * PAD));
         self.0.base.set_rect(Rect::new(origin, size));
         size
@@ -243,7 +244,8 @@ impl Widget for Stat {
                 let hi = trend.iter().copied().fold(f32::NEG_INFINITY, f32::max);
                 let span = (hi - lo).max(f32::EPSILON);
                 let step = area.w / (trend.len() - 1) as f32;
-                let at = |i: usize, v: f32| Point::new(area.x + step * i as f32, area.y + area.h * (1.0 - (v - lo) / span));
+                let at =
+                    |i: usize, v: f32| Point::new(area.x + step * i as f32, area.y + area.h * (1.0 - (v - lo) / span));
                 let rising = trend[trend.len() - 1] >= trend[0];
                 let color = if rising != self.0.invert.get() { GOOD } else { BAD };
                 for i in 1..trend.len() {
@@ -270,10 +272,7 @@ impl Widget for Stat {
                         Point::new(x + ARROW / 2.0, cy + ARROW / 2.0),
                         color,
                     ),
-                    _ => canvas.fill_rect(
-                        Rect::new(Point::new(x, cy - 1.0), Size::new(ARROW, 2.0)),
-                        color,
-                    ),
+                    _ => canvas.fill_rect(Rect::new(Point::new(x, cy - 1.0), Size::new(ARROW, 2.0)), color),
                 }
                 x += ARROW + 4.0;
                 canvas.draw_text(&delta, Point::new(x, y), small, color);

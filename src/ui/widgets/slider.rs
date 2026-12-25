@@ -278,11 +278,8 @@ impl Slider {
 
     /// Replace the marks (see `.marks`).
     pub fn set_marks<S: Into<String>>(&self, marks: impl IntoIterator<Item = (f64, S)>) {
-        let mut marks: Vec<(f64, String)> = marks
-            .into_iter()
-            .filter(|(v, _)| v.is_finite())
-            .map(|(v, s)| (v, s.into()))
-            .collect();
+        let mut marks: Vec<(f64, String)> =
+            marks.into_iter().filter(|(v, _)| v.is_finite()).map(|(v, s)| (v, s.into())).collect();
         marks.sort_by(|a, b| a.0.total_cmp(&b.0));
         *self.0.marks.borrow_mut() = marks;
         self.resnap();
@@ -426,11 +423,11 @@ impl Slider {
     /// The mark after `v` (or before it, going `down`), if any.
     fn next_mark(&self, v: f64, down: bool) -> Option<f64> {
         let marks = self.0.marks.borrow();
-        let values = marks.iter().map(|m| m.0);
+        let mut values = marks.iter().map(|m| m.0);
         if down {
-            values.filter(|&m| m < v).next_back()
+            values.rfind(|&m| m < v)
         } else {
-            values.into_iter().find(|&m| m > v)
+            values.find(|&m| m > v)
         }
     }
 
@@ -630,10 +627,7 @@ impl Slider {
                 let inner = THUMB / 2.0 + RING;
                 canvas.fill_arc(Arc { inner, ..Arc::ring(c, outer / 2.0, outer) }, accent);
             }
-            let thumb = Rect::new(
-                Point::new(c.x - THUMB / 2.0, c.y - THUMB / 2.0),
-                Size::new(THUMB, THUMB),
-            );
+            let thumb = Rect::new(Point::new(c.x - THUMB / 2.0, c.y - THUMB / 2.0), Size::new(THUMB, THUMB));
             canvas.fill_rounded_rect(thumb, THUMB / 2.0, color);
             canvas.fill_rounded_rect(thumb.inset(THUMB * 0.3), THUMB * 0.2, theme.on_accent);
         }
@@ -699,11 +693,7 @@ impl Widget for Slider {
                 };
         }
         let across = before + THICKNESS + after;
-        let natural = if vertical {
-            Size::new(across, len)
-        } else {
-            Size::new(len, across)
-        };
+        let natural = if vertical { Size::new(across, len) } else { Size::new(len, across) };
         let size = constraints.constrain(natural);
         self.0.base.set_rect(Rect::new(origin, size));
         size
@@ -1083,9 +1073,7 @@ mod tests {
 
     #[test]
     fn marks_can_be_the_only_values() {
-        let s = Slider::new(0.0, 100.0)
-            .marks([(0.0, "Off"), (30.0, "Low"), (70.0, "High")])
-            .snap_to_marks(true);
+        let s = Slider::new(0.0, 100.0).marks([(0.0, "Off"), (30.0, "Low"), (70.0, "High")]).snap_to_marks(true);
         s.set_value(45.0);
         assert_eq!(s.get(), 30.0);
         s.key(&Key::Right);

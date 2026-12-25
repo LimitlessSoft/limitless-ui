@@ -76,13 +76,8 @@ fn flow_wraps_when_the_line_is_full() {
 #[test]
 fn dock_gives_each_side_its_slice_and_fill_the_rest() {
     let dock = DockPanel::new().spacing(0.0).padding(0.0);
-    let (top, bottom, left, right, fill) = (
-        fixed(100.0, 20.0),
-        fixed(100.0, 30.0),
-        fixed(40.0, 10.0),
-        fixed(50.0, 10.0),
-        fixed(10.0, 10.0),
-    );
+    let (top, bottom, left, right, fill) =
+        (fixed(100.0, 20.0), fixed(100.0, 30.0), fixed(40.0, 10.0), fixed(50.0, 10.0), fixed(10.0, 10.0));
     dock.add_docked(&top, Dock::Top);
     dock.add_docked(&bottom, Dock::Bottom);
     dock.add_docked(&left, Dock::Left);
@@ -115,11 +110,7 @@ fn size_of(widget: &Fixed) -> (f32, f32) {
 #[test]
 fn stack_content_sizing_fit_fill_fixed() {
     let make = |width: Sizing, height: Sizing| {
-        let stack = Stack::vertical()
-            .spacing(10.0)
-            .padding(0.0)
-            .content_width(width)
-            .content_height(height);
+        let stack = Stack::vertical().spacing(10.0).padding(0.0).content_width(width).content_height(height);
         let (a, b) = (fixed(40.0, 20.0), fixed(60.0, 10.0));
         stack.add(&a);
         stack.add(&b);
@@ -154,11 +145,8 @@ fn stack_content_sizing_fit_fill_fixed() {
 #[test]
 fn stack_own_size_and_fill_children() {
     // A 150px-wide, full-height stack; its children fill its width.
-    let stack = Stack::vertical()
-        .padding(5.0)
-        .width(Sizing::Fixed(150.0))
-        .height(Sizing::Fill)
-        .content_width(Sizing::Fill);
+    let stack =
+        Stack::vertical().padding(5.0).width(Sizing::Fixed(150.0)).height(Sizing::Fill).content_width(Sizing::Fill);
     let child = fixed(40.0, 20.0);
     stack.add(&child);
     let Some(size) = lay_out(&stack, 600.0, 400.0) else {
@@ -180,24 +168,17 @@ fn dragging_a_dock_handle_resizes_the_docked_child() {
     };
 
     // The handle is the 8px gap right after the 100px-wide child.
-    assert_eq!(
-        dock.cursor_at(Point::new(104.0, 20.0)),
-        Some(Cursor::ResizeColumn)
-    );
+    assert_eq!(dock.cursor_at(Point::new(104.0, 20.0)), Some(Cursor::ResizeColumn));
     assert_eq!(dock.cursor_at(Point::new(50.0, 20.0)), None);
 
-    let mut drag = dock
-        .drag_start(Point::new(104.0, 20.0))
-        .expect("handle under pointer");
+    let mut drag = dock.drag_start(Point::new(104.0, 20.0)).expect("handle under pointer");
     drag(Point::new(164.0, 20.0)); // 60px to the right
     lay_out(&dock, 400.0, 300.0);
     assert_eq!(size_of(&left).0, 160.0);
     assert_eq!(at(&fill).0, 168.0); // fill starts after the child and the gap
 
     // Can't be dragged below the minimum size.
-    let mut drag = dock
-        .drag_start(Point::new(164.0, 20.0))
-        .expect("handle moved too");
+    let mut drag = dock.drag_start(Point::new(164.0, 20.0)).expect("handle moved too");
     drag(Point::new(0.0, 20.0));
     lay_out(&dock, 400.0, 300.0);
     assert_eq!(size_of(&left).0, 40.0);
@@ -293,10 +274,7 @@ fn stack_aligns_children_across() {
     assert_eq!(at(&a), (0.0, 0.0));
     assert_eq!(at(&b), (10.0, 10.0));
 
-    let column = Stack::vertical()
-        .width(Sizing::Fixed(100.0))
-        .padding(5.0)
-        .content_align(Align::End);
+    let column = Stack::vertical().width(Sizing::Fixed(100.0)).padding(5.0).content_align(Align::End);
     let c = fixed(30.0, 10.0);
     column.add(&c);
     lay_out(&column, 500.0, 500.0);
@@ -305,11 +283,7 @@ fn stack_aligns_children_across() {
 
 #[test]
 fn stack_aligns_children_along() {
-    let row = Stack::horizontal()
-        .width(Sizing::Fill)
-        .spacing(10.0)
-        .padding(5.0)
-        .main_align(Align::End);
+    let row = Stack::horizontal().width(Sizing::Fill).spacing(10.0).padding(5.0).main_align(Align::End);
     let (a, b) = (fixed(20.0, 10.0), fixed(30.0, 10.0));
     row.add(&a);
     row.add(&b);
@@ -399,10 +373,7 @@ fn dock_min_size_holds_against_dragging_and_fractions() {
 #[test]
 fn stack_justify_spreads_children() {
     let make = |justify: Justify| {
-        let row = Stack::horizontal()
-            .width(Sizing::Fixed(200.0))
-            .spacing(0.0)
-            .justify(justify);
+        let row = Stack::horizontal().width(Sizing::Fixed(200.0)).spacing(0.0).justify(justify);
         let (a, b) = (fixed(20.0, 10.0), fixed(20.0, 10.0));
         row.add(&a);
         row.add(&b);

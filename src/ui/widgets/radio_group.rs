@@ -2,15 +2,15 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use crate::ui::animation::FrameClock;
+use super::button::{stroke_rounded_rect, DISABLED_OPACITY};
+use super::checkbox::{description_font, faded, DESCRIPTION_GAP};
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::animation::FrameClock;
 use crate::ui::animation::{ease_out, request_frame};
 use crate::ui::theme;
 use crate::ui::widget::{Action, Constraints, Input, Key, Widget, WidgetBase};
-use super::button::{stroke_rounded_rect, DISABLED_OPACITY};
-use super::checkbox::{description_font, faded, DESCRIPTION_GAP};
 use crate::ui::widgets::Axis;
 
 /// Diameter of an option's circle.
@@ -197,9 +197,7 @@ impl RadioGroup {
     /// and wrapping. `None` if every option is disabled.
     fn step(&self, from: usize, step: isize) -> Option<usize> {
         let len = self.len() as isize;
-        (1..=len)
-            .map(|k| (from as isize + step * k).rem_euclid(len) as usize)
-            .find(|&i| self.is_option_enabled(i))
+        (1..=len).map(|k| (from as isize + step * k).rem_euclid(len) as usize).find(|&i| self.is_option_enabled(i))
     }
 
     /// The first (or last) enabled option.
@@ -642,9 +640,7 @@ mod tests {
         let Ok(text) = Text::load_default() else { return };
         let loose = Constraints::loose(Size::new(1000.0, 1000.0));
         let plain = RadioGroup::vertical(["Free", "Pro"]).layout(&text, Point::ZERO, loose);
-        let rich = RadioGroup::vertical(["Free", "Pro"])
-            .descriptions(["", "Unlimited projects for teams"])
-            .cards(true);
+        let rich = RadioGroup::vertical(["Free", "Pro"]).descriptions(["", "Unlimited projects for teams"]).cards(true);
         let size = rich.layout(&text, Point::ZERO, loose);
         assert!(size.h > plain.h && size.w > plain.w);
         // Cards in a column share its width.

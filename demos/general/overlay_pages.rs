@@ -7,32 +7,17 @@ use limitless_ui::prelude::*;
 
 use super::Variant;
 
-pub const TOOLTIPS: &[Variant] = &[
-    ("Basics", super::tooltips),
-    ("Placement", tooltip_placement),
-    ("Options", tooltip_options),
-];
+pub const TOOLTIPS: &[Variant] =
+    &[("Basics", super::tooltips), ("Placement", tooltip_placement), ("Options", tooltip_options)];
 
-pub const MENUS: &[Variant] = &[
-    ("Basics", super::menus),
-    ("Check & Radio", menu_checks),
-    ("Menu Bar", menu_bar),
-    ("Long Menu", menu_long),
-];
+pub const MENUS: &[Variant] =
+    &[("Basics", super::menus), ("Check & Radio", menu_checks), ("Menu Bar", menu_bar), ("Long Menu", menu_long)];
 
-pub const DIALOGS: &[Variant] = &[
-    ("Basics", super::dialogs),
-    ("Kinds", dialog_kinds),
-    ("Prompt", dialog_prompt),
-    ("Options", dialog_options),
-];
+pub const DIALOGS: &[Variant] =
+    &[("Basics", super::dialogs), ("Kinds", dialog_kinds), ("Prompt", dialog_prompt), ("Options", dialog_options)];
 
-pub const TOASTS: &[Variant] = &[
-    ("Basics", super::toasts),
-    ("Actions", toast_actions),
-    ("Progress", toast_progress),
-    ("Stack", toast_stack),
-];
+pub const TOASTS: &[Variant] =
+    &[("Basics", super::toasts), ("Actions", toast_actions), ("Progress", toast_progress), ("Stack", toast_stack)];
 
 pub const POPOVERS: &[Variant] = &[("Placement", popover_placement), ("Form", popover_form)];
 
@@ -328,10 +313,33 @@ fn menu_long(panel: &Panel) -> &'static str {
     let picked = Label::new("");
     let fonts = Menu::new().max_height(240.0).min_width(200.0);
     for name in [
-        "Arial", "Baskerville", "Calibri", "Cambria", "Candara", "Consolas", "Courier", "DejaVu Sans",
-        "Fira Code", "Futura", "Garamond", "Georgia", "Helvetica", "Inter", "JetBrains Mono", "Lato",
-        "Menlo", "Merriweather", "Noto Sans", "Open Sans", "Palatino", "Roboto", "Segoe UI", "Tahoma",
-        "Times", "Ubuntu", "Verdana",
+        "Arial",
+        "Baskerville",
+        "Calibri",
+        "Cambria",
+        "Candara",
+        "Consolas",
+        "Courier",
+        "DejaVu Sans",
+        "Fira Code",
+        "Futura",
+        "Garamond",
+        "Georgia",
+        "Helvetica",
+        "Inter",
+        "JetBrains Mono",
+        "Lato",
+        "Menlo",
+        "Merriweather",
+        "Noto Sans",
+        "Open Sans",
+        "Palatino",
+        "Roboto",
+        "Segoe UI",
+        "Tahoma",
+        "Times",
+        "Ubuntu",
+        "Verdana",
     ] {
         let p = picked.clone();
         fonts.add_item(MenuItem::new(name).on_click(move || p.set_text(name)));
@@ -372,9 +380,7 @@ fn dialog_kinds(panel: &Panel) -> &'static str {
     success.on_click(|b| Dialog::success("Exported", "Saved report.pdf to Documents.").show(&b.window()));
     row.add(&success);
     let warning = Button::new("Warning");
-    warning.on_click(|b| {
-        Dialog::warning("Low disk space", "Only 2 GB left on the system drive.").show(&b.window())
-    });
+    warning.on_click(|b| Dialog::warning("Low disk space", "Only 2 GB left on the system drive.").show(&b.window()));
     row.add(&warning);
     let error = Button::new("Error");
     error.on_click(|b| {
@@ -832,12 +838,9 @@ panel.add_at(&list, 16.0, 16.0);"#
 
 fn popover_placement(panel: &Panel) -> &'static str {
     let row = Stack::horizontal().spacing(12.0);
-    for (name, placement) in [
-        ("Top", Placement::Top),
-        ("Bottom", Placement::Bottom),
-        ("Left", Placement::Left),
-        ("Right", Placement::Right),
-    ] {
+    for (name, placement) in
+        [("Top", Placement::Top), ("Bottom", Placement::Bottom), ("Left", Placement::Left), ("Right", Placement::Right)]
+    {
         let body = Stack::vertical().spacing(6.0);
         body.add(&Label::new(format!("Opened on the {}", name.to_lowercase())));
         body.add(&Badge::new("Popover").kind(BadgeKind::Accent));

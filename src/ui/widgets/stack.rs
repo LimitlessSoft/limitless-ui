@@ -324,11 +324,7 @@ impl Widget for Stack {
         let own = Size::new(offered(width, max.w), offered(height, max.h));
         let inner = Size::new((own.w - 2.0 * p).max(0.0), (own.h - 2.0 * p).max(0.0));
         let (inner_main, inner_cross) = split(axis, inner);
-        let (main_sizing, cross_sizing) = split_sizing(
-            axis,
-            self.0.content_width.get(),
-            self.0.content_height.get(),
-        );
+        let (main_sizing, cross_sizing) = split_sizing(axis, self.0.content_width.get(), self.0.content_height.get());
         let kids = self.ordered();
 
         // Fill along the stack: every child gets an equal share.
@@ -394,21 +390,15 @@ impl Widget for Stack {
         }
 
         let content = join(axis, main + 2.0 * p, cross + 2.0 * p);
-        let size = constraints.constrain(Size::new(
-            own_size(width, content.w, max.w),
-            own_size(height, content.h, max.h),
-        ));
+        let size =
+            constraints.constrain(Size::new(own_size(width, content.w, max.w), own_size(height, content.h, max.h)));
         self.0.base.set_rect(Rect::new(origin, size));
 
         // Now that the stack's size is known, move children that do not
         // span it across. Laying out again is the only way to move a
         // container's own children along with it.
         let align = self.0.content_align.get();
-        let justify = self
-            .0
-            .justify
-            .get()
-            .unwrap_or_else(|| self.0.main_align.get().into());
+        let justify = self.0.justify.get().unwrap_or_else(|| self.0.main_align.get().into());
         if align != Align::Start || justify != Justify::Start {
             let (size_main, size_cross) = split(axis, size);
             let room = (size_cross - 2.0 * p).max(0.0);
@@ -447,11 +437,7 @@ impl Widget for Stack {
 impl Stack {
     /// A 1px line across the stack in the middle of each gap.
     fn paint_dividers(&self, canvas: &mut Canvas) {
-        let color = self
-            .0
-            .divider_color
-            .get()
-            .unwrap_or_else(|| theme::current().border);
+        let color = self.0.divider_color.get().unwrap_or_else(|| theme::current().border);
         let (r, p) = (self.rect(), self.0.padding.get());
         let kids = self.ordered();
         for pair in kids.windows(2) {

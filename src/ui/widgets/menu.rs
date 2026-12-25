@@ -454,12 +454,7 @@ impl Menu {
 
     /// Whether the check or radio item at `index` is on.
     pub fn is_checked(&self, index: usize) -> bool {
-        self.0
-            .entries
-            .borrow()
-            .get(index)
-            .and_then(Entry::item)
-            .is_some_and(MenuItem::is_checked)
+        self.0.entries.borrow().get(index).and_then(Entry::item).is_some_and(MenuItem::is_checked)
     }
 
     /// The text of the item that is on in radio `group`, if any.
@@ -487,11 +482,7 @@ impl Menu {
     /// The widget keeps the menu alive.
     pub fn attach(&self, widget: &dyn Widget) {
         let menu = self.clone();
-        widget
-            .base()
-            .set_context(Some(Rc::new(move |window: &Window, at: Point| {
-                menu.open_at(window, at)
-            })));
+        widget.base().set_context(Some(Rc::new(move |window: &Window, at: Point| menu.open_at(window, at))));
     }
 
     /// Stop opening a menu when `widget` is right-clicked.
@@ -845,11 +836,7 @@ impl Widget for Menu {
         self.0.small_height.set(text.line_height(small));
         let entries = self.0.entries.borrow();
         let items = || entries.iter().filter_map(Entry::item);
-        let icon_col = if items().any(|i| i.icon.is_some() || i.checkable()) {
-            ICON_SIZE + ICON_GAP
-        } else {
-            0.0
-        };
+        let icon_col = if items().any(|i| i.icon.is_some() || i.checkable()) { ICON_SIZE + ICON_GAP } else { 0.0 };
         let text_w = items()
             .map(|i| {
                 let d = i.description.as_ref().map_or(0.0, |d| text.measure(d, small).w);
@@ -860,16 +847,10 @@ impl Widget for Menu {
                 _ => None,
             }))
             .fold(0.0, f32::max);
-        let shortcut_w = items()
-            .filter_map(|i| i.shortcut.as_ref())
-            .map(|s| text.measure(s, font).w)
-            .fold(0.0, f32::max);
+        let shortcut_w =
+            items().filter_map(|i| i.shortcut.as_ref()).map(|s| text.measure(s, font).w).fold(0.0, f32::max);
         let shortcut_col = if shortcut_w > 0.0 { SHORTCUT_GAP + shortcut_w } else { 0.0 };
-        let arrow_col = if items().any(|i| i.submenu.is_some()) {
-            SHORTCUT_GAP.min(16.0) + ARROW
-        } else {
-            0.0
-        };
+        let arrow_col = if items().any(|i| i.submenu.is_some()) { SHORTCUT_GAP.min(16.0) + ARROW } else { 0.0 };
         let area = Rect::new(origin, constraints.max);
         let w = (2.0 * PAD + 2.0 * ITEM_PAD_X + icon_col + text_w + shortcut_col + arrow_col)
             .max(self.0.min_width.get())
@@ -914,10 +895,7 @@ impl Widget for Menu {
 
         let entries = self.0.entries.borrow();
         let rows = self.0.rows.borrow();
-        let has_icons = entries
-            .iter()
-            .filter_map(Entry::item)
-            .any(|i| i.icon.is_some() || i.checkable());
+        let has_icons = entries.iter().filter_map(Entry::item).any(|i| i.icon.is_some() || i.checkable());
         let text_h = self.0.text_height.get();
         let small = t.font_size * SMALL_SCALE;
         canvas.with_clip(rect.inset(1.0), |canvas| {
@@ -950,16 +928,11 @@ impl Widget for Menu {
                     (true, false) => t.text,
                 };
                 let mut x = row.x + ITEM_PAD_X;
-                let text_y = if item.description.is_some() {
-                    row.y + ITEM_PAD_Y
-                } else {
-                    row.y + (row.h - text_h) / 2.0
-                };
+                let text_y =
+                    if item.description.is_some() { row.y + ITEM_PAD_Y } else { row.y + (row.h - text_h) / 2.0 };
                 if has_icons {
-                    let area = Rect::new(
-                        Point::new(x, text_y + (text_h - ICON_SIZE) / 2.0),
-                        Size::new(ICON_SIZE, ICON_SIZE),
-                    );
+                    let area =
+                        Rect::new(Point::new(x, text_y + (text_h - ICON_SIZE) / 2.0), Size::new(ICON_SIZE, ICON_SIZE));
                     match (&item.check, item.icon) {
                         (Check::Box(true), _) => icons::draw(canvas, Icon::Check, area, color),
                         (Check::Radio(_, true), _) => {
@@ -982,10 +955,8 @@ impl Widget for Menu {
                 }
                 let mut right = row.x + row.w - ITEM_PAD_X;
                 if item.submenu.is_some() {
-                    let area = Rect::new(
-                        Point::new(right - ARROW, text_y + (text_h - ARROW) / 2.0),
-                        Size::new(ARROW, ARROW),
-                    );
+                    let area =
+                        Rect::new(Point::new(right - ARROW, text_y + (text_h - ARROW) / 2.0), Size::new(ARROW, ARROW));
                     icons::draw(canvas, Icon::ChevronRight, area, t.text_dim);
                     right -= ARROW + ITEM_PAD_X;
                 }
@@ -1000,10 +971,8 @@ impl Widget for Menu {
                 let track = rect.h - 2.0 * PAD;
                 let thumb = (track * rect.h / (rect.h + max)).max(16.0);
                 let y = rect.y + PAD + (track - thumb) * self.0.scroll.get() / max;
-                let bar = Rect::new(
-                    Point::new(rect.x + rect.w - PAD / 2.0 - SCROLL_BAR, y),
-                    Size::new(SCROLL_BAR, thumb),
-                );
+                let bar =
+                    Rect::new(Point::new(rect.x + rect.w - PAD / 2.0 - SCROLL_BAR, y), Size::new(SCROLL_BAR, thumb));
                 canvas.fill_rounded_rect(bar, SCROLL_BAR / 2.0, t.text_dim);
             }
         });
@@ -1035,8 +1004,7 @@ impl Widget for Menu {
         self.cancel_hover();
         let highlighted = self.0.highlighted.get();
         let has_sub = |i: Option<usize>| {
-            i.and_then(|i| self.0.entries.borrow().get(i)?.item().map(|i| i.submenu.is_some()))
-                .unwrap_or(false)
+            i.and_then(|i| self.0.entries.borrow().get(i)?.item().map(|i| i.submenu.is_some())).unwrap_or(false)
         };
         let moved = |i: Option<usize>| {
             self.0.highlighted.set(i);
@@ -1101,21 +1069,13 @@ fn place(placement: MenuPlace, size: Size, area: Rect) -> Point {
         }
         MenuPlace::Below(r) => {
             let below = r.y + r.h + MARGIN;
-            let y = if below + size.h > bottom && r.y - top > bottom - below {
-                r.y - MARGIN - size.h
-            } else {
-                below
-            };
+            let y = if below + size.h > bottom && r.y - top > bottom - below { r.y - MARGIN - size.h } else { below };
             (r.x, y)
         }
         MenuPlace::Beside(row) => {
             // Line the submenu's first item up with the parent's row.
             let after = row.x + row.w + PAD;
-            let x = if after + size.w > right {
-                row.x - PAD - size.w
-            } else {
-                after
-            };
+            let x = if after + size.w > right { row.x - PAD - size.w } else { after };
             (x, row.y - PAD)
         }
     };
@@ -1144,10 +1104,12 @@ fn place(placement: MenuPlace, size: Size, area: Rect) -> Point {
 #[derive(Clone)]
 pub struct MenuBar(Rc<BarInner>);
 
+/// A menu of the bar: its title (without `&`), its mnemonic and the menu.
+type BarMenu = (String, Option<(usize, char)>, Menu);
+
 struct BarInner {
     base: WidgetBase,
-    /// Each title (without `&`), its mnemonic and its menu.
-    menus: RefCell<Vec<(String, Option<(usize, char)>, Menu)>>,
+    menus: RefCell<Vec<BarMenu>>,
     /// Each title's rect, from the last layout.
     titles: RefCell<Vec<Rect>>,
     /// The title picked with the keyboard while the bar has focus.
@@ -1257,10 +1219,7 @@ impl Widget for MenuBar {
         let t = theme::current();
         let rect = self.rect();
         canvas.fill_rect(rect, t.surface);
-        canvas.fill_rect(
-            Rect::new(Point::new(rect.x, rect.y + rect.h - 1.0), Size::new(rect.w, 1.0)),
-            t.border,
-        );
+        canvas.fill_rect(Rect::new(Point::new(rect.x, rect.y + rect.h - 1.0), Size::new(rect.w, 1.0)), t.border);
         let open = self.open_index();
         let hovered = input.mouse.and_then(|p| self.title_at(p));
         // While a menu is open, pointing at another title opens its menu.
@@ -1313,12 +1272,7 @@ impl Widget for MenuBar {
                 let Some(c) = s.chars().next().and_then(|c| c.to_lowercase().next()) else {
                     return false;
                 };
-                let found = self
-                    .0
-                    .menus
-                    .borrow()
-                    .iter()
-                    .position(|(_, m, _)| m.map(|(_, k)| k) == Some(c));
+                let found = self.0.menus.borrow().iter().position(|(_, m, _)| m.map(|(_, k)| k) == Some(c));
                 match found {
                     Some(i) => self.open(i, true),
                     None => return false,
@@ -1502,9 +1456,7 @@ mod tests {
         let window = Window::new("test");
         let (picked, pick) = counter();
         let sub = Menu::new().item(MenuItem::new("Deep").on_click(pick));
-        let menu = Menu::new()
-            .item(MenuItem::new("Top"))
-            .item(MenuItem::new("More").submenu(sub.clone()));
+        let menu = Menu::new().item(MenuItem::new("Top")).item(MenuItem::new("More").submenu(sub.clone()));
         menu.open_at(&window, Point::ZERO);
         menu.key(&Key::End);
         menu.key(&Key::Right);
@@ -1542,22 +1494,15 @@ mod tests {
             crate::ui::window::PressTarget::Layer(..)
         ));
         assert!(!sub.is_open() && menu.is_open());
-        assert!(matches!(
-            window.press_target(Point::new(700.0, 500.0)),
-            crate::ui::window::PressTarget::Blocked
-        ));
+        assert!(matches!(window.press_target(Point::new(700.0, 500.0)), crate::ui::window::PressTarget::Blocked));
         assert!(!menu.is_open());
     }
 
     #[test]
     fn submenus_open_after_a_hover_delay_and_survive_aiming() {
-        
         let Ok(text) = Text::load_default() else { return };
         let window = Window::new("test");
-        let sub = Menu::new()
-            .item(MenuItem::new("x"))
-            .item(MenuItem::new("y"))
-            .item(MenuItem::new("z"));
+        let sub = Menu::new().item(MenuItem::new("x")).item(MenuItem::new("y")).item(MenuItem::new("z"));
         let menu = Menu::new()
             .item(MenuItem::new("A"))
             .item(MenuItem::new("More").submenu(sub.clone()))
@@ -1629,9 +1574,7 @@ mod tests {
         let menu = Menu::new().item(MenuItem::new("Hello"));
         menu.attach(&target);
         window.begin_layout();
-        window
-            .content()
-            .layout(&text, Point::ZERO, Constraints::tight(Size::new(400.0, 300.0)));
+        window.content().layout(&text, Point::ZERO, Constraints::tight(Size::new(400.0, 300.0)));
         let r = target.rect();
         let at = Point::new(r.x + 2.0, r.y + 2.0);
         let open = window.context_at(at).expect("menu attached");

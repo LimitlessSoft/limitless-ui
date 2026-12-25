@@ -262,7 +262,10 @@ mod tests {
                     assert!(r.x >= -0.1 && r.x + r.w <= w + 0.1 && r.y >= -0.1 && r.y + r.h <= h + 0.1, "{r:?}");
                     assert!((r.h - around.h - sizes[i].h * zoom).abs() < 0.1, "all drawn at the same size");
                     let apart = |o: &Rect| {
-                        r.x + r.w <= o.x + 0.1 || o.x + o.w <= r.x + 0.1 || r.y + r.h <= o.y + 0.1 || o.y + o.h <= r.y + 0.1
+                        r.x + r.w <= o.x + 0.1
+                            || o.x + o.w <= r.x + 0.1
+                            || r.y + r.h <= o.y + 0.1
+                            || o.y + o.h <= r.y + 0.1
                     };
                     assert!(places.iter().enumerate().all(|(j, o)| i == j || apart(o)));
                 }

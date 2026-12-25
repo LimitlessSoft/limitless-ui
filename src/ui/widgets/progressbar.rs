@@ -2,11 +2,11 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use crate::ui::animation::FrameClock;
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::{Canvas, Paint};
 use crate::render::text::Text;
+use crate::ui::animation::FrameClock;
 use crate::ui::animation::{ease_out, request_frame};
 use crate::ui::theme;
 use crate::ui::widget::{Constraints, Input, Widget, WidgetBase};
@@ -478,11 +478,7 @@ impl Widget for ProgressBar {
             }
         }
         self.0.label_room.set(room);
-        let natural = if vertical {
-            Size::new(thick, len + room)
-        } else {
-            Size::new(len + room, thick)
-        };
+        let natural = if vertical { Size::new(thick, len + room) } else { Size::new(len + room, thick) };
         let size = constraints.constrain(natural);
         self.0.base.set_rect(Rect::new(origin, size));
         size
@@ -572,7 +568,6 @@ impl Widget for ProgressBar {
         }
     }
 }
-
 
 #[cfg(test)]
 mod tests {

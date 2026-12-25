@@ -24,11 +24,7 @@ pub fn buffer(w: usize, h: usize) -> Vec<u32> {
 
 /// Lay `root` out in a `w` x `h` area at 0,0.
 pub fn lay_out(root: &dyn Widget, text: &Text, w: usize, h: usize) -> Size {
-    root.layout(
-        text,
-        Point::ZERO,
-        Constraints::loose(Size::new(w as f32, h as f32)),
-    )
+    root.layout(text, Point::ZERO, Constraints::loose(Size::new(w as f32, h as f32)))
 }
 
 /// Lay `root` out and paint it into `buf` (`w` x `h`, scale 1).

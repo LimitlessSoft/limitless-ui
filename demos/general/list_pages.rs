@@ -27,9 +27,19 @@ pub const TREE_PAGES: &[Variant] = &[
 fn lists_basic(panel: &Panel) -> &'static str {
     let row = Stack::horizontal();
     let items = (1..=1000).map(|i| format!("Item {i}"));
-    row.add(&ListView::new(items).selection_mode(SelectionMode::Multiple).width(Sizing::Fixed(160.0)).height(Sizing::Fixed(240.0)));
+    row.add(
+        &ListView::new(items)
+            .selection_mode(SelectionMode::Multiple)
+            .width(Sizing::Fixed(160.0))
+            .height(Sizing::Fixed(240.0)),
+    );
     let tree = TreeView::new().width(Sizing::Fixed(180.0)).height(Sizing::Fixed(240.0));
-    tree.add(TreeItem::new("src").expanded(true).child(TreeItem::new("ui").children(["widget.rs", "theme.rs"])).child("lib.rs"));
+    tree.add(
+        TreeItem::new("src")
+            .expanded(true)
+            .child(TreeItem::new("ui").children(["widget.rs", "theme.rs"]))
+            .child("lib.rs"),
+    );
     row.add(&tree);
     panel.add_at(&row, 16.0, 16.0);
 
@@ -349,7 +359,11 @@ fn tree_files(panel: &Panel) -> &'static str {
                     .child(
                         folder("ui")
                             .expanded(true)
-                            .child(folder("widgets").children([file("listview.rs"), file("treeview.rs"), file("rows.rs")]))
+                            .child(folder("widgets").children([
+                                file("listview.rs"),
+                                file("treeview.rs"),
+                                file("rows.rs"),
+                            ]))
                             .children([file("widget.rs"), file("theme.rs")]),
                     )
                     .child(file("lib.rs").trailing("2 KB")),
@@ -421,7 +435,11 @@ fn tree_checkboxes(panel: &Panel) -> &'static str {
                 TreeItem::new("Parmesan"),
                 TreeItem::new("Gorgonzola"),
             ]))
-            .child(TreeItem::new("Vegetables").expanded(true).checked(true).children(["Mushrooms", "Peppers", "Olives"]))
+            .child(TreeItem::new("Vegetables").expanded(true).checked(true).children([
+                "Mushrooms",
+                "Peppers",
+                "Olives",
+            ]))
             .child(TreeItem::new("Meat").children(["Ham", "Salami"])),
     );
     let show = |tree: &TreeView, summary: &Label| {

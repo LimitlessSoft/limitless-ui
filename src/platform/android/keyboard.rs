@@ -147,10 +147,8 @@ impl Keyboard {
             self.hide(false);
             return true;
         };
-        let same = self
-            .field
-            .as_ref()
-            .is_some_and(|(w, kind)| std::ptr::eq(w.base(), widget.base()) && *kind == input.kind);
+        let same =
+            self.field.as_ref().is_some_and(|(w, kind)| std::ptr::eq(w.base(), widget.base()) && *kind == input.kind);
         if same && !tapped && self.session.in_step(&input) {
             return false;
         }

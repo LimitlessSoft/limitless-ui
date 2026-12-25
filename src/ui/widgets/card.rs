@@ -297,10 +297,9 @@ impl Widget for Card {
         if let Some(f) = &footer {
             let fy = origin.y + size.h - p - footer_h;
             f.layout(text, Point::new(x, fy), body_room(inner_w));
-            self.0.footer_line.set(Some(Rect::new(
-                Point::new(origin.x, (fy - gap - 1.0).round()),
-                Size::new(size.w, 1.0),
-            )));
+            self.0
+                .footer_line
+                .set(Some(Rect::new(Point::new(origin.x, (fy - gap - 1.0).round()), Size::new(size.w, 1.0))));
         }
         self.0.base.set_rect(Rect::new(origin, size));
         size
@@ -455,20 +454,13 @@ impl Widget for GroupBox {
             let s = c.layout(text, at, Constraints::loose(inner));
             content = Size::new(content.w.max(s.w), content.h.max(s.h));
         });
-        let natural = Size::new(
-            (content.w + 2.0 * p).max(title_w + 2.0 * (NOTCH_INSET + NOTCH_PAD)),
-            content.h + title_h + p,
-        );
-        let size = constraints.constrain(Size::new(
-            own_size(width, natural.w, max.w),
-            own_size(height, natural.h, max.h),
-        ));
+        let natural =
+            Size::new((content.w + 2.0 * p).max(title_w + 2.0 * (NOTCH_INSET + NOTCH_PAD)), content.h + title_h + p);
+        let size =
+            constraints.constrain(Size::new(own_size(width, natural.w, max.w), own_size(height, natural.h, max.h)));
         self.0.base.set_rect(Rect::new(origin, size));
         let top = origin.y + (title_h / 2.0).round();
-        self.0.frame.set(Rect::new(
-            Point::new(origin.x, top),
-            Size::new(size.w, (size.h - (top - origin.y)).max(0.0)),
-        ));
+        self.0.frame.set(Rect::new(Point::new(origin.x, top), Size::new(size.w, (size.h - (top - origin.y)).max(0.0))));
         size
     }
 

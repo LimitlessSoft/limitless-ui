@@ -87,8 +87,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --examples --benches
 
-  # Not required yet: the code isn't rustfmt-clean and has clippy errors.
-  # Move these into `needs` of `ci-ok` once fixed.
+  # Not required: a new Rust release can add lints that fail unchanged code.
+  # To require them, add them to `needs` of `ci-ok` and drop `continue-on-error`.
   fmt:
     name: Format (advisory)
     runs-on: limitless-public

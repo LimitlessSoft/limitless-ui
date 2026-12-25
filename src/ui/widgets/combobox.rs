@@ -6,8 +6,8 @@ use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
-use crate::ui::icons::{self, Icon};
 use crate::ui::finger;
+use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
 use crate::ui::widget::{Action, Constraints, Cursor, Input, Key, TextInput, Widget, WidgetBase};
 use crate::ui::widgets::{Axis, IconPosition};
@@ -300,10 +300,7 @@ impl ComboBox {
         let icon = index.and_then(|i| self.item_icon(i));
         let (_, icon_at, text_at) = self.item_layout(canvas.text(), label, icon);
         if let Some(icon) = icon {
-            let area = Rect::new(
-                Point::new(at.x + icon_at.x, at.y + icon_at.y),
-                Size::new(ICON_SIZE, ICON_SIZE),
-            );
+            let area = Rect::new(Point::new(at.x + icon_at.x, at.y + icon_at.y), Size::new(ICON_SIZE, ICON_SIZE));
             icons::draw(canvas, icon, area, color);
         }
         if !label.is_empty() {
@@ -406,8 +403,7 @@ impl ComboBox {
 
     /// Whether the drop-down list is showing.
     pub fn is_open(&self) -> bool {
-        self.find_window()
-            .is_some_and(|w| w.is_popup(self.0.list.base()))
+        self.find_window().is_some_and(|w| w.is_popup(self.0.list.base()))
     }
 
     pub fn open(&self) {
@@ -420,15 +416,9 @@ impl ComboBox {
         self.0.query.borrow_mut().clear();
         let list = &self.0.list;
         list.refresh();
-        let current = if self.0.multi.get() {
-            self.0.checked.borrow().first().copied()
-        } else {
-            self.0.selected.get()
-        };
+        let current = if self.0.multi.get() { self.0.checked.borrow().first().copied() } else { self.0.selected.get() };
         let rows = list.0.rows.borrow().clone();
-        let at = current
-            .and_then(|i| rows.iter().position(|r| *r == Row::Item(i)))
-            .or_else(|| list.first_pickable());
+        let at = current.and_then(|i| rows.iter().position(|r| *r == Row::Item(i))).or_else(|| list.first_pickable());
         list.0.highlighted.set(at.unwrap_or(0));
         list.0.reveal.set(true);
         window.open_popup(list);
@@ -553,10 +543,7 @@ impl ComboBox {
     /// The clear button, left of the chevron.
     fn clear_rect(&self) -> Rect {
         let r = self.rect();
-        Rect::new(
-            Point::new(r.x + r.w - PAD_X - ARROW - CLEAR_W, r.y),
-            Size::new(CLEAR_W, r.h),
-        )
+        Rect::new(Point::new(r.x + r.w - PAD_X - ARROW - CLEAR_W, r.y), Size::new(CLEAR_W, r.h))
     }
 
     fn clear_shown(&self) -> bool {
@@ -633,11 +620,8 @@ impl ComboBox {
             let line = canvas.text().line_height(font);
             let y = rect.y + (rect.h - line) / 2.0;
             canvas.with_clip(text_area, |canvas| {
-                let (shown, color) = if query.is_empty() {
-                    ("Search...".to_string(), t.text_dim)
-                } else {
-                    (query.clone(), t.text)
-                };
+                let (shown, color) =
+                    if query.is_empty() { ("Search...".to_string(), t.text_dim) } else { (query.clone(), t.text) };
                 canvas.draw_text(&shown, Point::new(text_area.x, y), font, color);
                 let caret_x = if query.is_empty() { 0.0 } else { canvas.text().measure(&query, font).w };
                 let caret = Rect::new(Point::new(text_area.x + caret_x, y), Size::new(1.5, line));

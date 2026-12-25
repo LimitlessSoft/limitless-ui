@@ -174,7 +174,8 @@ fn controls(window: &Window, board: &Board) -> Stack {
     let (width, height) = (side(), side());
     let back = Button::new("Back");
     let keyboard = Switch::new("On-screen keyboard").on(true);
-    let hint = Label::new("The mouse is your finger: drag to swipe, hold for a menu. Esc is Back.").muted(true).wrap(true);
+    let hint =
+        Label::new("The mouse is your finger: drag to swipe, hold for a menu. Esc is Back.").muted(true).wrap(true);
 
     // A button half the column wide.
     let half = |text: &str| Button::new(text).min_width(96.0);

@@ -3,12 +3,12 @@ use std::f32::consts::TAU;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use crate::ui::animation::FrameClock;
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::{Arc, Canvas};
 use crate::render::text::Text;
 use crate::ui::animation::request_frame;
+use crate::ui::animation::FrameClock;
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
 use crate::ui::widget::{Action, Align, Constraints, Input, Key, Widget, WidgetBase};
@@ -54,29 +54,15 @@ impl IconPosition {
         match self {
             IconPosition::Left | IconPosition::Right => {
                 let size = Size::new(icon.w + gap + text.w, icon.h.max(text.h));
-                let (icon_x, text_x) = if self == IconPosition::Left {
-                    (0.0, icon.w + gap)
-                } else {
-                    (text.w + gap, 0.0)
-                };
-                (
-                    size,
-                    Point::new(icon_x, center(size.h, icon.h)),
-                    Point::new(text_x, center(size.h, text.h)),
-                )
+                let (icon_x, text_x) =
+                    if self == IconPosition::Left { (0.0, icon.w + gap) } else { (text.w + gap, 0.0) };
+                (size, Point::new(icon_x, center(size.h, icon.h)), Point::new(text_x, center(size.h, text.h)))
             }
             IconPosition::Top | IconPosition::Bottom => {
                 let size = Size::new(icon.w.max(text.w), icon.h + gap + text.h);
-                let (icon_y, text_y) = if self == IconPosition::Top {
-                    (0.0, icon.h + gap)
-                } else {
-                    (text.h + gap, 0.0)
-                };
-                (
-                    size,
-                    Point::new(center(size.w, icon.w), icon_y),
-                    Point::new(center(size.w, text.w), text_y),
-                )
+                let (icon_y, text_y) =
+                    if self == IconPosition::Top { (0.0, icon.h + gap) } else { (text.h + gap, 0.0) };
+                (size, Point::new(center(size.w, icon.w), icon_y), Point::new(center(size.w, text.w), text_y))
             }
         }
     }
@@ -175,9 +161,7 @@ impl ButtonVariant {
             ButtonVariant::Default => plain(pick(t.button, t.button_hover, t.button_pressed), t.on_button),
             ButtonVariant::Primary => plain(pick(t.accent, t.accent_hover, t.accent_pressed), t.on_accent),
             ButtonVariant::Secondary => plain(pick(t.border, t.hover, t.button_pressed), t.text),
-            ButtonVariant::Danger => {
-                plain(pick(DANGER, DANGER_HOVER, DANGER_PRESSED), Color::rgb(0xFFFFFF))
-            }
+            ButtonVariant::Danger => plain(pick(DANGER, DANGER_HOVER, DANGER_PRESSED), Color::rgb(0xFFFFFF)),
             ButtonVariant::Outline => Look {
                 bg: pick(CLEAR, t.border, t.hover),
                 fg: t.text,
@@ -185,12 +169,9 @@ impl ButtonVariant {
                 underline: false,
             },
             ButtonVariant::Ghost => plain(pick(CLEAR, t.border, t.hover), t.text),
-            ButtonVariant::Link => Look {
-                bg: CLEAR,
-                fg: pick(t.accent, t.accent_hover, t.accent_pressed),
-                edge: None,
-                underline: hover,
-            },
+            ButtonVariant::Link => {
+                Look { bg: CLEAR, fg: pick(t.accent, t.accent_hover, t.accent_pressed), edge: None, underline: hover }
+            }
         }
     }
 }
@@ -640,10 +621,7 @@ impl Widget for Button {
         let pad_x = self.pad_x();
         let height = if self.is_icon_only() { content.h.max(text_size.h) } else { content.h };
         let width = if self.is_icon_only() { height } else { content.w };
-        let natural = Size::new(
-            (width + 2.0 * pad_x).max(self.0.min_width.get()),
-            height + 2.0 * pad_y,
-        );
+        let natural = Size::new((width + 2.0 * pad_x).max(self.0.min_width.get()), height + 2.0 * pad_y);
         let size = constraints.constrain(natural);
         self.0.base.set_rect(Rect::new(origin, size));
         size

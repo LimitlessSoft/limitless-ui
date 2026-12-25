@@ -3,17 +3,17 @@ use limitless_ui::prelude::*;
 mod apps_pages;
 mod buttons_pages;
 mod chart_pages;
-mod overlay_pages;
 mod display_pages;
 mod gpu_audit;
+mod overlay_pages;
 use display_pages::portrait;
-mod layout_pages;
 mod dates_pages;
+mod layout_pages;
 mod list_pages;
-mod tabs_pages;
-mod range_pages;
 mod power_pages;
+mod range_pages;
 mod table_pages;
+mod tabs_pages;
 mod text_pages;
 use chart_pages::CHART_PAGES;
 use power_pages::*;
@@ -40,9 +40,7 @@ pub fn start(open: Option<&str>) -> Result<(), Box<dyn std::error::Error>> {
 /// Build the demo's main window with all its content, showing the
 /// example called `open` (any case), if any.
 pub fn main_window(open: Option<&str>) -> Window {
-    let window = Window::new("limitless-ui")
-        .decorations(Decorations::Custom(TitleBar::new()))
-        .icon(app_icon());
+    let window = Window::new("limitless-ui").decorations(Decorations::Custom(TitleBar::new())).icon(app_icon());
     let layout = DockPanel::new();
 
     // Right: tabs docked on top, the example's code docked at the bottom,
@@ -56,13 +54,10 @@ pub fn main_window(open: Option<&str>) -> Window {
     let appearance = Flow::new();
     let window_options = Flow::new();
     // Theme picker: dark is built in, the others come from their own packages.
-    let themes: Vec<(&str, fn() -> Theme)> = [
-        ("Dark", Theme::dark as fn() -> Theme),
-        ("Light", limitless_theme_light::theme),
-    ]
-    .into_iter()
-    .chain(limitless_themes::ALL.iter().copied())
-    .collect();
+    let themes: Vec<NamedTheme> = [("Dark", Theme::dark as fn() -> Theme), ("Light", limitless_theme_light::theme)]
+        .into_iter()
+        .chain(limitless_themes::ALL.iter().copied())
+        .collect();
     let theme = ComboBox::new(themes.iter().map(|(name, _)| *name)).selected(0);
     theme.on_change(move |combo| {
         if let Some(i) = combo.selected_index() {
@@ -128,8 +123,7 @@ pub fn main_window(open: Option<&str>) -> Window {
     // while the custom title bar is off (they do nothing then).
     let apply_chrome: std::rc::Rc<dyn Fn()> = {
         let window = window.clone();
-        let (custom, centered, border, buttons) =
-            (custom.clone(), centered.clone(), border.clone(), buttons.clone());
+        let (custom, centered, border, buttons) = (custom.clone(), centered.clone(), border.clone(), buttons.clone());
         std::rc::Rc::new(move || {
             let on = custom.is_on();
             for option in [&centered, &border, &buttons] {
@@ -139,10 +133,8 @@ pub fn main_window(open: Option<&str>) -> Window {
                 window.set_decorations(Decorations::System);
                 return;
             }
-            let mut bar = TitleBar::new()
-                .center_title(centered.is_on())
-                .minimize(buttons.is_on())
-                .maximize(buttons.is_on());
+            let mut bar =
+                TitleBar::new().center_title(centered.is_on()).minimize(buttons.is_on()).maximize(buttons.is_on());
             if !border.is_on() {
                 bar = bar.no_border();
             }
@@ -249,14 +241,10 @@ pub fn main_window(open: Option<&str>) -> Window {
 
     // Bottom bar (docked first, so it spans the full width): UI scale,
     // at its right end.
-    let bottom = Stack::horizontal()
-        .width(Sizing::Fill)
-        .content_align(Align::Center)
-        .main_align(Align::End);
+    let bottom = Stack::horizontal().width(Sizing::Fill).content_align(Align::Center).main_align(Align::End);
     const SCALES: [f32; 11] = [0.5, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
     let current = SCALES.iter().position(|&s| s == scale::scale()).unwrap_or(3);
-    let zoom = ComboBox::new(SCALES.map(|s| format!("{}%", (s * 100.0).round())))
-        .selected(current);
+    let zoom = ComboBox::new(SCALES.map(|s| format!("{}%", (s * 100.0).round()))).selected(current);
     zoom.on_change(|combo| {
         if let Some(i) = combo.selected_index() {
             set_scale(SCALES[i]);
@@ -320,10 +308,7 @@ const HISTORY: usize = 60;
 /// Read from /proc, so Linux only; elsewhere the charts stay empty.
 fn resources() -> Stack {
     // Spans the inspector (it scrolls vertically); every child spans its width.
-    let list = Stack::vertical()
-        .width(Sizing::Fill)
-        .content_width(Sizing::Fill)
-        .padding(12.0);
+    let list = Stack::vertical().width(Sizing::Fill).content_width(Sizing::Fill).padding(12.0);
     list.add(&Label::new("Resources"));
     list.add(&Separator::horizontal());
     let chart = || Chart::new().height(Sizing::Fixed(120.0));
@@ -486,6 +471,9 @@ fn examples() -> Vec<(&'static str, Icon, Vec<Example>)> {
     ]
 }
 
+/// A theme for the picker: its name and what makes it.
+type NamedTheme = (&'static str, fn() -> Theme);
+
 /// One example in the menu: its name, icon and variants.
 type Example = (&'static str, Icon, &'static [Variant]);
 
@@ -594,9 +582,7 @@ fn example_button(
 // ---- examples: each adds its widgets to `panel` and returns its own code ----
 
 fn tab_panel(panel: &Panel) -> &'static str {
-    let tabs = TabPanel::new()
-        .width(Sizing::Fixed(320.0))
-        .height(Sizing::Fixed(160.0));
+    let tabs = TabPanel::new().width(Sizing::Fixed(320.0)).height(Sizing::Fixed(160.0));
     tabs.add_tab("General", &Label::new("General settings go here."));
     tabs.add_tab("Advanced", &Button::new("Reset everything"));
     tabs.add_tab("About", &Label::new("limitless-ui"));
@@ -696,10 +682,7 @@ panel.add_at(&accordion, 16.0, 16.0);"#
 fn accordion_collapsible(panel: &Panel) -> &'static str {
     // The hamburger button collapses it to a strip; collapsed, a section
     // opens in a popup and a button is clicked directly.
-    let accordion = Accordion::new()
-        .collapsible(true)
-        .width(Sizing::Fixed(200.0))
-        .height(Sizing::Fixed(240.0));
+    let accordion = Accordion::new().collapsible(true).width(Sizing::Fixed(200.0)).height(Sizing::Fixed(240.0));
     accordion.add_section("Files", &Label::new("main.rs"));
     accordion.add_section("Search", &Label::new("Nothing found."));
     accordion.add_button(&Button::new("Settings").with_icon(Icon::Info));
@@ -909,15 +892,15 @@ fn dialogs(panel: &Panel) -> &'static str {
     let open = Button::new("Delete file...");
     let s = status.clone();
     open.on_click(move |b| {
-        let dialog = Dialog::new("Delete file?")
-            .text("This cannot be undone.")
-            .buttons(["Cancel", "Delete"])
-            .default_button(0);
+        let dialog =
+            Dialog::new("Delete file?").text("This cannot be undone.").buttons(["Cancel", "Delete"]).default_button(0);
         let s = s.clone();
-        dialog.on_result(move |_, r| s.set_text(match r {
-            Some(1) => "Deleted",
-            _ => "Kept",
-        }));
+        dialog.on_result(move |_, r| {
+            s.set_text(match r {
+                Some(1) => "Deleted",
+                _ => "Kept",
+            })
+        });
         dialog.show(&b.window());
     });
     row.add(&open);
@@ -955,10 +938,9 @@ fn toasts(panel: &Panel) -> &'static str {
         ToastPosition::BottomCenter,
         ToastPosition::BottomRight,
     ];
-    let position = ComboBox::new([
-        "Top left", "Top center", "Top right", "Bottom left", "Bottom center", "Bottom right",
-    ])
-    .selected(5);
+    let position =
+        ComboBox::new(["Top left", "Top center", "Top right", "Bottom left", "Bottom center", "Bottom right"])
+            .selected(5);
     let scale = Slider::new(0.5, 2.0).step(0.25).value(1.0);
     let row = Stack::horizontal();
     for (name, kind) in [
@@ -971,11 +953,7 @@ fn toasts(panel: &Panel) -> &'static str {
         let (position, scale) = (position.clone(), scale.clone());
         button.on_click(move |b| {
             let at = positions[position.selected_index().unwrap_or(5)];
-            Toast::new(format!("{name} toast"))
-                .kind(kind)
-                .position(at)
-                .scale(scale.get() as f32)
-                .show(&b.window());
+            Toast::new(format!("{name} toast")).kind(kind).position(at).scale(scale.get() as f32).show(&b.window());
         });
         row.add(&button);
     }
@@ -1071,9 +1049,7 @@ panel.add_at(&list, 16.0, 16.0);"#
 
 fn calendar_bounds(panel: &Panel) -> &'static str {
     // Only the next 60 days can be picked; weeks start on Sunday.
-    let calendar = Calendar::new()
-        .first_weekday(Weekday::Sunday)
-        .bounds(Date::today(), Date::today().add_days(60));
+    let calendar = Calendar::new().first_weekday(Weekday::Sunday).bounds(Date::today(), Date::today().add_days(60));
     panel.add_at(&calendar, 16.0, 16.0);
 
     r#"// Only the next 60 days can be picked; weeks start on Sunday.
@@ -1199,7 +1175,12 @@ const TABLES: &[Variant] = &[
 
 fn table_basic(panel: &Panel) -> &'static str {
     let table = Table::new(["Name", "Kind", "Size"])
-        .rows([["main.rs", "Rust", "12"], ["lib.rs", "Rust", "3"], ["README.md", "Markdown", "8"], ["Cargo.toml", "TOML", "1"]])
+        .rows([
+            ["main.rs", "Rust", "12"],
+            ["lib.rs", "Rust", "3"],
+            ["README.md", "Markdown", "8"],
+            ["Cargo.toml", "TOML", "1"],
+        ])
         .column_width(0, 140.0)
         .width(Sizing::Fixed(340.0))
         .height(Sizing::Fixed(200.0));
@@ -1423,10 +1404,8 @@ fn table_look(panel: &Panel) -> &'static str {
         .width(Sizing::Fixed(340.0))
         .height(Sizing::Fixed(260.0));
     table.pin_row(0, true); // stays on top while scrolling
-    let empty = Table::new(["Nothing"])
-        .empty_text("No rows yet")
-        .width(Sizing::Fixed(200.0))
-        .height(Sizing::Fixed(100.0));
+    let empty =
+        Table::new(["Nothing"]).empty_text("No rows yet").width(Sizing::Fixed(200.0)).height(Sizing::Fixed(100.0));
     let row = Stack::horizontal();
     row.add(&table);
     row.add(&empty);
@@ -1461,11 +1440,7 @@ fn table_cells(panel: &Panel) -> &'static str {
     let list = Stack::vertical();
     let status = Label::new("Select some cells, then Ctrl+C");
     let table = Table::new(["Task", "Done", "Progress", "Icon"])
-        .rows([
-            ["Design", "true", "100", "check"],
-            ["Build", "false", "60", "code"],
-            ["Test", "false", "15", "info"],
-        ])
+        .rows([["Design", "true", "100", "check"], ["Build", "false", "60", "code"], ["Test", "false", "15", "info"]])
         .selection_unit(SelectionUnit::Cell)
         .editable(true)
         .column_kind(1, CellKind::Check)
@@ -1652,9 +1627,7 @@ panel.add_at(&list, 16.0, 16.0);"#
 fn table_live(panel: &Panel) -> &'static str {
     // Rows added later are sorted into place if the table is sorted.
     let list = Stack::vertical();
-    let table = Table::new(["Event", "Value"])
-        .width(Sizing::Fixed(300.0))
-        .height(Sizing::Fixed(220.0));
+    let table = Table::new(["Event", "Value"]).width(Sizing::Fixed(300.0)).height(Sizing::Fixed(220.0));
     let buttons = Stack::horizontal();
     let add = Button::new("Add row");
     let t = table.clone();
@@ -1729,10 +1702,8 @@ fn custom_title_bar(panel: &Panel) -> &'static str {
     let open = Button::new("Open window");
     open.on_click(|_| {
         let bar = TitleBar::new().center_title(true).minimize(false).maximize(false);
-        let window = Window::new("Custom title bar")
-            .size(320.0, 200.0)
-            .decorations(Decorations::Custom(bar))
-            .resizable(false);
+        let window =
+            Window::new("Custom title bar").size(320.0, 200.0).decorations(Decorations::Custom(bar)).resizable(false);
         window.add_at(&Label::new("Drawn by limitless-ui, not the OS."), 16.0, 16.0);
         show(window);
     });
@@ -1751,10 +1722,7 @@ open.on_click(|_| {
 panel.add_at(&open, 16.0, 16.0);"#
 }
 
-const POWER_WINDOWS: &[Variant] = &[
-    ("Accordion menu", power_window_accordion),
-    ("Modular", power_window_modular),
-];
+const POWER_WINDOWS: &[Variant] = &[("Accordion menu", power_window_accordion), ("Modular", power_window_modular)];
 
 fn power_window_accordion(panel: &Panel) -> &'static str {
     let open = Button::new("Open window");
@@ -1865,9 +1833,7 @@ panel.add_at(&Label::new("Right and bottom buttons (and Files) toggle tool panel
 fn no_decorations(panel: &Panel) -> &'static str {
     let open = Button::new("Open window");
     open.on_click(|_| {
-        let window = Window::new("Popup")
-            .size(240.0, 120.0)
-            .decorations(Decorations::None);
+        let window = Window::new("Popup").size(240.0, 120.0).decorations(Decorations::None);
         let list = Stack::vertical().spacing(8.0).padding(16.0);
         list.add(&Label::new("No title bar, no border."));
         let close = Button::new("Close");

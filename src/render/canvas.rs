@@ -46,13 +46,26 @@ pub enum Paint {
     Solid(Color),
     /// Colors blend along the line from `from` to `to` (logical); before
     /// `from` and after `to` the end colors continue.
-    Linear { from: Point, to: Point, stops: Stops },
+    Linear {
+        from: Point,
+        to: Point,
+        stops: Stops,
+    },
     /// A checkerboard of `cell`-sized squares, `a` at `origin`.
-    Checker { origin: Point, cell: f32, a: Color, b: Color },
+    Checker {
+        origin: Point,
+        cell: f32,
+        a: Color,
+        b: Color,
+    },
     /// Diagonal stripes (top-left to bottom-right): every `period` logical
     /// pixels along x, the first half is `color`, the rest left clear.
     /// `offset` slides them along.
-    Stripes { period: f32, offset: f32, color: Color },
+    Stripes {
+        period: f32,
+        offset: f32,
+        color: Color,
+    },
 }
 
 /// Up to `Stops::MAX` gradient colors at positions 0..=1, in order.
@@ -76,11 +89,8 @@ impl Stops {
     /// `n` colors spread evenly from 0 to 1.
     pub fn even(colors: &[Color]) -> Self {
         let n = colors.len();
-        let stops: Vec<(f32, Color)> = colors
-            .iter()
-            .enumerate()
-            .map(|(i, &c)| (if n > 1 { i as f32 / (n - 1) as f32 } else { 0.0 }, c))
-            .collect();
+        let stops: Vec<(f32, Color)> =
+            colors.iter().enumerate().map(|(i, &c)| (if n > 1 { i as f32 / (n - 1) as f32 } else { 0.0 }, c)).collect();
         Self::new(&stops)
     }
 
@@ -125,7 +135,11 @@ impl Paint {
             Paint::Checker { origin, cell, a, b } => {
                 let cell = cell.max(1e-3);
                 let i = ((p.x - origin.x) / cell).floor() as i64 + ((p.y - origin.y) / cell).floor() as i64;
-                if i.rem_euclid(2) == 0 { a } else { b }
+                if i.rem_euclid(2) == 0 {
+                    a
+                } else {
+                    b
+                }
             }
             Paint::Stripes { period, offset, color } => {
                 let period = period.max(1e-3);
@@ -148,12 +162,8 @@ impl Paint {
                     (t.to_bits(), pack(*c)).hash(h);
                 }
             }
-            Paint::Checker { origin, cell, a, b } => {
-                (2u8, bits(origin), cell.to_bits(), pack(a), pack(b)).hash(h)
-            }
-            Paint::Stripes { period, offset, color } => {
-                (3u8, period.to_bits(), offset.to_bits(), pack(color)).hash(h)
-            }
+            Paint::Checker { origin, cell, a, b } => (2u8, bits(origin), cell.to_bits(), pack(a), pack(b)).hash(h),
+            Paint::Stripes { period, offset, color } => (3u8, period.to_bits(), offset.to_bits(), pack(color)).hash(h),
         }
     }
 }
@@ -292,7 +302,15 @@ impl<'a> Canvas<'a> {
 
     /// A canvas over just the pixels `x0..x0 + w`, `y0..y0 + h` of a bigger
     /// picture; `buf` holds only those (`w * h`).
-    pub(crate) fn region(buf: &'a mut [u32], x0: usize, y0: usize, w: usize, h: usize, scale: f32, text: &'a Text) -> Self {
+    pub(crate) fn region(
+        buf: &'a mut [u32],
+        x0: usize,
+        y0: usize,
+        w: usize,
+        h: usize,
+        scale: f32,
+        text: &'a Text,
+    ) -> Self {
         assert_eq!(buf.len(), w * h);
         Self {
             buf,
@@ -583,12 +601,7 @@ impl<'a> Canvas<'a> {
 
     /// Fill `bx` (physical) with `paint`, each pixel weighted by
     /// `coverage(cx, cy)` at its center (physical).
-    fn fill_coverage(
-        &mut self,
-        bx: (usize, usize, usize, usize),
-        paint: &Paint,
-        coverage: impl Fn(f32, f32) -> f32,
-    ) {
+    fn fill_coverage(&mut self, bx: (usize, usize, usize, usize), paint: &Paint, coverage: impl Fn(f32, f32) -> f32) {
         let (x0, y0, x1, y1) = bx;
         let s = self.scale;
         let solid = match paint {
@@ -914,7 +927,8 @@ impl<'a> Canvas<'a> {
                 let (x1, y1) = p.get(1).map_or((0.0, 0.0), |q| (q.x * s, q.y * s));
                 [p[0].x * s, p[0].y * s, x1, y1]
             });
-            let at = if corners.len() <= POLYGON_MAX { self.list.as_mut().and_then(|l| l.push_data(rows)) } else { None };
+            let at =
+                if corners.len() <= POLYGON_MAX { self.list.as_mut().and_then(|l| l.push_data(rows)) } else { None };
             if let Some(at) = at {
                 let (x0, y0) = ((area.x * s).floor(), (area.y * s).floor());
                 let (x1, y1) = (((area.x + area.w) * s).ceil(), ((area.y + area.h) * s).ceil());
@@ -956,7 +970,7 @@ impl<'a> Canvas<'a> {
                     }
                 }
                 xs.sort_by(f32::total_cmp);
-                for pair in xs.chunks_exact(2) {
+                for pair in xs.as_chunks::<2>().0 {
                     for (px, hit) in (x0..x1).zip(hits.iter_mut()) {
                         for sx in 0..N {
                             let x = px as f32 + (sx as f32 + 0.5) / N as f32;
@@ -1108,7 +1122,8 @@ impl<'a> Canvas<'a> {
             _ => None,
         };
         let (in_x0, in_x1) = ((x0 + rad).ceil() as usize, (x1 - rad).floor().max(0.0) as usize);
-        let (full_x0, full_x1) = ((x0.ceil().max(0.0) as usize).max(in_x0).max(px0), in_x1.min(x1.floor().max(0.0) as usize).min(px1));
+        let (full_x0, full_x1) =
+            ((x0.ceil().max(0.0) as usize).max(in_x0).max(px0), in_x1.min(x1.floor().max(0.0) as usize).min(px1));
         for py in py0..py1 {
             let cy = py as f32 + 0.5;
             let cov_y = (cy - y0 + 0.5).min(y1 - cy + 0.5).clamp(0.0, 1.0);
@@ -1121,7 +1136,8 @@ impl<'a> Canvas<'a> {
             };
             let row = self.row(py);
             // The run of this row where coverage is exactly 1.
-            let (run0, run1) = if cov_y >= 1.0 && qy <= 0.0 && full_x0 < full_x1 { (full_x0, full_x1) } else { (px1, px1) };
+            let (run0, run1) =
+                if cov_y >= 1.0 && qy <= 0.0 && full_x0 < full_x1 { (full_x0, full_x1) } else { (px1, px1) };
             if let (Some(p), true) = (opaque, run0 < run1) {
                 self.buf[row + run0 - self.ox..row + run1 - self.ox].fill(p);
             }
@@ -1220,7 +1236,8 @@ impl<'a> Canvas<'a> {
                 }
                 let cx = px as f32 + 0.5;
                 let outer = (0.5 - sdf_rrect(cx, cy, o, rad)).clamp(0.0, 1.0);
-                let inner = if i.0 < i.2 && i.1 < i.3 { (0.5 + sdf_rrect(cx, cy, i, irad)).clamp(0.0, 1.0) } else { 1.0 };
+                let inner =
+                    if i.0 < i.2 && i.1 < i.3 { (0.5 + sdf_rrect(cx, cy, i, irad)).clamp(0.0, 1.0) } else { 1.0 };
                 let cov = outer.min(inner);
                 if cov > 0.0 {
                     let c = solid.unwrap_or_else(|| paint.at(Point::new(cx / s, cy / s), s));
@@ -1335,7 +1352,12 @@ impl<'a> Canvas<'a> {
             Some(m) => {
                 let x0 = dest.x.max(m.x);
                 let y0 = dest.y.max(m.y);
-                Rect { x: x0, y: y0, w: ((dest.x + dest.w).min(m.x + m.w) - x0).max(0.0), h: ((dest.y + dest.h).min(m.y + m.h) - y0).max(0.0) }
+                Rect {
+                    x: x0,
+                    y: y0,
+                    w: ((dest.x + dest.w).min(m.x + m.w) - x0).max(0.0),
+                    h: ((dest.y + dest.h).min(m.y + m.h) - y0).max(0.0),
+                }
             }
             None => dest,
         };
@@ -1367,7 +1389,9 @@ impl<'a> Canvas<'a> {
                 // Premultiplied, as the shader expects.
                 let rgba = image
                     .pixels()
-                    .chunks_exact(4)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
                     .flat_map(|p| {
                         let a = p[3] as u32;
                         let pm = |c: u8| ((c as u32 * a + 127) / 255) as u8;
@@ -1628,7 +1652,8 @@ mod tests {
         let native = recorded(&mut list, draw);
         assert_eq!(native, [(kind::RECT, true), (kind::STROKE, true), (kind::AREA, true), (kind::POLYGON, false)]);
         // A polygon with too many corners is a mask.
-        let many: Vec<Point> = (0..=POLYGON_MAX).map(|i| Point::new(5.0 + (i % 40) as f32, 5.0 + (i / 40) as f32)).collect();
+        let many: Vec<Point> =
+            (0..=POLYGON_MAX).map(|i| Point::new(5.0 + (i % 40) as f32, 5.0 + (i / 40) as f32)).collect();
         assert_eq!(recorded(&mut list, |c| c.fill_polygon(&many, Color::rgb(0xFF0000))), [(kind::MASK, false)]);
         // A full table: everything is a mask.
         let full = |c: &mut Canvas| {

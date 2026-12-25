@@ -114,12 +114,7 @@ impl View {
 
     /// What part of the window (title bar, edge, content) `at` is over.
     fn hit(&self, host: &dyn Host, at: Point) -> Hit {
-        host.decorations(&self.window).hit(
-            at,
-            host.logical_size(),
-            host.is_maximized(),
-            self.window.is_resizable(),
-        )
+        host.decorations(&self.window).hit(at, host.logical_size(), host.is_maximized(), self.window.is_resizable())
     }
 
     fn set_cursor(&mut self, host: &dyn Host, cursor: CursorIcon) {
@@ -146,8 +141,7 @@ impl View {
                 Hit::Caption | Hit::Button(_) => CursorIcon::Default,
             };
             self.set_cursor(host, cursor);
-            self.window
-                .pointer_moved((hit == Hit::Content).then_some(at));
+            self.window.pointer_moved((hit == Hit::Content).then_some(at));
         }
         host.request_redraw();
     }
@@ -204,9 +198,7 @@ impl View {
             }
             Hit::Caption => {
                 let now = Instant::now();
-                let double = self
-                    .last_caption_click
-                    .is_some_and(|t| now.duration_since(t) < DOUBLE_CLICK);
+                let double = self.last_caption_click.is_some_and(|t| now.duration_since(t) < DOUBLE_CLICK);
                 if double && self.window.is_resizable() {
                     self.last_caption_click = None;
                     host.toggle_maximized();
@@ -337,8 +329,7 @@ impl View {
             }
         }
         let mut actions: Vec<Action> = Vec::new();
-        if let (Some(press), Some(release)) = (self.input.pressed_at.take(), self.input.mouse)
-        {
+        if let (Some(press), Some(release)) = (self.input.pressed_at.take(), self.input.mouse) {
             match self.press_layer.take() {
                 Some(layer) => layer.click(press, release, &mut actions),
                 None => self.window.content().click(press, release, &mut actions),
@@ -693,10 +684,7 @@ impl Insets {
     fn inside(&self, area: Rect, scale: f32) -> Rect {
         let (l, t) = (self.left / scale, self.top / scale);
         let (r, b) = (self.right / scale, self.bottom / scale);
-        Rect::new(
-            Point::new(area.x + l, area.y + t),
-            Size::new((area.w - l - r).max(0.0), (area.h - t - b).max(0.0)),
-        )
+        Rect::new(Point::new(area.x + l, area.y + t), Size::new((area.w - l - r).max(0.0), (area.h - t - b).max(0.0)))
     }
 
     /// These, with the keyboard covering the bottom edge too.

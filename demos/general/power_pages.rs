@@ -75,9 +75,7 @@ impl Workspace {
 fn dashboard_page() -> Box<dyn Widget> {
     let page = DockPanel::new().padding(0.0);
     page.add_docked(
-        &Alert::new("All 206 tests passed in 0.27s.")
-            .kind(AlertKind::Success)
-            .title("Build #412"),
+        &Alert::new("All 206 tests passed in 0.27s.").kind(AlertKind::Success).title("Build #412"),
         Dock::Top,
     );
     let stats = Flow::new();
@@ -108,9 +106,10 @@ fn file_tree() -> TreeView {
         TreeItem::new("limitless-ui")
             .expanded(true)
             .child(
-                TreeItem::new("src").expanded(true).child(
-                    TreeItem::new("ui").children(["window.rs", "theme.rs", "power_window.rs"]),
-                ).child("lib.rs"),
+                TreeItem::new("src")
+                    .expanded(true)
+                    .child(TreeItem::new("ui").children(["window.rs", "theme.rs", "power_window.rs"]))
+                    .child("lib.rs"),
             )
             .child(TreeItem::new("demos").child("general"))
             .children(["Cargo.toml", "README.md"]),

@@ -16,9 +16,7 @@ pub(super) const SWATCH: f32 = 10.0;
 pub(super) const LINE_WIDTH: f32 = 2.0;
 
 /// Series colors, in order, for series without their own color.
-pub(super) const PALETTE: [u32; 8] = [
-    0x4F7DF3, 0xF2A33A, 0x3FB68B, 0xE0457B, 0x9B6BF2, 0x2BB3C0, 0xD4C04A, 0x8A93A6,
-];
+pub(super) const PALETTE: [u32; 8] = [0x4F7DF3, 0xF2A33A, 0x3FB68B, 0xE0457B, 0x9B6BF2, 0x2BB3C0, 0xD4C04A, 0x8A93A6];
 
 /// The `i`-th palette color (wrapping around).
 pub(super) fn palette(i: usize) -> Color {
@@ -30,10 +28,7 @@ pub(super) type Format = Rc<dyn Fn(f32) -> String>;
 
 /// `color` with its alpha multiplied by `a` (0..=1).
 pub(super) fn fade(color: Color, a: f32) -> Color {
-    Color {
-        a: (color.a as f32 * a.clamp(0.0, 1.0)).round() as u8,
-        ..color
-    }
+    Color { a: (color.a as f32 * a.clamp(0.0, 1.0)).round() as u8, ..color }
 }
 
 /// The color `t` (0..=1) of the way from `a` to `b`.
@@ -46,7 +41,11 @@ pub(super) fn mix(a: Color, b: Color, t: f32) -> Color {
 /// White or near-black, whichever reads better on `background`.
 pub(super) fn text_on(background: Color) -> Color {
     let l = 0.299 * background.r as f32 + 0.587 * background.g as f32 + 0.114 * background.b as f32;
-    if l > 150.0 { Color::rgb(0x1A1C22) } else { Color::rgb(0xFFFFFF) }
+    if l > 150.0 {
+        Color::rgb(0x1A1C22)
+    } else {
+        Color::rgb(0xFFFFFF)
+    }
 }
 
 /// Font size of axis labels, legends and hover boxes.
@@ -71,10 +70,8 @@ pub(super) fn pick_size(width: Sizing, height: Sizing, constraints: Constraints,
         Sizing::Fixed(v) => v,
         _ => natural,
     };
-    constraints.constrain(Size::new(
-        pick(width, constraints.max.w, natural.w),
-        pick(height, constraints.max.h, natural.h),
-    ))
+    constraints
+        .constrain(Size::new(pick(width, constraints.max.w, natural.w), pick(height, constraints.max.h, natural.h)))
 }
 
 /// A round step (1, 2, 2.5 or 5 times a power of ten) splitting `range`
@@ -99,11 +96,7 @@ pub(super) fn nice_step(range: f32, ticks: usize) -> f32 {
 
 /// Widen `(lo, hi)` to whole steps. Returns `(lo, hi, step)`.
 pub(super) fn nice_range(lo: f32, hi: f32, ticks: usize) -> (f32, f32, f32) {
-    let (lo, hi) = if hi - lo < 1e-6 {
-        (lo - 1.0, hi + 1.0)
-    } else {
-        (lo, hi)
-    };
+    let (lo, hi) = if hi - lo < 1e-6 { (lo - 1.0, hi + 1.0) } else { (lo, hi) };
     let step = nice_step(hi - lo, ticks);
     ((lo / step).floor() * step, (hi / step).ceil() * step, step)
 }
@@ -137,7 +130,11 @@ pub(super) fn format_value(v: f32, step: f32) -> String {
 pub(super) fn plain(v: f32) -> String {
     let s = format!("{v:.2}");
     let s = s.trim_end_matches('0').trim_end_matches('.');
-    if s == "-0" { "0".into() } else { s.into() }
+    if s == "-0" {
+        "0".into()
+    } else {
+        s.into()
+    }
 }
 
 /// The default `Format`: `plain`.
@@ -167,10 +164,7 @@ pub(super) fn smooth(points: &[Point]) -> Vec<Point> {
     if n < 3 {
         return points.to_vec();
     }
-    let d: Vec<f32> = points
-        .windows(2)
-        .map(|w| (w[1].y - w[0].y) / (w[1].x - w[0].x).max(1e-6))
-        .collect();
+    let d: Vec<f32> = points.windows(2).map(|w| (w[1].y - w[0].y) / (w[1].x - w[0].x).max(1e-6)).collect();
     let mut m = vec![0.0; n];
     m[0] = d[0];
     m[n - 1] = d[n - 2];
@@ -269,7 +263,12 @@ pub(super) fn fill_area(canvas: &mut Canvas, top: &[Point], floor: Floor, color:
     }
     // Strong near the top of the area, fading out toward its bottom.
     let (strong, weak) = (0.45, 0.04);
-    let paint = Paint::linear(Point::new(x0, y0), Point::new(x0, y0 + (y1 - y0).max(1.0)), fade(color, strong), fade(color, weak));
+    let paint = Paint::linear(
+        Point::new(x0, y0),
+        Point::new(x0, y0 + (y1 - y0).max(1.0)),
+        fade(color, strong),
+        fade(color, weak),
+    );
     canvas.fill_area(top, bottom, paint);
 }
 
@@ -506,12 +505,14 @@ impl Scale {
         if opts.log {
             let positive = |v: f32| if v.is_finite() && v > 0.0 { Some(v) } else { None };
             let (dlo, dhi) = data.unwrap_or((1.0, 10.0));
-            let lo = opts.min.and_then(positive).unwrap_or_else(|| {
-                10f32.powf(positive(dlo).unwrap_or(1.0).max(LOG_FLOOR).log10().floor())
-            });
-            let hi = opts.max.and_then(positive).unwrap_or_else(|| {
-                10f32.powf(positive(dhi).unwrap_or(10.0).max(LOG_FLOOR).log10().ceil())
-            });
+            let lo = opts
+                .min
+                .and_then(positive)
+                .unwrap_or_else(|| 10f32.powf(positive(dlo).unwrap_or(1.0).max(LOG_FLOOR).log10().floor()));
+            let hi = opts
+                .max
+                .and_then(positive)
+                .unwrap_or_else(|| 10f32.powf(positive(dhi).unwrap_or(10.0).max(LOG_FLOOR).log10().ceil()));
             let hi = if hi <= lo { lo * 10.0 } else { hi };
             return Scale { lo, hi, step: 1.0, log: true };
         }
@@ -547,7 +548,11 @@ impl Scale {
 
     /// Where bars start: zero (or the nearest end), or the bottom of a log scale.
     pub fn base(&self) -> f32 {
-        if self.log { self.lo } else { 0.0_f32.clamp(self.lo, self.hi) }
+        if self.log {
+            self.lo
+        } else {
+            0.0_f32.clamp(self.lo, self.hi)
+        }
     }
 
     /// The values that get a grid line and a label.

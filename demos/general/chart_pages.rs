@@ -27,9 +27,7 @@ pub const CHART_PAGES: &[(&str, Icon, &[Variant])] = &[
     ("Sparkline", Icon::Sparkline, SPARKLINE),
 ];
 
-const MONTHS: [&str; 12] = [
-    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-];
+const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /// Every axis chart example is this size.
 fn chart() -> Chart {
@@ -38,12 +36,8 @@ fn chart() -> Chart {
 
 // ---------------------------------------------------------------- Area
 
-const AREA: &[Variant] = &[
-    ("Basic", area_basic),
-    ("Stacked", area_stacked),
-    ("Curved", area_curved),
-    ("100% Stacked", area_percent),
-];
+const AREA: &[Variant] =
+    &[("Basic", area_basic), ("Stacked", area_stacked), ("Curved", area_curved), ("100% Stacked", area_percent)];
 
 fn area_basic(panel: &Panel) -> &'static str {
     let chart = chart()
@@ -346,7 +340,8 @@ panel.add_at(&bar, 16.0, 24.0);"#
 
 // ---------------------------------------------------------------- Donut
 
-const DONUT: &[Variant] = &[("Basic", donut_basic), ("Thin", donut_thin), ("Center Text", donut_center), ("Half", donut_half)];
+const DONUT: &[Variant] =
+    &[("Basic", donut_basic), ("Thin", donut_thin), ("Center Text", donut_center), ("Half", donut_half)];
 
 fn donut_basic(panel: &Panel) -> &'static str {
     let donut = PieChart::donut()
@@ -606,9 +601,16 @@ panel.add_at(&chart, 16.0, 16.0);"#
 fn scatter_bubbles(panel: &Panel) -> &'static str {
     // Life expectancy against income, sized by population (millions).
     let countries = [
-        (1.2, 63.0, 210.0), (4.5, 71.0, 1400.0), (12.0, 76.0, 1380.0), (9.0, 73.0, 270.0),
-        (35.0, 81.0, 67.0), (48.0, 82.0, 83.0), (63.0, 79.0, 330.0), (2.4, 66.0, 115.0),
-        (18.0, 77.0, 145.0), (40.0, 84.0, 125.0),
+        (1.2, 63.0, 210.0),
+        (4.5, 71.0, 1400.0),
+        (12.0, 76.0, 1380.0),
+        (9.0, 73.0, 270.0),
+        (35.0, 81.0, 67.0),
+        (48.0, 82.0, 83.0),
+        (63.0, 79.0, 330.0),
+        (2.4, 66.0, 115.0),
+        (18.0, 77.0, 145.0),
+        (40.0, 84.0, 125.0),
     ];
     let chart = ScatterChart::new()
         .width(Sizing::Fixed(560.0))
@@ -616,10 +618,7 @@ fn scatter_bubbles(panel: &Panel) -> &'static str {
         .x_title("Income ($k)")
         .y_title("Life expectancy")
         .legend(false)
-        .series(
-            ScatterSeries::new("Countries", countries.map(|(x, y, _)| (x, y)))
-                .sizes(countries.map(|(_, _, s)| s)),
-        );
+        .series(ScatterSeries::new("Countries", countries.map(|(x, y, _)| (x, y))).sizes(countries.map(|(_, _, s)| s)));
     panel.add_at(&chart, 16.0, 16.0);
 
     r#"// Sizes make it a bubble chart: bubble area follows the size.
@@ -639,7 +638,8 @@ panel.add_at(&chart, 16.0, 16.0);"#
 
 // ---------------------------------------------------------------- Sparkline
 
-const SPARKLINE: &[Variant] = &[("Kinds", sparkline_kinds), ("Tickers", sparkline_tickers), ("Extras", sparkline_extras)];
+const SPARKLINE: &[Variant] =
+    &[("Kinds", sparkline_kinds), ("Tickers", sparkline_tickers), ("Extras", sparkline_extras)];
 
 /// `label` in a box `width` wide, so rows line up.
 fn fixed(label: Label, width: f32) -> Stack {
@@ -648,9 +648,8 @@ fn fixed(label: Label, width: f32) -> Stack {
     cell
 }
 
-const WAVE: [f32; 20] = [
-    4.0, 6.0, 5.0, 8.0, 7.0, 9.0, 6.0, 7.0, 10.0, 12.0, 11.0, 9.0, 10.0, 13.0, 12.0, 15.0, 14.0, 13.0, 16.0, 18.0,
-];
+const WAVE: [f32; 20] =
+    [4.0, 6.0, 5.0, 8.0, 7.0, 9.0, 6.0, 7.0, 10.0, 12.0, 11.0, 9.0, 10.0, 13.0, 12.0, 15.0, 14.0, 13.0, 16.0, 18.0];
 
 fn sparkline_kinds(panel: &Panel) -> &'static str {
     let rows = Stack::vertical().spacing(12.0);
@@ -761,16 +760,11 @@ let chart = Chart::new()
 panel.add_at(&chart, 16.0, 16.0);"#
 }
 
-const REGIONS: [(&str, [f32; 4]); 3] = [
-    ("North", [42.0, 48.0, 51.0, 60.0]),
-    ("South", [30.0, 26.0, 35.0, 33.0]),
-    ("West", [18.0, 24.0, 22.0, 30.0]),
-];
+const REGIONS: [(&str, [f32; 4]); 3] =
+    [("North", [42.0, 48.0, 51.0, 60.0]), ("South", [30.0, 26.0, 35.0, 33.0]), ("West", [18.0, 24.0, 22.0, 30.0])];
 
 fn bars_modes(panel: &Panel) -> &'static str {
-    let chart = chart()
-        .animated(true)
-        .labels(["Q1", "Q2", "Q3", "Q4"]);
+    let chart = chart().animated(true).labels(["Q1", "Q2", "Q3", "Q4"]);
     for (name, values) in REGIONS {
         chart.add_series(Series::bars(name, values));
     }
@@ -890,10 +884,30 @@ panel.add_at(&chart, 16.0, 16.0);"#
 fn lines_styles(panel: &Panel) -> &'static str {
     let chart = chart()
         .labels(MONTHS)
-        .series(Series::line("Actual", [42.0, 48.0, 51.0, 47.0, 60.0, 72.0, 80.0, f32::NAN, f32::NAN, f32::NAN, f32::NAN, f32::NAN]).line_width(3.0))
-        .series(Series::line("Forecast", [f32::NAN, f32::NAN, f32::NAN, f32::NAN, f32::NAN, f32::NAN, 80.0, 84.0, 86.0, 91.0, 95.0, 99.0]).dashed(true).marker(Marker::None))
-        .series(Series::line("Price tier", [30.0, 30.0, 30.0, 35.0, 35.0, 35.0, 35.0, 40.0, 40.0, 45.0, 45.0, 45.0]).step(true).marker(Marker::Square))
-        .series(Series::line("Churn", [12.0, 14.0, 11.0, 13.0, 10.0, 9.0, 12.0, 11.0, 10.0, 8.0, 9.0, 7.0]).marker(Marker::Triangle));
+        .series(
+            Series::line(
+                "Actual",
+                [42.0, 48.0, 51.0, 47.0, 60.0, 72.0, 80.0, f32::NAN, f32::NAN, f32::NAN, f32::NAN, f32::NAN],
+            )
+            .line_width(3.0),
+        )
+        .series(
+            Series::line(
+                "Forecast",
+                [f32::NAN, f32::NAN, f32::NAN, f32::NAN, f32::NAN, f32::NAN, 80.0, 84.0, 86.0, 91.0, 95.0, 99.0],
+            )
+            .dashed(true)
+            .marker(Marker::None),
+        )
+        .series(
+            Series::line("Price tier", [30.0, 30.0, 30.0, 35.0, 35.0, 35.0, 35.0, 40.0, 40.0, 45.0, 45.0, 45.0])
+                .step(true)
+                .marker(Marker::Square),
+        )
+        .series(
+            Series::line("Churn", [12.0, 14.0, 11.0, 13.0, 10.0, 9.0, 12.0, 11.0, 10.0, 8.0, 9.0, 7.0])
+                .marker(Marker::Triangle),
+        );
     panel.add_at(&chart, 16.0, 16.0);
 
     r#"// Thick, dashed, stepped lines, and different point markers.
@@ -917,7 +931,11 @@ fn lines_dual_axis(panel: &Panel) -> &'static str {
         .y_format(|v| format!("{v:.0} mm"))
         .y2_format(|v| format!("{v:.0}°"))
         .series(Series::bars("Rain", [78.0, 62.0, 55.0, 48.0, 60.0, 72.0, 85.0, 90.0, 70.0, 66.0, 80.0, 84.0]))
-        .series(Series::line("Temperature", [1.0, 3.0, 8.0, 13.0, 18.0, 22.0, 25.0, 24.0, 19.0, 13.0, 7.0, 2.0]).right_axis(true).color(Color::rgb(0xE0457B)));
+        .series(
+            Series::line("Temperature", [1.0, 3.0, 8.0, 13.0, 18.0, 22.0, 25.0, 24.0, 19.0, 13.0, 7.0, 2.0])
+                .right_axis(true)
+                .color(Color::rgb(0xE0457B)),
+        );
     panel.add_at(&chart, 16.0, 16.0);
 
     r#"// Two value axes: rain on the left, temperature on the right.
@@ -961,13 +979,9 @@ panel.add_at(&chart, 16.0, 16.0);"#
 }
 
 fn lines_crosshair(panel: &Panel) -> &'static str {
-    let chart = chart()
-        .crosshair(true)
-        .y_ticks(3)
-        .y_format(|v| format!("${v:.0}"))
-        .curved(true)
-        .labels(MONTHS)
-        .series(Series::area("Revenue", [320.0, 380.0, 350.0, 440.0, 520.0, 490.0, 610.0, 660.0, 580.0, 700.0, 770.0, 840.0]));
+    let chart = chart().crosshair(true).y_ticks(3).y_format(|v| format!("${v:.0}")).curved(true).labels(MONTHS).series(
+        Series::area("Revenue", [320.0, 380.0, 350.0, 440.0, 520.0, 490.0, 610.0, 660.0, 580.0, 700.0, 770.0, 840.0]),
+    );
     panel.add_at(&chart, 16.0, 16.0);
 
     r#"// Guide lines through the pointer, the value under it on the axis,
@@ -986,7 +1000,8 @@ panel.add_at(&chart, 16.0, 16.0);"#
 
 fn lines_zoom(panel: &Panel) -> &'static str {
     let days: Vec<String> = (1..=120).map(|d| format!("Day {d}")).collect();
-    let load: Vec<f32> = (0..120).map(|i| 50.0 + (i as f32 * 0.21).sin() * 20.0 + (i as f32 * 1.3).cos() * 6.0).collect();
+    let load: Vec<f32> =
+        (0..120).map(|i| 50.0 + (i as f32 * 0.21).sin() * 20.0 + (i as f32 * 1.3).cos() * 6.0).collect();
     let chart = chart().zoomable(true).labels(days).series(Series::line("Load", load));
     chart.set_window(30, 30);
     let reset = Button::new("Show all");
@@ -1226,8 +1241,14 @@ fn scatter_log(panel: &Panel) -> &'static str {
         .y_title("Area (km²)")
         .x_log(true)
         .y_log(true)
-        .series(ScatterSeries::new("Cities", [(3.0e6, 890.0), (8.0e5, 220.0), (1.3e7, 2190.0), (2.1e5, 52.0), (4.5e4, 19.0)]))
-        .series(ScatterSeries::new("Countries", [(8.3e7, 357000.0), (6.0e5, 2590.0), (3.3e8, 9.8e6), (1.0e7, 92000.0)]).marker(Marker::Square));
+        .series(ScatterSeries::new(
+            "Cities",
+            [(3.0e6, 890.0), (8.0e5, 220.0), (1.3e7, 2190.0), (2.1e5, 52.0), (4.5e4, 19.0)],
+        ))
+        .series(
+            ScatterSeries::new("Countries", [(8.3e7, 357000.0), (6.0e5, 2590.0), (3.3e8, 9.8e6), (1.0e7, 92000.0)])
+                .marker(Marker::Square),
+        );
     let s = status.clone();
     chart.on_click(move |_, hit| s.set_text(format!("{} #{}: {} people, {} km²", hit.name, hit.index, hit.x, hit.y)));
     panel.add_at(&status, 16.0, 16.0);
@@ -1259,7 +1280,13 @@ fn sparkline_extras(panel: &Panel) -> &'static str {
     let items: [(&str, Sparkline); 3] = [
         ("Win/loss", Sparkline::new(results).kind(SparkKind::WinLoss).width(Sizing::Fixed(160.0))),
         ("Extremes", Sparkline::new(WAVE).show_extremes(true).reference_line(10.0).width(Sizing::Fixed(160.0))),
-        ("Profit", Sparkline::new(profit).kind(SparkKind::Bars).negative_color(Color::rgb(0xE0566B)).width(Sizing::Fixed(160.0))),
+        (
+            "Profit",
+            Sparkline::new(profit)
+                .kind(SparkKind::Bars)
+                .negative_color(Color::rgb(0xE0566B))
+                .width(Sizing::Fixed(160.0)),
+        ),
     ];
     for (name, spark) in items {
         let row = Stack::horizontal().spacing(12.0).content_align(Align::Center);
@@ -1509,7 +1536,8 @@ fn gauge_basic(panel: &Panel) -> &'static str {
     let row = Stack::horizontal().spacing(24.0);
     let cpu = Gauge::new(0.0, 100.0).value(72.0).label("CPU").format(|v| format!("{v:.0}%"));
     let disk = Gauge::new(0.0, 512.0).value(380.0).label("Disk").format(|v| format!("{v:.0} GB")).sweep(180.0);
-    let ring = Gauge::new(0.0, 10.0).value(6.5).label("Rating").sweep(360.0).thickness(0.12).color(Color::rgb(0x9B6BF2));
+    let ring =
+        Gauge::new(0.0, 10.0).value(6.5).label("Rating").sweep(360.0).thickness(0.12).color(Color::rgb(0x9B6BF2));
     row.add(&cpu);
     row.add(&disk);
     row.add(&ring);
@@ -1593,12 +1621,7 @@ const LIVE: &[Variant] = &[("Live", live)];
 /// frames per second actually drawn and the renderer drawing them.
 fn live(panel: &Panel) -> &'static str {
     const POINTS: usize = 240;
-    let chart = chart()
-        .width(Sizing::Fixed(720.0))
-        .y_min(-1.6)
-        .y_max(1.6)
-        .y_format(|v| format!("{v:.1}"))
-        .legend(true);
+    let chart = chart().width(Sizing::Fixed(720.0)).y_min(-1.6).y_max(1.6).y_format(|v| format!("{v:.1}")).legend(true);
     let fps = Label::new("FPS: …");
     // 0: every frame (smooth: one update per frame shown).
     let rates: [(&str, u64); 3] = [("Every frame", 0), ("60 updates/s", 16), ("30 updates/s", 33)];
@@ -1651,11 +1674,8 @@ fn live(panel: &Panel) -> &'static str {
             if let Some(old) = ticker.borrow_mut().take() {
                 old.stop();
             }
-            let timer = if ms == 0 {
-                every_frame(update.clone())
-            } else {
-                every(Duration::from_millis(ms), update.clone())
-            };
+            let timer =
+                if ms == 0 { every_frame(update.clone()) } else { every(Duration::from_millis(ms), update.clone()) };
             timers.borrow_mut().push(timer.clone());
             *ticker.borrow_mut() = Some(timer);
         }

@@ -2,12 +2,12 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use crate::ui::animation::FrameClock;
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
 use crate::ui::animation::request_frame;
+use crate::ui::animation::FrameClock;
 use crate::ui::theme;
 use crate::ui::widget::{Constraints, Input, Widget, WidgetBase};
 

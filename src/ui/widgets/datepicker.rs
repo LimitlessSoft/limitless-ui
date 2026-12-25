@@ -1,6 +1,8 @@
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
+use super::calendar::{run_callback, Calendar, CalendarView, Date, Locale, Weekday};
+use super::checkbox::faded;
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
@@ -8,8 +10,6 @@ use crate::render::text::Text;
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
 use crate::ui::widget::{Action, Constraints, Input, Key, Widget, WidgetBase};
-use super::checkbox::faded;
-use super::calendar::{run_callback, Calendar, CalendarView, Date, Locale, Weekday};
 
 const PAD_X: f32 = 12.0;
 const PAD_Y: f32 = 8.0;
@@ -490,8 +490,7 @@ impl DatePicker {
         }
         let format = self.0.format.borrow().clone();
         let patterns = [format.as_str(), "%Y-%m-%d", "%d.%m.%Y", "%m/%d/%Y", "%d %B %Y", "%B %d %Y", "%d.%m.%y"];
-        let date = patterns.into_iter().find_map(|pattern| Date::parse_in(text, pattern, &locale));
-        date
+        patterns.iter().find_map(|pattern| Date::parse_in(text, pattern, &locale))
     }
 
     /// Read typed text as a range: two dates joined by the `separator`,
@@ -607,11 +606,7 @@ impl DatePicker {
             return;
         };
         let calendar = self.calendar();
-        let month = calendar
-            .range()
-            .map(|(from, _)| from)
-            .or(calendar.selected_date())
-            .unwrap_or_else(Date::today);
+        let month = calendar.range().map(|(from, _)| from).or(calendar.selected_date()).unwrap_or_else(Date::today);
         calendar.set_view(CalendarView::Days);
         calendar.show_month(month.year(), month.month());
         window.open_popup(&self.0.popup);
@@ -900,10 +895,7 @@ impl Widget for Popup {
         let presets_width = if presets.is_empty() {
             0.0
         } else {
-            presets
-                .iter()
-                .map(|p| text.measure(p.label(), t.font_size).w + 2.0 * PAD_X)
-                .fold(PRESET_MIN_W, f32::max)
+            presets.iter().map(|p| text.measure(p.label(), t.font_size).w + 2.0 * PAD_X).fold(PRESET_MIN_W, f32::max)
         };
         self.0.presets_width.set(presets_width);
         let side = if presets.is_empty() { 0.0 } else { presets_width + POPUP_PAD };
@@ -916,19 +908,11 @@ impl Widget for Popup {
 
         let below = area.y + area.h - (anchor.y + anchor.h) - POPUP_PAD;
         let above = anchor.y - area.y - POPUP_PAD;
-        let y = if h <= below || below >= above {
-            anchor.y + anchor.h + POPUP_PAD
-        } else {
-            anchor.y - POPUP_PAD - h
-        };
+        let y = if h <= below || below >= above { anchor.y + anchor.h + POPUP_PAD } else { anchor.y - POPUP_PAD - h };
         let x = anchor.x.min(area.x + area.w - w).max(area.x);
         let rect = Rect::new(Point::new(x, y), Size::new(w, h));
         self.0.base.set_rect(rect);
-        calendar.layout(
-            text,
-            Point::new(x + POPUP_PAD + side, y + POPUP_PAD),
-            Constraints::tight(inner),
-        );
+        calendar.layout(text, Point::new(x + POPUP_PAD + side, y + POPUP_PAD), Constraints::tight(inner));
         Size::new(w, h)
     }
 
@@ -1015,8 +999,8 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    use crate::prelude::*;
     use super::DatePreset;
+    use crate::prelude::*;
 
     fn d(y: i32, m: u32, day: u32) -> Date {
         Date::new(y, m, day).unwrap()

@@ -18,11 +18,7 @@ pub const BUTTONS: &[Variant] = &[
 
 pub const BUTTON_GROUPS: &[Variant] = &[("Groups", button_groups), ("Split Button", split_button)];
 
-pub const SWITCHES: &[Variant] = &[
-    ("Basic", switch_basic),
-    ("Sizes", switch_sizes),
-    ("Settings", switch_settings),
-];
+pub const SWITCHES: &[Variant] = &[("Basic", switch_basic), ("Sizes", switch_sizes), ("Settings", switch_settings)];
 
 pub const CHOICES: &[Variant] = &[
     ("Basic", choices_basic),
@@ -347,10 +343,8 @@ fn button_groups(panel: &Panel) -> &'static str {
     list.add(&pager);
 
     // Icons with text, primary color for the selected segment.
-    let align = ButtonGroup::new(["Light", "Dark"])
-        .icons([Icon::Sun, Icon::Moon])
-        .variant(ButtonVariant::Ghost)
-        .selected(1);
+    let align =
+        ButtonGroup::new(["Light", "Dark"]).icons([Icon::Sun, Icon::Moon]).variant(ButtonVariant::Ghost).selected(1);
     list.add(&align);
     list.add(&ButtonGroup::new(["Off", "On"]).selected(0).enabled(false));
     panel.add_at(&list, 16.0, 16.0);
@@ -496,27 +490,16 @@ panel.add_at(&list, 16.0, 16.0);"#
 
 fn switch_settings(panel: &Panel) -> &'static str {
     // Label first, a description under it, and the track at the right edge.
-    let list = Stack::vertical()
-        .spacing(14.0)
-        .width(Sizing::Fixed(420.0))
-        .content_width(Sizing::Fill)
-        .dividers(true);
+    let list = Stack::vertical().spacing(14.0).width(Sizing::Fixed(420.0)).content_width(Sizing::Fill).dividers(true);
     let status = Label::new("Wi-Fi: on");
-    let wifi = Switch::new("Wi-Fi")
-        .label_first(true)
-        .description("Join known networks automatically")
-        .on(true);
+    let wifi = Switch::new("Wi-Fi").label_first(true).description("Join known networks automatically").on(true);
     let shown = status.clone();
     wifi.on_change(move |_, on| shown.set_text(format!("Wi-Fi: {}", if on { "on" } else { "off" })));
     list.add(&wifi);
     list.add(&Switch::new("Bluetooth").label_first(true).description("Visible to nearby devices"));
     list.add(&Switch::new("Airplane mode").label_first(true).size(ControlSize::Small));
     list.add(
-        &Switch::new("Location")
-            .label_first(true)
-            .description("Managed by your organization")
-            .on(true)
-            .enabled(false),
+        &Switch::new("Location").label_first(true).description("Managed by your organization").on(true).enabled(false),
     );
     list.add(&status);
     panel.add_at(&list, 16.0, 16.0);
@@ -587,16 +570,8 @@ fn check_states(panel: &Panel) -> &'static str {
     list.add(&CheckBox::new("Starts indeterminate").with_state(CheckState::Indeterminate));
 
     // Descriptions under the label.
-    list.add(
-        &CheckBox::new("Marketing emails")
-            .description("News about products and features"),
-    );
-    list.add(
-        &CheckBox::new("Security alerts")
-            .description("Always on for admins")
-            .checked(true)
-            .enabled(false),
-    );
+    list.add(&CheckBox::new("Marketing emails").description("News about products and features"));
+    list.add(&CheckBox::new("Security alerts").description("Always on for admins").checked(true).enabled(false));
     list.add(&CheckBox::new("Disabled").enabled(false));
     panel.add_at(&list, 16.0, 16.0);
 
@@ -707,10 +682,7 @@ fn radio_grid(panel: &Panel) -> &'static str {
     let list = Stack::vertical().spacing(20.0);
     let size = RadioGroup::vertical(["XS", "S", "M", "L", "XL", "XXL"]).columns(3).selected(2);
     list.add(&size);
-    let color = RadioGroup::vertical(["Red", "Green", "Blue", "Black"])
-        .columns(2)
-        .cards(true)
-        .selected(3);
+    let color = RadioGroup::vertical(["Red", "Green", "Blue", "Black"]).columns(2).cards(true).selected(3);
     list.add(&color);
     panel.add_at(&list, 16.0, 16.0);
 

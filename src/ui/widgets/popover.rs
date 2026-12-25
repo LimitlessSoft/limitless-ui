@@ -155,10 +155,7 @@ impl Widget for Popover {
         let title_w = title.as_ref().map_or(0.0, |t| text.measure(t, font).w);
         self.0.title_height.set(title_h);
         let content = self.0.content.borrow();
-        let room = Size::new(
-            (area.w - 2.0 * PAD - 8.0).max(0.0),
-            (area.h - 2.0 * PAD - title_h - 8.0).max(0.0),
-        );
+        let room = Size::new((area.w - 2.0 * PAD - 8.0).max(0.0), (area.h - 2.0 * PAD - title_h - 8.0).max(0.0));
         let inner = content.layout(text, origin, Constraints::loose(room));
         let size = Size::new(inner.w.max(title_w) + 2.0 * PAD, inner.h + title_h + 2.0 * PAD);
         let arrow = self.0.arrow.get();
@@ -166,11 +163,7 @@ impl Widget for Popover {
         let anchor = self.0.anchor.get();
         let (rect, side) = place_beside(anchor, size, area, self.0.placement.get(), gap);
         self.0.side.set(arrow.then(|| (side, arrow_along(rect, anchor, side))));
-        content.layout(
-            text,
-            Point::new(rect.x + PAD, rect.y + PAD + title_h),
-            Constraints::tight(inner),
-        );
+        content.layout(text, Point::new(rect.x + PAD, rect.y + PAD + title_h), Constraints::tight(inner));
         self.0.base.set_rect(rect);
         size
     }
