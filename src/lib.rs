@@ -22,7 +22,7 @@ pub use ui::icons::set_icons;
 pub use ui::power_window::{MenuKind, PowerWindow};
 pub use ui::scale::set_scale;
 pub use ui::theme::{clear_overrides, override_theme, remove_override, set_theme};
-pub use ui::window::{run, show, Window, WindowIcon};
+pub use ui::window::{run, set_app_id, show, Window, WindowIcon};
 
 pub mod prelude {
     pub use crate::base::color::Color;
@@ -45,6 +45,7 @@ pub mod prelude {
         self, clear_overrides, override_theme, remove_override, set_theme, OverrideId, Theme, WindowStyle,
     };
     pub use crate::ui::timer::{after, every, every_frame, Timer};
+    pub use crate::ui::wake::{on_wake, Waker};
     pub use crate::ui::widget::{
         Action, Align, Constraints, Cursor, DragFn, Input, Key, Sizing, TextEdit, TextInput, TextKind, Widget,
         WidgetBase,
@@ -77,5 +78,5 @@ pub mod prelude {
     pub use crate::ui::widgets::{FunnelChart, Gauge, Heatmap, ScatterHit};
     pub use crate::ui::widgets::{ProgressKind, ProgressLabel, ProgressRing, RangeSlider, Skeleton, ThumbLabel};
     pub use crate::ui::widgets::{TabPosition, TabStyle};
-    pub use crate::ui::window::{run, show, Window, WindowIcon, WindowRef};
+    pub use crate::ui::window::{run, set_app_id, show, Window, WindowIcon, WindowRef};
 }

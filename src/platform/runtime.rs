@@ -13,7 +13,9 @@ use winit::dpi::LogicalSize;
 use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key as OsKey, ModifiersState, NamedKey};
-use winit::window::{CursorIcon, ResizeDirection, Window as OsWindow, WindowId};
+use winit::monitor::MonitorHandle;
+use winit::window::{CursorIcon, ResizeDirection, UserAttentionType, Window as OsWindow, WindowId};
+use zeroize::Zeroize;
 
 use crate::base::geometry::Size;
 #[cfg(target_os = "android")]
@@ -26,7 +28,7 @@ use crate::render::text::Text;
 use crate::ui::chrome::{Decorations, Edge};
 use crate::ui::widget::Key;
 use crate::ui::window::{take_queued, Window, WindowIcon};
-use crate::ui::{scale, theme};
+use crate::ui::{scale, theme, wake};
 
 pub(crate) fn run(main: Window, backends: &[Backend]) -> Result<(), Box<dyn Error>> {
     let text = Text::load_default()?;
@@ -41,6 +43,11 @@ pub(crate) fn run(main: Window, backends: &[Backend]) -> Result<(), Box<dyn Erro
         event_loop
     };
     event_loop.set_control_flow(ControlFlow::Wait);
+    let proxy = event_loop.create_proxy();
+    // Fails only once the loop has ended, when there is nothing to wake.
+    wake::connect(Some(Box::new(move || {
+        let _ = proxy.send_event(());
+    })));
     let mut rt = Runtime {
         text,
         main: Some(main),
@@ -57,7 +64,9 @@ pub(crate) fn run(main: Window, backends: &[Backend]) -> Result<(), Box<dyn Erro
         #[cfg(target_os = "android")]
         keyboard: Keyboard::default(),
     };
-    event_loop.run_app(&mut rt)?;
+    let result = event_loop.run_app(&mut rt);
+    wake::connect(None);
+    result?;
     // The process outlives the app's window, but winit allows one event
     // loop per process: end it, so opening the app again starts afresh.
     #[cfg(target_os = "android")]
@@ -73,6 +82,10 @@ struct WinState {
     view: View,
     /// Whether the OS window currently has OS decorations.
     os_decorations: bool,
+    /// The smallest size the OS window was last given.
+    os_min_size: Option<LogicalSize<f64>>,
+    /// The OS window is marked as asking for attention.
+    asks_attention: bool,
     os: Arc<OsWindow>,
     /// Where the pictures go: the CPU path or the GPU.
     output: Output,
@@ -185,6 +198,20 @@ impl Host for OsWindow {
     }
 }
 
+/// The smallest size `window` may have on `monitor`, for the OS.
+fn os_min_size(window: &Window, monitor: impl FnOnce() -> Option<MonitorHandle>) -> Option<LogicalSize<f64>> {
+    let min = window.min_size_now()?;
+    // In the device preview, the UI scale is the previewed app's.
+    let scale = if simulator::active() { 1.0 } else { f64::from(scale::scale()) };
+    let mut size = LogicalSize::new(f64::from(min.w) * scale, f64::from(min.h) * scale);
+    // Zoomed in far, it could outgrow the screen.
+    if let Some(m) = monitor() {
+        let screen: LogicalSize<f64> = m.size().to_logical(m.scale_factor());
+        size = LogicalSize::new(size.width.min(screen.width), size.height.min(screen.height));
+    }
+    Some(size)
+}
+
 /// How much of the screen the system covers now.
 fn insets_now() -> Insets {
     #[cfg(target_os = "android")]
@@ -294,19 +321,36 @@ impl Runtime {
     fn create_window(&mut self, el: &ActiveEventLoop, window: Window) -> WindowId {
         let size = window.initial_size();
         let ui_scale = scale::scale();
-        let attrs = OsWindow::default_attributes()
+        let min_size = os_min_size(&window, || el.primary_monitor());
+        #[allow(unused_mut)]
+        let mut attrs = OsWindow::default_attributes()
             .with_title(window.title())
             .with_decorations(window.decorations_now().is_system())
             .with_resizable(window.is_resizable())
             .with_window_icon(window.icon_ref().as_ref().and_then(to_os_icon))
             .with_inner_size(LogicalSize::new((size.w * ui_scale) as f64, (size.h * ui_scale) as f64));
+        attrs.min_inner_size = min_size.map(Into::into);
+        #[cfg(target_os = "linux")]
+        if let Some(id) = crate::ui::window::app_id() {
+            // Sets it for X11 too.
+            use winit::platform::wayland::WindowAttributesExtWayland;
+            attrs = attrs.with_name(id.clone(), id);
+        }
         let os = Arc::new(el.create_window(attrs).expect("failed to create window"));
         let output = self.output_for(el, &os);
         let id = os.id();
         let os_decorations = window.decorations_now().is_system();
         self.windows.insert(
             id,
-            WinState { view: View::new(window), os_decorations, os, output, modifiers: ModifiersState::empty() },
+            WinState {
+                view: View::new(window),
+                os_decorations,
+                os_min_size: min_size,
+                asks_attention: false,
+                os,
+                output,
+                modifiers: ModifiersState::empty(),
+            },
         );
         id
     }
@@ -423,6 +467,20 @@ impl Runtime {
         }
     }
 
+    /// Do what `bring_to_front` calls asked for.
+    fn bring_to_front(&mut self) {
+        for win in self.windows.values_mut() {
+            if win.view.window.take_front_requested() && !win.os.has_focus() {
+                win.os.set_minimized(false);
+                win.os.focus_window();
+                // Where the desktop doesn't let us have the focus. If it
+                // does, `Focused` takes this back.
+                win.os.request_user_attention(Some(UserAttentionType::Critical));
+                win.asks_attention = true;
+            }
+        }
+    }
+
     fn redraw(&mut self, id: WindowId) {
         let Some(win) = self.windows.get_mut(&id) else {
             return;
@@ -480,19 +538,26 @@ impl Runtime {
         // Apply `set_decorations` / `set_resizable` calls to the OS window,
         // and theme changes to windows that follow the theme's decorations.
         let system = win.view.window.decorations_now().is_system();
+        let resizable = win.view.window.is_resizable();
+        let min_size = os_min_size(&win.view.window, || win.os.current_monitor());
+        let mut set_min_size = min_size != win.os_min_size;
         if win.view.window.take_chrome_changed() || system != win.os_decorations {
             win.os_decorations = system;
             win.os.set_decorations(system);
-            let resizable = win.view.window.is_resizable();
             win.os.set_resizable(resizable);
             if resizable {
                 // winit (Wayland) locks min = max = the current size when
                 // resizing is turned off, and "restores" those same values
-                // when it is turned back on. Clear them ourselves.
-                win.os.set_min_inner_size(None::<LogicalSize<f64>>);
+                // when it is turned back on. Set the right ones ourselves.
+                set_min_size = true;
                 win.os.set_max_inner_size(None::<LogicalSize<f64>>);
             }
             win.view.chrome_pressed = None;
+        }
+        // Not while resizing is off: that is a smallest size of its own.
+        if set_min_size && resizable {
+            win.os.set_min_inner_size(min_size);
+            win.os_min_size = min_size;
         }
 
         // Animations read the clock once per frame, so the record and
@@ -660,6 +725,9 @@ impl ApplicationHandler for Runtime {
             self.apply_vsync();
             self.open_queued(el);
             self.hold(el);
+            if wake::run_woken() {
+                self.after_handlers(el);
+            }
             #[cfg(target_os = "android")]
             self.sync_keyboard(false);
             // The system bars or the keyboard came, went or moved.
@@ -678,6 +746,7 @@ impl ApplicationHandler for Runtime {
                 w.os.request_redraw();
             }
         }
+        self.bring_to_front();
         // Redraws held back by vsync whose refresh has come.
         let now = Instant::now();
         self.paced.retain(|id, due| {
@@ -748,11 +817,15 @@ impl ApplicationHandler for Runtime {
                         }
                     }
                 }
-                let Some(key) = to_key(&event, win.modifiers) else {
+                let Some(mut key) = to_key(&event, win.modifiers) else {
                     return;
                 };
                 win.view.window.hide_tooltip();
                 win.view.window.dispatch_key(&key);
+                // It may have been typed into a password box.
+                if let Key::Text(s) = &mut key {
+                    s.zeroize();
+                }
                 self.after_handlers(el);
             }
             WindowEvent::MouseWheel { delta, .. } if win.modifiers.control_key() => {
@@ -778,6 +851,11 @@ impl ApplicationHandler for Runtime {
                 win.view.window.hide_tooltip();
                 if win.view.window.scroll(at, dy) {
                     win.os.request_redraw();
+                }
+            }
+            WindowEvent::Focused(true) => {
+                if std::mem::take(&mut win.asks_attention) {
+                    win.os.request_user_attention(None);
                 }
             }
             WindowEvent::Focused(false) => {

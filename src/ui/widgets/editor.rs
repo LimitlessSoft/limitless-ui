@@ -10,6 +10,8 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use zeroize::{Zeroize, Zeroizing};
+
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
@@ -107,6 +109,14 @@ enum EditKind {
     Other,
 }
 
+/// The characters of `s` that `keep` accepts. Allocates once: a string that
+/// grows leaves copies behind, which matters for passwords.
+fn filtered(s: &str, keep: impl Fn(char) -> bool) -> String {
+    let mut out = String::with_capacity(s.len());
+    out.extend(s.chars().filter(|&c| keep(c)));
+    out
+}
+
 /// Brackets and quotes closed automatically with `auto_close`.
 const PAIRS: [(char, char); 5] = [('(', ')'), ('[', ']'), ('{', '}'), ('"', '"'), ('\'', '\'')];
 
@@ -151,6 +161,9 @@ pub(crate) struct Editor {
     auto_grow: Cell<Option<(usize, usize)>>,
     /// Draw this character in place of each real one (passwords).
     mask: Cell<Option<char>>,
+    /// The text is a password, shown or not: wipe it from memory when it
+    /// changes or goes, and keep no undo history.
+    secret: Cell<bool>,
     /// Which characters the user may type or paste; all when `None`.
     filter: RefCell<Option<CharFilter>>,
     /// What a one-line text is, for on-screen keyboards.
@@ -195,6 +208,13 @@ pub(crate) struct Editor {
     spans: RefCell<Vec<Span>>,
 }
 
+impl Drop for Editor {
+    fn drop(&mut self) {
+        let text = self.text.take();
+        self.discard(text);
+    }
+}
+
 impl Editor {
     pub(crate) fn new(multiline: bool, rows: usize) -> Self {
         Editor {
@@ -224,6 +244,7 @@ impl Editor {
             show_whitespace: Cell::new(false),
             auto_grow: Cell::new(None),
             mask: Cell::new(None),
+            secret: Cell::new(false),
             filter: RefCell::new(None),
             kind: Cell::new(TextKind::Line),
             icon: Cell::new(None),
@@ -356,6 +377,14 @@ impl Editor {
         self.follow_caret.set(true);
     }
 
+    pub(crate) fn set_secret(&self, on: bool) {
+        self.secret.set(on);
+        if on {
+            let mut h = std::mem::take(&mut *self.history.borrow_mut());
+            h.undo.iter_mut().chain(&mut h.redo).for_each(|s| s.text.zeroize());
+        }
+    }
+
     pub(crate) fn set_filter(&self, filter: Option<CharFilter>) {
         *self.filter.borrow_mut() = filter;
     }
@@ -402,16 +431,33 @@ impl Editor {
         self.text.borrow().clone()
     }
 
+    pub(crate) fn is_empty(&self) -> bool {
+        self.text.borrow().is_empty()
+    }
+
+    pub(crate) fn char_count(&self) -> usize {
+        self.text.borrow().chars().count()
+    }
+
     /// Replace the text and show it from the top: caret at the start, scroll
     /// reset, undo history cleared. Does not call `on_change`.
-    pub(crate) fn set_text(&self, text: String) {
-        let text = self.clean(&text);
+    pub(crate) fn set_text(&self, given: String) {
+        let text = self.clean(&given);
+        self.discard(given);
         self.caret.set(0);
         self.anchor.set(0);
         self.scroll.set(Point::ZERO);
         self.follow_caret.set(true);
         *self.history.borrow_mut() = History::default();
-        *self.text.borrow_mut() = text;
+        let old = self.text.replace(text);
+        self.discard(old);
+    }
+
+    /// Done with `text`, which was all or part of this editor's.
+    fn discard(&self, mut text: String) {
+        if self.secret.get() {
+            text.zeroize();
+        }
     }
 
     /// Bring the caret into view on the next layout.
@@ -632,7 +678,7 @@ impl Editor {
         let (shift, word, alt) = (m.shift, m.command(), m.alt);
         let multi = self.multiline;
         let changed = match key {
-            Key::Text(s) => self.type_text(&self.allowed(&self.clean(s))),
+            Key::Text(s) => self.type_text(&self.insertable(s)),
             Key::Edit(edit) => self.edit(edit),
             Key::Enter if multi && m.command() && self.on_submit.borrow().is_some() => {
                 self.submit();
@@ -704,7 +750,7 @@ impl Editor {
                     self.replace(r.start, r.end, "", EditKind::Other)
                 }
             }
-            Key::Paste => match clipboard::get().map(|s| self.allowed(&self.clean(&s))) {
+            Key::Paste => match clipboard::get().map(|s| self.insertable(&Zeroizing::new(s))) {
                 Some(s) if !s.is_empty() => {
                     let r = self.selection();
                     self.replace(r.start, r.end, &s, EditKind::Other)
@@ -763,12 +809,12 @@ impl Editor {
         if self.read_only.get() {
             return false;
         }
-        let text = self.allowed(&self.clean(&edit.text));
+        let text = self.insertable(&edit.text);
         let from = self.boundary(edit.range.start);
         let to = self.boundary(edit.range.end).max(from);
         let changed = self.replace(from, to, &text, EditKind::Typing);
         // Where the caret goes only holds for the text the keyboard meant.
-        if text == edit.text {
+        if *text == edit.text {
             self.set_caret_and_anchor(edit.selection.end, edit.selection.start);
         }
         if !changed {
@@ -1099,7 +1145,19 @@ impl Editor {
         if self.text.borrow()[from..to] == *s {
             return false;
         }
-        {
+        if self.secret.get() {
+            // Changing a string in place can leave its old bytes behind.
+            let new = {
+                let text = self.text.borrow();
+                let mut new = String::with_capacity(text.len() - (to - from) + s.len());
+                new.push_str(&text[..from]);
+                new.push_str(s);
+                new.push_str(&text[to..]);
+                new
+            };
+            let old = self.text.replace(new);
+            self.discard(old);
+        } else {
             let snapshot = self.snapshot();
             let mut h = self.history.borrow_mut();
             if !(kind == EditKind::Typing && h.typing) {
@@ -1110,8 +1168,8 @@ impl Editor {
             }
             h.redo.clear();
             h.typing = kind == EditKind::Typing;
+            self.text.borrow_mut().replace_range(from..to, s);
         }
-        self.text.borrow_mut().replace_range(from..to, s);
         let at = from + s.len();
         self.set_caret_and_anchor(at, at);
         true
@@ -1149,13 +1207,19 @@ impl Editor {
 
     /// Drop characters this editor can't hold (newlines in a one-line box).
     fn clean(&self, s: &str) -> String {
-        s.chars().filter(|&c| c != '\r' && (self.multiline || c != '\n')).collect()
+        filtered(s, |c| c != '\r' && (self.multiline || c != '\n'))
+    }
+
+    /// What of typed or pasted text `s` this editor takes.
+    fn insertable(&self, s: &str) -> Zeroizing<String> {
+        let cleaned = Zeroizing::new(self.clean(s));
+        Zeroizing::new(self.allowed(&cleaned))
     }
 
     /// Drop characters the `filter` refuses, from typed or pasted text.
     fn allowed(&self, s: &str) -> String {
         match &*self.filter.borrow() {
-            Some(keep) => s.chars().filter(|&c| c == '\n' || keep(c)).collect(),
+            Some(keep) => filtered(s, |c| c == '\n' || keep(c)),
             None => s.to_string(),
         }
     }
