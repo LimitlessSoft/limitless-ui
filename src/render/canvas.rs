@@ -970,7 +970,7 @@ impl<'a> Canvas<'a> {
                     }
                 }
                 xs.sort_by(f32::total_cmp);
-                for pair in xs.chunks_exact(2) {
+                for pair in xs.as_chunks::<2>().0 {
                     for (px, hit) in (x0..x1).zip(hits.iter_mut()) {
                         for sx in 0..N {
                             let x = px as f32 + (sx as f32 + 0.5) / N as f32;
@@ -1389,7 +1389,9 @@ impl<'a> Canvas<'a> {
                 // Premultiplied, as the shader expects.
                 let rgba = image
                     .pixels()
-                    .chunks_exact(4)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
                     .flat_map(|p| {
                         let a = p[3] as u32;
                         let pm = |c: u8| ((c as u32 * a + 127) / 255) as u8;

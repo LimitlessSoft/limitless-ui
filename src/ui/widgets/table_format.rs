@@ -306,7 +306,7 @@ impl Aggregate {
             Aggregate::Sum => numbers().reduce(|a, b| a + b),
             Aggregate::Average => {
                 let (sum, n) = numbers().fold((0.0, 0usize), |(s, n), v| (s + v, n + 1));
-                (n > 0).then(|| sum / n as f64)
+                (n > 0).then_some(sum / n as f64)
             }
             Aggregate::Min => numbers().reduce(f64::min),
             Aggregate::Max => numbers().reduce(f64::max),

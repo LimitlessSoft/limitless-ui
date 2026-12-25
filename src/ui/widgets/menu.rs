@@ -1104,10 +1104,12 @@ fn place(placement: MenuPlace, size: Size, area: Rect) -> Point {
 #[derive(Clone)]
 pub struct MenuBar(Rc<BarInner>);
 
+/// A menu of the bar: its title (without `&`), its mnemonic and the menu.
+type BarMenu = (String, Option<(usize, char)>, Menu);
+
 struct BarInner {
     base: WidgetBase,
-    /// Each title (without `&`), its mnemonic and its menu.
-    menus: RefCell<Vec<(String, Option<(usize, char)>, Menu)>>,
+    menus: RefCell<Vec<BarMenu>>,
     /// Each title's rect, from the last layout.
     titles: RefCell<Vec<Rect>>,
     /// The title picked with the keyboard while the bar has focus.

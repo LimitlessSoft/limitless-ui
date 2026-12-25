@@ -272,14 +272,14 @@ fn total(sizes: &[f32], gap: f32) -> f32 {
     sizes.iter().sum::<f32>() + gap * sizes.len().saturating_sub(1) as f32
 }
 
-/// Find a cell for every item in a grid `columns` wide. Each item is
-/// (cell it was put in, if any; (columns, rows) it spans). Items put in a
+/// An item to place: the cell it was put in, if any, and the (columns,
+/// rows) it spans.
+type Placement = (Option<(usize, usize)>, (usize, usize));
+
+/// Find a cell for every item in a grid `columns` wide. Items put in a
 /// cell go there; the others take the first free cells, in order, row by
 /// row. Returns each item's (column, row), and the number of rows.
-pub(crate) fn place(
-    items: &[(Option<(usize, usize)>, (usize, usize))],
-    columns: usize,
-) -> (Vec<(usize, usize)>, usize) {
+pub(crate) fn place(items: &[Placement], columns: usize) -> (Vec<(usize, usize)>, usize) {
     let columns = columns.max(1);
     let mut taken: Vec<Vec<bool>> = Vec::new();
     let mark = |taken: &mut Vec<Vec<bool>>, c: usize, r: usize, (sc, sr): (usize, usize)| {

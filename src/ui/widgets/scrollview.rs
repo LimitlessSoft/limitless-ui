@@ -17,6 +17,8 @@ use crate::ui::widget::{
 };
 use crate::ui::widgets::Axis;
 
+type ScrollFn = Box<dyn FnMut(&ScrollView, Point)>;
+
 /// Room a scrollbar takes along the edge of the view.
 const BAR: f32 = 10.0;
 /// Gap between the thumb and the edges of its bar.
@@ -132,7 +134,7 @@ struct Inner {
     velocity: Cell<Point>,
     /// When the last animation step ran.
     last_tick: Cell<Option<Instant>>,
-    on_scroll: RefCell<Option<Box<dyn FnMut(&ScrollView, Point)>>>,
+    on_scroll: RefCell<Option<ScrollFn>>,
     /// The offset `on_scroll` last heard about.
     reported: Cell<Point>,
     /// An `on_scroll` call is waiting to run.

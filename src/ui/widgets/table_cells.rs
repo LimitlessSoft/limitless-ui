@@ -521,6 +521,7 @@ impl Table {
 
     /// Draw one cell: `at` is (display position, data row, column), `full`
     /// the whole cell and `fg` the row's text color.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn paint_cell(
         &self,
         ctx: &CellPaint,

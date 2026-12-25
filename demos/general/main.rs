@@ -54,11 +54,10 @@ pub fn main_window(open: Option<&str>) -> Window {
     let appearance = Flow::new();
     let window_options = Flow::new();
     // Theme picker: dark is built in, the others come from their own packages.
-    let themes: Vec<(&str, fn() -> Theme)> =
-        [("Dark", Theme::dark as fn() -> Theme), ("Light", limitless_theme_light::theme)]
-            .into_iter()
-            .chain(limitless_themes::ALL.iter().copied())
-            .collect();
+    let themes: Vec<NamedTheme> = [("Dark", Theme::dark as fn() -> Theme), ("Light", limitless_theme_light::theme)]
+        .into_iter()
+        .chain(limitless_themes::ALL.iter().copied())
+        .collect();
     let theme = ComboBox::new(themes.iter().map(|(name, _)| *name)).selected(0);
     theme.on_change(move |combo| {
         if let Some(i) = combo.selected_index() {
@@ -471,6 +470,9 @@ fn examples() -> Vec<(&'static str, Icon, Vec<Example>)> {
         ("Windows", Icon::Window, windows.to_vec()),
     ]
 }
+
+/// A theme for the picker: its name and what makes it.
+type NamedTheme = (&'static str, fn() -> Theme);
 
 /// One example in the menu: its name, icon and variants.
 type Example = (&'static str, Icon, &'static [Variant]);

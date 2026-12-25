@@ -25,6 +25,9 @@ use crate::ui::theme;
 use crate::ui::widget::{Align, Constraints, Key, TextEdit, TextInput, TextKind, WidgetBase};
 use crate::ui::widgets::Axis;
 
+/// Tells whether a character may be typed or pasted.
+type CharFilter = Rc<dyn Fn(char) -> bool>;
+
 const PAD_X: f32 = 10.0;
 const PAD_Y: f32 = 8.0;
 const CARET_WIDTH: f32 = 1.5;
@@ -162,7 +165,7 @@ pub(crate) struct Editor {
     /// changes or goes, and keep no undo history.
     secret: Cell<bool>,
     /// Which characters the user may type or paste; all when `None`.
-    filter: RefCell<Option<Rc<dyn Fn(char) -> bool>>>,
+    filter: RefCell<Option<CharFilter>>,
     /// What a one-line text is, for on-screen keyboards.
     kind: Cell<TextKind>,
     /// An icon left of the text.
@@ -382,7 +385,7 @@ impl Editor {
         }
     }
 
-    pub(crate) fn set_filter(&self, filter: Option<Rc<dyn Fn(char) -> bool>>) {
+    pub(crate) fn set_filter(&self, filter: Option<CharFilter>) {
         *self.filter.borrow_mut() = filter;
     }
 
@@ -1752,7 +1755,7 @@ impl Editor {
     fn draw_run(&self, canvas: &mut Canvas, layout: &LineLayout, s: &str, from: usize, at: Point, color: Color) {
         let size = theme::current().font_size;
         if let Some(mask) = self.mask.get() {
-            let hidden: String = std::iter::repeat(mask).take(s.chars().count()).collect();
+            let hidden: String = std::iter::repeat_n(mask, s.chars().count()).collect();
             canvas.draw_text(&hidden, Point::new(at.x + layout.x_of(from), at.y), size, color);
             return;
         }

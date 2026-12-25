@@ -12,6 +12,8 @@ use crate::ui::widget::{
 use crate::ui::widgets::stack::{join, split};
 use crate::ui::widgets::Axis;
 
+type ChangeFn = Box<dyn FnMut(&Splitter, f32)>;
+
 /// One of the two panes of a `Splitter`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SplitPane {
@@ -69,7 +71,7 @@ struct Inner {
     divider: Cell<f32>,
     collapsible: Cell<bool>,
     collapsed: Cell<Option<SplitPane>>,
-    on_change: RefCell<Option<Box<dyn FnMut(&Splitter, f32)>>>,
+    on_change: RefCell<Option<ChangeFn>>,
     // From the last layout:
     handle: Cell<Rect>,
     /// The first pane's size along the axis.

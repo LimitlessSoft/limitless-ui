@@ -485,8 +485,8 @@ impl State {
         }
         let keep = if self.filtering() {
             let mut keep = vec![false; n];
-            for r in 0..n {
-                if matches(&data[r]) {
+            for (r, row) in data.iter().enumerate() {
+                if matches(row) {
                     let mut up = Some(r);
                     while let Some(a) = up.filter(|&a| !keep[a]) {
                         keep[a] = true;

@@ -26,6 +26,8 @@ const SMALL: f32 = 0.85;
 /// How far the pointer moves before a press on a row becomes a drag.
 const DRAG_THRESHOLD: f32 = 4.0;
 
+/// A node being dragged, and where it would land.
+type NodeDrag = (TreeId, Option<(TreeId, DropPosition)>);
 type SelectFn = Box<dyn FnMut(&TreeView)>;
 type ActivateFn = Box<dyn FnMut(&TreeView, TreeId)>;
 type ExpandFn = Box<dyn FnMut(&TreeView, TreeId, bool)>;
@@ -197,8 +199,7 @@ struct Inner {
     edit: InlineEdit,
     /// The node being renamed.
     editing: Cell<Option<TreeId>>,
-    /// A node being dragged, and where it would land.
-    drag: Cell<Option<(TreeId, Option<(TreeId, DropPosition)>)>>,
+    drag: Cell<Option<NodeDrag>>,
     width: Cell<Sizing>,
     height: Cell<Sizing>,
     on_select: RefCell<Option<SelectFn>>,

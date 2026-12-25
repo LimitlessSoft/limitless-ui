@@ -653,7 +653,7 @@ impl Gpu {
         let bgra = self.format == wgpu::TextureFormat::Bgra8Unorm;
         let mut out = Vec::with_capacity((width * height) as usize);
         for y in 0..height as usize {
-            for p in data[y * row as usize..][..width as usize * 4].chunks_exact(4) {
+            for p in data[y * row as usize..][..width as usize * 4].as_chunks::<4>().0 {
                 let (r, b) = if bgra { (p[2], p[0]) } else { (p[0], p[2]) };
                 out.push((r as u32) << 16 | (p[1] as u32) << 8 | b as u32);
             }

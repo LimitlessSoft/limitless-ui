@@ -17,7 +17,8 @@ fn stack_of_labels(n: usize) -> Stack {
 /// `depth` levels of alternating horizontal/vertical stacks, `fan` children each.
 fn nested(depth: usize, fan: usize) -> Stack {
     fn build(level: usize, depth: usize, fan: usize) -> Stack {
-        let stack = if level % 2 == 0 { Stack::vertical() } else { Stack::horizontal() }.spacing(2.0).padding(2.0);
+        let stack =
+            if level.is_multiple_of(2) { Stack::vertical() } else { Stack::horizontal() }.spacing(2.0).padding(2.0);
         for i in 0..fan {
             if level + 1 == depth {
                 stack.add(&Label::new(format!("{level}.{i}")));
