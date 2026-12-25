@@ -12,9 +12,7 @@ fn measure(c: &mut Criterion) {
     let mut g = c.benchmark_group("measure");
     for (name, s) in [("word", "Settings"), ("sentence", LOREM), ("paragraph", paragraph.as_str())] {
         g.throughput(Throughput::Bytes(s.len() as u64));
-        g.bench_function(BenchmarkId::from_parameter(name), |b| {
-            b.iter(|| text.measure(std::hint::black_box(s), 14.0))
-        });
+        g.bench_function(BenchmarkId::from_parameter(name), |b| b.iter(|| text.measure(std::hint::black_box(s), 14.0)));
     }
     g.finish();
 }

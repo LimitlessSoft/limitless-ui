@@ -28,17 +28,8 @@ impl Eq for Bitmap {}
 impl Bitmap {
     /// Wrap raw RGBA8 pixels. Panics unless `pixels.len() == width * height * 4`.
     pub fn from_rgba(width: usize, height: usize, pixels: Vec<u8>) -> Self {
-        assert_eq!(
-            pixels.len(),
-            width * height * 4,
-            "RGBA8 pixel data must be width * height * 4 bytes"
-        );
-        Bitmap {
-            width,
-            height,
-            pixels,
-            hash: std::cell::OnceCell::new(),
-        }
+        assert_eq!(pixels.len(), width * height * 4, "RGBA8 pixel data must be width * height * 4 bytes");
+        Bitmap { width, height, pixels, hash: std::cell::OnceCell::new() }
     }
 
     /// Fill a new bitmap by calling `f(x, y)` for each pixel.
@@ -104,12 +95,7 @@ impl Bitmap {
     pub fn pixel(&self, x: usize, y: usize) -> Color {
         let i = (y * self.width + x) * 4;
         let p = &self.pixels[i..i + 4];
-        Color {
-            r: p[0],
-            g: p[1],
-            b: p[2],
-            a: p[3],
-        }
+        Color { r: p[0], g: p[1], b: p[2], a: p[3] }
     }
 }
 
@@ -127,15 +113,11 @@ fn decode_png(bytes: &[u8]) -> Result<Bitmap, String> {
     for row in buf.chunks(info.line_size).take(h) {
         match info.color_type {
             ColorType::Rgba => out.extend_from_slice(&row[..w * 4]),
-            ColorType::Rgb => row[..w * 3]
-                .chunks(3)
-                .for_each(|p| out.extend_from_slice(&[p[0], p[1], p[2], 255])),
-            ColorType::GrayscaleAlpha => row[..w * 2]
-                .chunks(2)
-                .for_each(|p| out.extend_from_slice(&[p[0], p[0], p[0], p[1]])),
-            ColorType::Grayscale => row[..w]
-                .iter()
-                .for_each(|&g| out.extend_from_slice(&[g, g, g, 255])),
+            ColorType::Rgb => row[..w * 3].chunks(3).for_each(|p| out.extend_from_slice(&[p[0], p[1], p[2], 255])),
+            ColorType::GrayscaleAlpha => {
+                row[..w * 2].chunks(2).for_each(|p| out.extend_from_slice(&[p[0], p[0], p[0], p[1]]))
+            }
+            ColorType::Grayscale => row[..w].iter().for_each(|&g| out.extend_from_slice(&[g, g, g, 255])),
             ColorType::Indexed => return Err("unexpanded indexed PNG".into()),
         }
     }
@@ -151,10 +133,7 @@ fn decode_png(_bytes: &[u8]) -> Result<Bitmap, String> {
 fn decode_bmp(b: &[u8]) -> Result<Bitmap, String> {
     let err = || "truncated or invalid BMP".to_string();
     let u16_at = |i: usize| b.get(i..i + 2).map(|s| u16::from_le_bytes([s[0], s[1]]));
-    let u32_at = |i: usize| {
-        b.get(i..i + 4)
-            .map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
-    };
+    let u32_at = |i: usize| b.get(i..i + 4).map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]));
     let data_start = u32_at(10).ok_or_else(err)? as usize;
     let header = u32_at(14).ok_or_else(err)? as usize;
     if header < 40 {
@@ -209,9 +188,7 @@ fn decode_bmp(b: &[u8]) -> Result<Bitmap, String> {
     let mut out = vec![0u8; w * h * 4];
     let mut any_alpha = false;
     for row in 0..h {
-        let src = b
-            .get(data_start + row * stride..data_start + (row + 1) * stride)
-            .ok_or_else(err)?;
+        let src = b.get(data_start + row * stride..data_start + (row + 1) * stride).ok_or_else(err)?;
         let y = if top_down { row } else { h - 1 - row };
         for x in 0..w {
             let px = match bpp {
@@ -289,12 +266,7 @@ fn decode_pnm(b: &[u8]) -> Result<Bitmap, String> {
                 _ => return Err(err()),
             }
         }
-        (w, h, depth, maxval) = (
-            fw.ok_or_else(err)?,
-            fh.ok_or_else(err)?,
-            fd.ok_or_else(err)?,
-            fm.ok_or_else(err)?,
-        );
+        (w, h, depth, maxval) = (fw.ok_or_else(err)?, fh.ok_or_else(err)?, fd.ok_or_else(err)?, fm.ok_or_else(err)?);
     } else {
         w = num(token()).ok_or_else(err)?;
         h = num(token()).ok_or_else(err)?;
@@ -315,11 +287,7 @@ fn decode_pnm(b: &[u8]) -> Result<Bitmap, String> {
         return Err(err());
     }
     let sample = |i: usize| -> u8 {
-        let v = if bytes == 2 {
-            u16::from_be_bytes([data[i * 2], data[i * 2 + 1]]) as usize
-        } else {
-            data[i] as usize
-        };
+        let v = if bytes == 2 { u16::from_be_bytes([data[i * 2], data[i * 2 + 1]]) as usize } else { data[i] as usize };
         (v.min(maxval) * 255 / maxval) as u8
     };
     let mut out = Vec::with_capacity(w * h * 4);
@@ -348,8 +316,7 @@ mod tests {
         assert_eq!(bmp.pixel(0, 0), Color::rgb(0xFF0000));
         assert_eq!(bmp.pixel(1, 0), Color::rgb(0x0000FF));
 
-        let mut pam =
-            b"P7\nWIDTH 1\nHEIGHT 1\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n".to_vec();
+        let mut pam = b"P7\nWIDTH 1\nHEIGHT 1\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n".to_vec();
         pam.extend_from_slice(&[10, 20, 30, 40]);
         assert_eq!(Bitmap::decode(&pam).unwrap().pixel(0, 0), Color::rgba(0x0A141E, 40));
 

@@ -197,10 +197,7 @@ pub(crate) fn stroke_rounded_rect(canvas: &mut Canvas, r: Rect, radius: f32, wid
 /// shifted down a little.
 pub(crate) fn paint_shadow(canvas: &mut Canvas, r: Rect, radius: f32) {
     for (grow, alpha) in [(6.0, 10), (4.0, 14), (2.0, 20)] {
-        let s = Rect::new(
-            Point::new(r.x - grow / 2.0, r.y - grow / 2.0 + 3.0),
-            Size::new(r.w + grow, r.h + grow),
-        );
+        let s = Rect::new(Point::new(r.x - grow / 2.0, r.y - grow / 2.0 + 3.0), Size::new(r.w + grow, r.h + grow));
         canvas.fill_rounded_rect(s, radius + grow / 2.0, Color::rgba(0x000000, alpha));
     }
 }

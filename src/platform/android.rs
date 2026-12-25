@@ -69,8 +69,13 @@ pub(crate) fn insets() -> Insets {
         // Android 11 added `getInsets`; before that there is one getter an edge.
         if sdk >= 30 {
             let mut covered = |what: i32| {
-                env.call_method(&all, jni_str!("getInsets"), jni_sig!("(I)Landroid/graphics/Insets;"), &[JValue::Int(what)])?
-                    .l()
+                env.call_method(
+                    &all,
+                    jni_str!("getInsets"),
+                    jni_sig!("(I)Landroid/graphics/Insets;"),
+                    &[JValue::Int(what)],
+                )?
+                .l()
             };
             let (bars, keyboard) = (covered(BARS)?, covered(KEYBOARD)?);
             Ok(Insets {

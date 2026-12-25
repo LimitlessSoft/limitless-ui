@@ -7,8 +7,8 @@ use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
 use crate::ui::clipboard;
-use crate::ui::icons::{self, Icon};
 use crate::ui::finger;
+use crate::ui::icons::{self, Icon};
 use crate::ui::syntax::{Span, Syntax};
 use crate::ui::theme;
 use crate::ui::timer::{self, Timer};
@@ -366,10 +366,7 @@ impl CodeBlock {
         let r = self.rect();
         let header = self.0.header_h.get();
         let y = if header > 0.0 { r.y + (header - BUTTON) / 2.0 } else { r.y + PAD_Y / 2.0 };
-        Some(Rect::new(
-            Point::new(r.x + r.w - BUTTON - PAD_X / 2.0, y),
-            Size::new(BUTTON, BUTTON),
-        ))
+        Some(Rect::new(Point::new(r.x + r.w - BUTTON - PAD_X / 2.0, y), Size::new(BUTTON, BUTTON)))
     }
 
     fn has_copy(&self) -> bool {
@@ -392,10 +389,7 @@ impl CodeBlock {
                 rows.push(Row { line, start, end, first: true });
                 continue;
             }
-            for (i, (a, b)) in display_kit::wrap_ranges(text, &code[start..end], font, width)
-                .into_iter()
-                .enumerate()
-            {
+            for (i, (a, b)) in display_kit::wrap_ranges(text, &code[start..end], font, width).into_iter().enumerate() {
                 rows.push(Row { line, start: start + a, end: start + b, first: i == 0 });
             }
         }
@@ -420,13 +414,7 @@ impl CodeBlock {
             return;
         }
         let code = self.0.code.borrow();
-        let widest = self
-            .0
-            .lines
-            .borrow()
-            .iter()
-            .map(|&(a, b)| text.measure(&code[a..b], font).w)
-            .fold(0.0, f32::max);
+        let widest = self.0.lines.borrow().iter().map(|&(a, b)| text.measure(&code[a..b], font).w).fold(0.0, f32::max);
         self.0.widest.set(widest);
         self.0.measured_at.set(font);
     }
@@ -479,11 +467,8 @@ impl Widget for CodeBlock {
             0.0
         };
         self.0.gutter_w.set(gutter_w);
-        let header_h = if self.0.title.borrow().is_empty() {
-            0.0
-        } else {
-            (line_h + 2.0 * HEADER_PAD).max(BUTTON + HEADER_PAD)
-        };
+        let header_h =
+            if self.0.title.borrow().is_empty() { 0.0 } else { (line_h + 2.0 * HEADER_PAD).max(BUTTON + HEADER_PAD) };
         self.0.header_h.set(header_h);
 
         // Leave room for the copy button when it floats over the code.
@@ -505,10 +490,7 @@ impl Widget for CodeBlock {
         let y = origin.y + header_h + PAD_Y;
         self.0.view.set(Rect::new(
             Point::new(x, y),
-            Size::new(
-                (origin.x + size.w - PAD_X - x).max(0.0),
-                (origin.y + size.h - PAD_Y - y).max(0.0),
-            ),
+            Size::new((origin.x + size.w - PAD_X - x).max(0.0), (origin.y + size.h - PAD_Y - y).max(0.0)),
         ));
         self.clamp_scroll();
         size
@@ -530,10 +512,8 @@ impl Widget for CodeBlock {
         if header_h > 0.0 {
             let title = self.0.title.borrow();
             let header = Rect::new(r.origin(), Size::new(r.w, header_h));
-            let title_clip = Rect::new(
-                Point::new(r.x + PAD_X, r.y),
-                Size::new((r.w - 2.0 * PAD_X - BUTTON).max(0.0), header_h),
-            );
+            let title_clip =
+                Rect::new(Point::new(r.x + PAD_X, r.y), Size::new((r.w - 2.0 * PAD_X - BUTTON).max(0.0), header_h));
             canvas.with_clip(title_clip, |canvas| {
                 let y = r.y + (header_h - line_h) / 2.0;
                 canvas.draw_text(&title, Point::new(r.x + PAD_X, y), t.font_size, t.text_dim);
@@ -650,11 +630,8 @@ impl Widget for CodeBlock {
             if header_h > 0.0 || over_block || copied {
                 let back = if hover { t.hover } else { t.border };
                 canvas.fill_rounded_rect(button, radius.min(BUTTON / 2.0), back);
-                let (icon, fg) = if copied {
-                    (Icon::Check, t.text)
-                } else {
-                    (Icon::Copy, if hover { t.text } else { t.text_dim })
-                };
+                let (icon, fg) =
+                    if copied { (Icon::Check, t.text) } else { (Icon::Copy, if hover { t.text } else { t.text_dim }) };
                 let pad = (BUTTON - BUTTON_ICON) / 2.0;
                 icons::draw(canvas, icon, button.inset(pad), fg);
             }

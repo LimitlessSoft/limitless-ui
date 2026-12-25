@@ -2,11 +2,11 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use crate::ui::animation::FrameClock;
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::animation::FrameClock;
 use crate::ui::animation::{ease_out, request_frame};
 use crate::ui::finger;
 use crate::ui::theme;
@@ -14,9 +14,9 @@ use crate::ui::widget::{on_drag_release, Action, Constraints, DragFn, Input, Siz
 
 pub use super::chart_kit::Marker;
 use super::chart_kit::{
-    draw_marker, draw_pill, fade, fill_area, lerp, marker, paint_tip, paint_toggle_legend, palette, pill_size,
-    plain, rect, small_font, smooth, span, stepped, stroke_dashed, stroke_polyline, AxisOpts, Floor, Format,
-    Scale, LINE_WIDTH, PAD,
+    draw_marker, draw_pill, fade, fill_area, lerp, marker, paint_tip, paint_toggle_legend, palette, pill_size, plain,
+    rect, small_font, smooth, span, stepped, stroke_dashed, stroke_polyline, AxisOpts, Floor, Format, Scale,
+    LINE_WIDTH, PAD,
 };
 
 /// Size used for `Sizing::Fit`, or when the parent offers unlimited room.
@@ -661,12 +661,7 @@ impl Chart {
     }
 
     fn label(&self, i: usize) -> String {
-        self.0
-            .labels
-            .borrow()
-            .get(i)
-            .cloned()
-            .unwrap_or_else(|| format!("#{}", i + 1))
+        self.0.labels.borrow().get(i).cloned().unwrap_or_else(|| format!("#{}", i + 1))
     }
 
     /// The series as they should end up: hidden ones flattened to zero,
@@ -884,7 +879,11 @@ impl Frame {
 
     /// `(category px, value px)` on the screen.
     fn screen(&self, p: Point) -> Point {
-        if self.horizontal { Point::new(p.y, p.x) } else { p }
+        if self.horizontal {
+            Point::new(p.y, p.x)
+        } else {
+            p
+        }
     }
 
     /// A rect across the category axis from `c0`, `w` wide, between two
@@ -1000,16 +999,7 @@ impl Chart {
         let left = r.x + PAD + label_w(&y, &y_format) + AXIS_GAP;
         let y2_w = y2.as_ref().map_or(0.0, |s| label_w(s, &self.axis_format(true)) + AXIS_GAP);
         let right = r.x + r.w - PAD - y2_w;
-        Frame {
-            plot: rect(left, top, (right - left).max(1.0), plot_h),
-            y,
-            y2,
-            total,
-            start,
-            len,
-            horizontal,
-            legend_y,
-        }
+        Frame { plot: rect(left, top, (right - left).max(1.0), plot_h), y, y2, total, start, len, horizontal, legend_y }
     }
 
     fn paint_axes(&self, canvas: &mut Canvas, f: &Frame) {
@@ -1083,7 +1073,8 @@ impl Chart {
         let group_w = f.cell() * BAR_GROUP;
         let slot_w = group_w / slots as f32;
         let bar_w = (slot_w * 0.85).max(1.0);
-        let slot_at = |i: usize, slot: usize| f.center(i) - group_w / 2.0 + slot_w * slot as f32 + (slot_w - bar_w) / 2.0;
+        let slot_at =
+            |i: usize, slot: usize| f.center(i) - group_w / 2.0 + slot_w * slot as f32 + (slot_w - bar_w) / 2.0;
 
         let mut slot = 0;
         for (index, s) in view.iter().enumerate() {
@@ -1407,7 +1398,13 @@ impl Chart {
         if f.horizontal {
             stroke_dashed(canvas, &[Point::new(p.x, c), Point::new(p.x + p.w, c)], 1.0, guide);
             stroke_dashed(canvas, &[Point::new(mouse.x, p.y), Point::new(mouse.x, p.y + p.h)], 1.0, guide);
-            draw_pill(canvas, &label, Point::new(mouse.x, p.y + p.h + size.h / 2.0 + 1.0), theme.text, theme.background);
+            draw_pill(
+                canvas,
+                &label,
+                Point::new(mouse.x, p.y + p.h + size.h / 2.0 + 1.0),
+                theme.text,
+                theme.background,
+            );
         } else {
             stroke_dashed(canvas, &[Point::new(c, p.y), Point::new(c, p.y + p.h)], 1.0, guide);
             stroke_dashed(canvas, &[Point::new(p.x, mouse.y), Point::new(p.x + p.w, mouse.y)], 1.0, guide);
@@ -1459,9 +1456,10 @@ impl Chart {
                         stacked += 1;
                         total += v;
                     }
-                    let share = shares.as_ref().filter(|_| data.pile().is_some()).and_then(|t| {
-                        t[index].data.values().and_then(|v| v.get(i)).copied()
-                    });
+                    let share = shares
+                        .as_ref()
+                        .filter(|_| data.pile().is_some())
+                        .and_then(|t| t[index].data.values().and_then(|v| v.get(i)).copied());
                     match share {
                         Some(p) => format!("{} ({p:.0}%)", fmt(v)),
                         None => fmt(v),
@@ -1507,7 +1505,11 @@ impl Chart {
                         Data::Candles(c) => c.get(i).map(|c| c.close),
                         Data::StackedArea(v) | Data::Stacked(v) => v.get(i).map(|&v| {
                             let (pos, neg) = stack_totals(&view, i, index, s.data.pile().unwrap());
-                            if v >= 0.0 { pos + v } else { neg + v }
+                            if v >= 0.0 {
+                                pos + v
+                            } else {
+                                neg + v
+                            }
                         }),
                         d => d.values().and_then(|v| v.get(i).copied()),
                     };
@@ -1519,13 +1521,7 @@ impl Chart {
                 }
                 best.map(|(index, _)| index)
             })?;
-        Some(ChartHit {
-            series: hit,
-            name: series[hit].name.clone(),
-            index: i,
-            label: self.label(i),
-            value: raw(hit)?,
-        })
+        Some(ChartHit { series: hit, name: series[hit].name.clone(), index: i, label: self.label(i), value: raw(hit)? })
     }
 
     fn fire_click(&self, hit: &ChartHit) {
@@ -1563,11 +1559,8 @@ impl Widget for Chart {
         let hovered = input.mouse.and_then(|m| f.index_at(m));
         let r = self.rect();
         // Data is clipped to the plot along the category axis (for zoom).
-        let data_clip = if f.horizontal {
-            rect(r.x, f.plot.y, r.w, f.plot.h)
-        } else {
-            rect(f.plot.x, r.y, f.plot.w, r.h)
-        };
+        let data_clip =
+            if f.horizontal { rect(r.x, f.plot.y, r.w, f.plot.h) } else { rect(f.plot.x, r.y, f.plot.w, r.h) };
         canvas.with_clip(r, |canvas| {
             self.paint_axes(canvas, &f);
             self.paint_bands(canvas, &f);
@@ -1690,20 +1683,14 @@ mod tests {
 
     #[test]
     fn bars_include_zero_and_candles_their_extremes() {
-        let series = [
-            Series::bars("a", [5.0, 6.0]),
-            Series::candles("b", [Candle::new(7.0, 9.0, 4.0, 8.0)]),
-        ];
+        let series = [Series::bars("a", [5.0, 6.0]), Series::candles("b", [Candle::new(7.0, 9.0, 4.0, 8.0)])];
         assert_eq!(value_range(&series, 2, None), Some((0.0, 9.0)));
         assert_eq!(value_range(&[], 0, None), None);
     }
 
     #[test]
     fn the_right_axis_has_its_own_range() {
-        let series = [
-            Series::bars("a", [5.0, 6.0]),
-            Series::line("b", [100.0, 300.0]).right_axis(true),
-        ];
+        let series = [Series::bars("a", [5.0, 6.0]), Series::line("b", [100.0, 300.0]).right_axis(true)];
         assert_eq!(value_range(&series, 2, Some(false)), Some((0.0, 6.0)));
         assert_eq!(value_range(&series, 2, Some(true)), Some((100.0, 300.0)));
     }
@@ -1732,9 +1719,7 @@ mod tests {
 
     #[test]
     fn hidden_series_leave_the_range_and_stacks() {
-        let chart = Chart::new()
-            .series(Series::stacked_bars("a", [10.0]))
-            .series(Series::stacked_bars("b", [5.0]));
+        let chart = Chart::new().series(Series::stacked_bars("a", [10.0])).series(Series::stacked_bars("b", [5.0]));
         chart.set_series_visible("a", false);
         assert!(!chart.is_series_visible("a"));
         let view = chart.target();

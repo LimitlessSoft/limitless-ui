@@ -91,7 +91,8 @@ impl Copy {
         if plain && range == *old_sel && !text.is_empty() {
             return Some(if text == "\n" { Key::Enter } else { Key::Text(text.to_string()) });
         }
-        let one_before = old_sel.is_empty() && range.end == old_sel.end && self.text[range.clone()].chars().count() == 1;
+        let one_before =
+            old_sel.is_empty() && range.end == old_sel.end && self.text[range.clone()].chars().count() == 1;
         if plain && text.is_empty() && (one_before || (range == *old_sel && !range.is_empty())) {
             return Some(Key::Backspace);
         }
@@ -181,7 +182,8 @@ mod tests {
 
     impl<'a> Keyboard<'a> {
         fn on(field: &'a dyn Widget) -> Self {
-            let mut k = Keyboard { field, session: Session::default(), number: 0, text: String::new(), caret: 0, copies: 0 };
+            let mut k =
+                Keyboard { field, session: Session::default(), number: 0, text: String::new(), caret: 0, copies: 0 };
             k.sync();
             k
         }
@@ -208,7 +210,8 @@ mod tests {
         fn put_unsynced(&mut self, back: usize, s: &str) {
             let chars: Vec<char> = self.text.chars().collect();
             let from = self.caret - back;
-            self.text = chars[..from].iter().copied().chain(s.chars()).chain(chars[self.caret..].iter().copied()).collect();
+            self.text =
+                chars[..from].iter().copied().chain(s.chars()).chain(chars[self.caret..].iter().copied()).collect();
             self.caret = from + s.chars().count();
             self.report();
         }

@@ -21,8 +21,18 @@ use crate::ui::widgets::table_rows::draw_cell_text;
 use crate::ui::widgets::Table;
 
 const MONTHS: [&str; 12] = [
-    "January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
-    "November", "December",
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
 ];
 
 /// How a `Table` column's values are shown (see `Table::column_format`).
@@ -96,7 +106,9 @@ impl CellFormat {
                 let minus = if v < 0.0 && s.chars().any(|c| c.is_ascii_digit() && c != '0') { "-" } else { "" };
                 format!("{minus}{symbol}{s}")
             })),
-            CellFormat::Percent { decimals } => or_text(num().map(|v| format!("{}%", group_digits(v * 100.0, *decimals, ",")))),
+            CellFormat::Percent { decimals } => {
+                or_text(num().map(|v| format!("{}%", group_digits(v * 100.0, *decimals, ","))))
+            }
             CellFormat::Date(pattern) => or_text(parse_date(text).map(|(y, m, d)| format_date(pattern, y, m, d))),
             CellFormat::Bytes => or_text(num().map(bytes)),
             CellFormat::Affix { prefix, suffix } => {
@@ -670,11 +682,7 @@ impl Table {
 
 /// `b`'s parts that are set, over `a`.
 pub(super) fn merge(a: CellStyle, b: CellStyle) -> CellStyle {
-    CellStyle {
-        color: b.color.or(a.color),
-        background: b.background.or(a.background),
-        bold: a.bold || b.bold,
-    }
+    CellStyle { color: b.color.or(a.color), background: b.background.or(a.background), bold: a.bold || b.bold }
 }
 
 /// `a` moved `k` of the way to `b`, alpha too.

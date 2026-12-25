@@ -1,14 +1,14 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use super::button::DISABLED_OPACITY;
+use super::checkbox::{paint_box, CheckState, Mark};
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
 use crate::ui::theme;
 use crate::ui::widget::{Action, Constraints, Input, Key, Widget, WidgetBase};
 use crate::ui::widgets::Axis;
-use super::button::DISABLED_OPACITY;
-use super::checkbox::{paint_box, CheckState, Mark};
 
 /// Side of each box.
 const BOX: f32 = 18.0;
@@ -243,9 +243,7 @@ impl CheckGroup {
     /// Rows in keyboard order: "select all" (if any), then enabled options.
     fn rows(&self) -> Vec<Option<usize>> {
         let all = self.has_select_all().then_some(None);
-        all.into_iter()
-            .chain((0..self.len()).filter(|&i| self.is_option_enabled(i)).map(Some))
-            .collect()
+        all.into_iter().chain((0..self.len()).filter(|&i| self.is_option_enabled(i)).map(Some)).collect()
     }
 
     /// The row whose area holds `p`.

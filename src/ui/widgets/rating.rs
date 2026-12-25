@@ -298,10 +298,7 @@ impl Rating {
     fn star_rect(&self, i: u32) -> Rect {
         let r = self.rect();
         let (s, g) = (self.0.star.get(), self.0.gap.get());
-        Rect::new(
-            Point::new(r.x + i as f32 * (s + g), r.y + (r.h - s) / 2.0),
-            Size::new(s, s),
-        )
+        Rect::new(Point::new(r.x + i as f32 * (s + g), r.y + (r.h - s) / 2.0), Size::new(s, s))
     }
 
     /// The score a click at `p` would pick, or None if it misses the stars.
@@ -315,11 +312,7 @@ impl Rating {
         // Each star owns its own width plus the gap after it.
         let i = ((x / (s + g)) as u32).min(self.star_count() - 1);
         let within = x - i as f32 * (s + g);
-        let v = if self.0.half.get() && within < s / 2.0 {
-            i as f64 + 0.5
-        } else {
-            i as f64 + 1.0
-        };
+        let v = if self.0.half.get() && within < s / 2.0 { i as f64 + 0.5 } else { i as f64 + 1.0 };
         Some(v)
     }
 
@@ -341,11 +334,7 @@ impl Rating {
     fn paint_stars(&self, canvas: &mut Canvas, input: &Input) {
         let theme = theme::current();
         // While hovering, preview the score under the pointer.
-        let preview = if self.interactive() {
-            input.mouse.and_then(|p| self.value_at(p))
-        } else {
-            None
-        };
+        let preview = if self.interactive() { input.mouse.and_then(|p| self.value_at(p)) } else { None };
         let (shown, fill) = match preview {
             Some(v) => (v, self.color_for(v, theme.accent_hover)),
             None => (self.get(), self.color_for(self.get(), theme.accent)),

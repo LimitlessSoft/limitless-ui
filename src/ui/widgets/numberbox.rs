@@ -4,10 +4,12 @@ use std::rc::Rc;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
-use crate::ui::modifiers;
 use crate::ui::finger;
+use crate::ui::modifiers;
 use crate::ui::theme;
-use crate::ui::widget::{Action, Align, Constraints, Cursor, Input, Key, TextEdit, TextInput, TextKind, Widget, WidgetBase};
+use crate::ui::widget::{
+    Action, Align, Constraints, Cursor, Input, Key, TextEdit, TextInput, TextKind, Widget, WidgetBase,
+};
 use crate::ui::widgets::editor::Editor;
 
 /// Width of the up/down button column.
@@ -275,7 +277,11 @@ impl NumberBox {
 
     /// Digits after the point actually used (none in hex).
     fn places(&self) -> usize {
-        if self.0.hex.get() { 0 } else { self.0.decimals.get() }
+        if self.0.hex.get() {
+            0
+        } else {
+            self.0.decimals.get()
+        }
     }
 
     /// Snap to the steps (if asked), round to `decimals` places, then
@@ -302,7 +308,11 @@ impl NumberBox {
             return if n < 0 { format!("-{:X}", n.unsigned_abs()) } else { format!("{n:X}") };
         }
         let text = format!("{:.*}", self.0.decimals.get(), value);
-        if self.0.thousands.get() { group_thousands(&text) } else { text }
+        if self.0.thousands.get() {
+            group_thousands(&text)
+        } else {
+            text
+        }
     }
 
     /// The number in `text`, as this box reads it.
@@ -315,7 +325,11 @@ impl NumberBox {
             };
             let digits = digits.trim_start_matches("0x").trim_start_matches("0X");
             let n = i64::from_str_radix(digits, 16).ok()? as f64;
-            if negative { -n } else { n }
+            if negative {
+                -n
+            } else {
+                n
+            }
         } else if self.0.thousands.get() {
             text.replace(',', "").parse().ok()?
         } else {
@@ -356,7 +370,11 @@ impl NumberBox {
 
     /// Steps for one arrow press: `page_step` with Shift held.
     fn arrow_steps(&self) -> f64 {
-        if modifiers::current().shift { self.0.page_step.get() } else { 1.0 }
+        if modifiers::current().shift {
+            self.0.page_step.get()
+        } else {
+            1.0
+        }
     }
 
     /// The up and down buttons (empty when hidden).
@@ -365,10 +383,7 @@ impl NumberBox {
         let w = if self.0.show_buttons.get() { BUTTONS_W.min(r.w) } else { 0.0 };
         let h = r.h / 2.0;
         let x = r.x + r.w - w;
-        (
-            Rect::new(Point::new(x, r.y), Size::new(w, h)),
-            Rect::new(Point::new(x, r.y + h), Size::new(w, r.h - h)),
-        )
+        (Rect::new(Point::new(x, r.y), Size::new(w, h)), Rect::new(Point::new(x, r.y + h), Size::new(w, r.h - h)))
     }
 }
 
@@ -504,12 +519,7 @@ impl NumberBox {
             // Pointing up (dir -1) or down (dir 1), drawn toward the middle.
             let tip = Point::new(cx, cy + dir * ARROW / 2.0);
             let y = cy - dir * ARROW / 2.0;
-            canvas.fill_triangle(
-                Point::new(cx - ARROW, y),
-                Point::new(cx + ARROW, y),
-                tip,
-                color,
-            );
+            canvas.fill_triangle(Point::new(cx - ARROW, y), Point::new(cx + ARROW, y), tip, color);
         }
     }
 }

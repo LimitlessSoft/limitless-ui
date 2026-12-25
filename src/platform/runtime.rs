@@ -122,8 +122,7 @@ impl CpuOutput {
 /// asks for a redraw) when no compositor keeps them.
 pub(crate) fn is_x11(os: &OsWindow) -> bool {
     use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    os.window_handle()
-        .is_ok_and(|h| matches!(h.as_raw(), RawWindowHandle::Xlib(_) | RawWindowHandle::Xcb(_)))
+    os.window_handle().is_ok_and(|h| matches!(h.as_raw(), RawWindowHandle::Xlib(_) | RawWindowHandle::Xcb(_)))
 }
 
 /// How long one refresh of the screen showing `os` takes.
@@ -300,23 +299,14 @@ impl Runtime {
             .with_decorations(window.decorations_now().is_system())
             .with_resizable(window.is_resizable())
             .with_window_icon(window.icon_ref().as_ref().and_then(to_os_icon))
-            .with_inner_size(LogicalSize::new(
-                (size.w * ui_scale) as f64,
-                (size.h * ui_scale) as f64,
-            ));
+            .with_inner_size(LogicalSize::new((size.w * ui_scale) as f64, (size.h * ui_scale) as f64));
         let os = Arc::new(el.create_window(attrs).expect("failed to create window"));
         let output = self.output_for(el, &os);
         let id = os.id();
         let os_decorations = window.decorations_now().is_system();
         self.windows.insert(
             id,
-            WinState {
-                view: View::new(window),
-                os_decorations,
-                os,
-                output,
-                modifiers: ModifiersState::empty(),
-            },
+            WinState { view: View::new(window), os_decorations, os, output, modifiers: ModifiersState::empty() },
         );
         id
     }
@@ -484,8 +474,7 @@ impl Runtime {
         win.view.step_fling();
 
         if win.view.window.take_icon_changed() {
-            win.os
-                .set_window_icon(win.view.window.icon_ref().as_ref().and_then(to_os_icon));
+            win.os.set_window_icon(win.view.window.icon_ref().as_ref().and_then(to_os_icon));
         }
 
         // Apply `set_decorations` / `set_resizable` calls to the OS window,
@@ -605,7 +594,6 @@ impl Runtime {
             win.os.request_redraw();
         }
     }
-
 }
 
 impl ApplicationHandler for Runtime {
@@ -722,16 +710,10 @@ impl ApplicationHandler for Runtime {
                 win.view.pointer_moved(&*win.os, (position.x as f32, position.y as f32));
             }
             WindowEvent::CursorLeft { .. } => win.view.pointer_left(&*win.os),
-            WindowEvent::MouseInput {
-                state: ElementState::Pressed,
-                button: MouseButton::Left,
-                ..
-            } => win.view.press(&*win.os),
-            WindowEvent::MouseInput {
-                state: ElementState::Released,
-                button: MouseButton::Left,
-                ..
-            } => {
+            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
+                win.view.press(&*win.os)
+            }
+            WindowEvent::MouseInput { state: ElementState::Released, button: MouseButton::Left, .. } => {
                 let after = win.view.release(&*win.os);
                 self.after(el, id, after);
             }
@@ -805,11 +787,7 @@ impl ApplicationHandler for Runtime {
                     win.os.request_redraw();
                 }
             }
-            WindowEvent::MouseInput {
-                state: ElementState::Pressed,
-                button: MouseButton::Right,
-                ..
-            } => {
+            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Right, .. } => {
                 if win.view.context_menu(&*win.os) {
                     self.after_handlers(el);
                 }
@@ -926,12 +904,7 @@ fn to_key(event: &KeyEvent, modifiers: ModifiersState) -> Option<Key> {
     if command || modifiers.alt_key() {
         return None;
     }
-    let text: String = event
-        .text
-        .as_ref()?
-        .chars()
-        .filter(|c| !c.is_control())
-        .collect();
+    let text: String = event.text.as_ref()?.chars().filter(|c| !c.is_control()).collect();
     (!text.is_empty()).then_some(Key::Text(text))
 }
 

@@ -15,13 +15,13 @@ use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
 use crate::ui::clipboard;
-use crate::ui::icons::{self, Icon};
 use crate::ui::finger;
+use crate::ui::icons::{self, Icon};
 use crate::ui::modifiers;
 use crate::ui::syntax::{Span, Syntax};
 use crate::ui::theme;
-use crate::ui::widgets::Axis;
 use crate::ui::widget::{Align, Constraints, Key, TextEdit, TextInput, TextKind, WidgetBase};
+use crate::ui::widgets::Axis;
 
 const PAD_X: f32 = 10.0;
 const PAD_Y: f32 = 8.0;
@@ -533,13 +533,9 @@ impl Editor {
             let sel = self.selection();
             let starts: Vec<usize> = hay.match_indices(&needle).map(|(i, _)| i).collect();
             if forward {
-                starts.iter().find(|&&i| i >= sel.end)
-                    .or(starts.first())
-                    .copied()
+                starts.iter().find(|&&i| i >= sel.end).or(starts.first()).copied()
             } else {
-                starts.iter().rev().find(|&&i| i + needle.len() <= sel.start)
-                    .or(starts.last())
-                    .copied()
+                starts.iter().rev().find(|&&i| i + needle.len() <= sel.start).or(starts.last()).copied()
             }
             .map(|i| i..i + needle.len())
         };
@@ -601,7 +597,11 @@ impl Editor {
                 return false;
             };
             let now = self.snapshot();
-            if back { h.redo.push(now) } else { h.undo.push(now) }
+            if back {
+                h.redo.push(now)
+            } else {
+                h.undo.push(now)
+            }
             snapshot
         };
         *self.text.borrow_mut() = snapshot.text;
@@ -670,7 +670,11 @@ impl Editor {
             Key::End => self.move_to(self.line_end(), shift),
             Key::Up | Key::Down if multi && alt => {
                 let down = *key == Key::Down;
-                if shift { self.duplicate_lines(down) } else { self.move_lines(down) }
+                if shift {
+                    self.duplicate_lines(down)
+                } else {
+                    self.move_lines(down)
+                }
             }
             Key::Up => self.move_to(self.vertical(-1), shift),
             Key::Down => self.move_to(self.vertical(1), shift),
@@ -815,11 +819,8 @@ impl Editor {
                 }
             }
         }
-        let kind = if single.is_some_and(|c| !c.is_whitespace()) && r.is_empty() {
-            EditKind::Typing
-        } else {
-            EditKind::Other
-        };
+        let kind =
+            if single.is_some_and(|c| !c.is_whitespace()) && r.is_empty() { EditKind::Typing } else { EditKind::Other };
         self.replace(r.start, r.end, s, kind)
     }
 
@@ -834,15 +835,11 @@ impl Editor {
         let (indent, opens, closes) = {
             let text = self.text.borrow();
             let start = text[..r.start].rfind('\n').map_or(0, |i| i + 1);
-            let indent: String = text[start..r.start]
-                .chars()
-                .take_while(|c| *c == ' ' || *c == '\t')
-                .collect();
+            let indent: String = text[start..r.start].chars().take_while(|c| *c == ' ' || *c == '\t').collect();
             let prev = text[..r.start].trim_end_matches([' ', '\t']).chars().next_back();
             let next = text[r.end..].chars().next();
             let opens = matches!(prev, Some('{' | '(' | '['));
-            let closes = opens
-                && PAIRS.iter().any(|&(o, c)| Some(o) == prev && Some(c) == next);
+            let closes = opens && PAIRS.iter().any(|&(o, c)| Some(o) == prev && Some(c) == next);
             (indent, opens, closes)
         };
         let step = self.indent_unit();
@@ -880,7 +877,11 @@ impl Editor {
 
     /// One indent step: a tab, or `tab_size` spaces.
     fn indent_unit(&self) -> String {
-        if self.use_tabs.get() { "\t".to_string() } else { " ".repeat(self.tab_size.get()) }
+        if self.use_tabs.get() {
+            "\t".to_string()
+        } else {
+            " ".repeat(self.tab_size.get())
+        }
     }
 
     /// Add one indent step to the start of every line the selection
@@ -906,7 +907,11 @@ impl Editor {
                 }
                 let shift = if indent {
                     // Empty lines stay empty.
-                    if line.is_empty() { 0 } else { unit.len() as isize }
+                    if line.is_empty() {
+                        0
+                    } else {
+                        unit.len() as isize
+                    }
                 } else if line.starts_with('\t') {
                     -1
                 } else {
@@ -931,7 +936,11 @@ impl Editor {
                         // At the very start of a line, stay there; inside
                         // removed indent, land where the text now starts.
                         delta += if shift > 0 {
-                            if into > 0 { shift } else { 0 }
+                            if into > 0 {
+                                shift
+                            } else {
+                                0
+                            }
                         } else {
                             -(into.min(-shift))
                         };
@@ -1031,9 +1040,7 @@ impl Editor {
             let line_start = text[..at].rfind('\n').map_or(0, |i| i + 1);
             let lead = &text[line_start..at];
             let size = self.tab_size.get();
-            if self.auto_close.get()
-                && PAIRS.iter().any(|&(o, c)| Some(o) == prev && Some(c) == next)
-            {
+            if self.auto_close.get() && PAIRS.iter().any(|&(o, c)| Some(o) == prev && Some(c) == next) {
                 (at - 1, at + 1)
             } else if self.multiline && !lead.is_empty() && lead.chars().all(|c| c == ' ') {
                 let back = match lead.len() % size {
@@ -1108,11 +1115,7 @@ impl Editor {
     }
 
     fn snapshot(&self) -> Snapshot {
-        Snapshot {
-            text: self.text.borrow().clone(),
-            caret: self.caret.get(),
-            anchor: self.anchor.get(),
-        }
+        Snapshot { text: self.text.borrow().clone(), caret: self.caret.get(), anchor: self.anchor.get() }
     }
 
     /// Move the caret; with `extend` the selection grows or shrinks to it,
@@ -1143,9 +1146,7 @@ impl Editor {
 
     /// Drop characters this editor can't hold (newlines in a one-line box).
     fn clean(&self, s: &str) -> String {
-        s.chars()
-            .filter(|&c| c != '\r' && (self.multiline || c != '\n'))
-            .collect()
+        s.chars().filter(|&c| c != '\r' && (self.multiline || c != '\n')).collect()
     }
 
     /// Drop characters the `filter` refuses, from typed or pasted text.
@@ -1267,7 +1268,11 @@ impl Editor {
         let text = self.text.borrow();
         let end = text[start..].find('\n').map_or(text.len(), |i| start + i);
         let first = start + text[start..end].len() - text[start..end].trim_start().len();
-        if self.caret.get() == first { start } else { first }
+        if self.caret.get() == first {
+            start
+        } else {
+            first
+        }
     }
 
     /// Caret position `lines` lines up (negative) or down, keeping the
@@ -1291,10 +1296,7 @@ impl Editor {
         }
         let start = starts[target as usize];
         let end = text[start..].find('\n').map_or(text.len(), |i| start + i);
-        text[start..end]
-            .char_indices()
-            .nth(column)
-            .map_or(end, |(i, _)| start + i)
+        text[start..end].char_indices().nth(column).map_or(end, |(i, _)| start + i)
     }
 
     /// With word wrap: the caret `rows` rows on screen up or down, nearest
@@ -1320,10 +1322,7 @@ impl Editor {
         };
         // A wrapped row's last stop is the next row's first: leave it to that row.
         let stops = if line.wrapped { &line.stops[..line.stops.len() - 1] } else { &line.stops[..] };
-        stops
-            .iter()
-            .min_by(|a, b| (a.1 - x).abs().total_cmp(&(b.1 - x).abs()))
-            .map(|s| s.0)
+        stops.iter().min_by(|a, b| (a.1 - x).abs().total_cmp(&(b.1 - x).abs())).map(|s| s.0)
     }
 
     /// Lines in one PageUp/PageDown.
@@ -1365,7 +1364,11 @@ impl Editor {
 
     /// Room taken left of the text by the icon.
     fn icon_room(&self) -> f32 {
-        if self.icon.get().is_some() { ICON_SIZE + ICON_GAP } else { 0.0 }
+        if self.icon.get().is_some() {
+            ICON_SIZE + ICON_GAP
+        } else {
+            0.0
+        }
     }
 
     /// Where the editable text goes.
@@ -1399,11 +1402,7 @@ impl Editor {
     /// x of the text's left end: the view, scrolled, and moved over for
     /// a short single line that is centered or right-aligned.
     fn text_x(&self, view: Rect) -> f32 {
-        let shift = if self.multiline {
-            0.0
-        } else {
-            self.align.get().offset(view.w, self.content.get().w)
-        };
+        let shift = if self.multiline { 0.0 } else { self.align.get().offset(view.w, self.content.get().w) };
         view.x - self.scroll.get().x + shift
     }
 
@@ -1462,10 +1461,7 @@ impl Editor {
         // The last row holding the caret: at a wrap, the start of the next
         // row rather than the end of the one before.
         let caret = self.caret.get();
-        let caret_row = lines
-            .iter()
-            .rposition(|l| l.start() <= caret && caret <= l.end())
-            .unwrap_or(0);
+        let caret_row = lines.iter().rposition(|l| l.start() <= caret && caret <= l.end()).unwrap_or(0);
         let caret_x = lines.get(caret_row).map_or(0.0, |l| l.x_of(caret));
         self.caret_row.set(caret_row);
         self.caret_at.set(Point::new(caret_x, caret_row as f32 * line_height));
@@ -1614,10 +1610,8 @@ impl Editor {
             }
             if focused && !self.read_only.get() {
                 let c = self.caret_at.get();
-                let caret = Rect::new(
-                    Point::new(x0 + c.x, view.y + c.y - scroll.y),
-                    Size::new(CARET_WIDTH, line_height),
-                );
+                let caret =
+                    Rect::new(Point::new(x0 + c.x, view.y + c.y - scroll.y), Size::new(CARET_WIDTH, line_height));
                 canvas.fill_rect(caret, t.text);
             }
         });
@@ -1718,7 +1712,8 @@ impl Editor {
             let w = pair[1].1 - x;
             match line[i - start..].chars().next() {
                 Some(' ') => {
-                    let dot = Rect::new(Point::new(at.x + x + w / 2.0 - 1.0, at.y + h / 2.0 - 1.0), Size::new(2.0, 2.0));
+                    let dot =
+                        Rect::new(Point::new(at.x + x + w / 2.0 - 1.0, at.y + h / 2.0 - 1.0), Size::new(2.0, 2.0));
                     canvas.fill_rect(dot, t.border);
                 }
                 Some('\t') => {
@@ -1765,10 +1760,7 @@ impl Editor {
         let x = p.x - self.text_x(view);
         // A wrapped row's last stop belongs to the next row.
         let stops = if line.wrapped { &line.stops[..line.stops.len() - 1] } else { &line.stops[..] };
-        stops
-            .iter()
-            .min_by(|a, b| (a.1 - x).abs().total_cmp(&(b.1 - x).abs()))
-            .map(|&(i, _)| i)
+        stops.iter().min_by(|a, b| (a.1 - x).abs().total_cmp(&(b.1 - x).abs())).map(|&(i, _)| i)
     }
 
     /// Put the caret at the stop nearest to `p` (window coordinates),
@@ -1872,9 +1864,7 @@ fn wrap_stops(stops: Vec<(usize, f32)>, line: &str, start: usize, width: f32) ->
 
 /// Byte offset of every line's start.
 fn line_starts(text: &str) -> Vec<usize> {
-    std::iter::once(0)
-        .chain(text.match_indices('\n').map(|(i, _)| i + 1))
-        .collect()
+    std::iter::once(0).chain(text.match_indices('\n').map(|(i, _)| i + 1)).collect()
 }
 
 /// Characters a word move treats alike: word characters, spaces, and
@@ -2291,16 +2281,7 @@ mod tests {
         let seen = calls.clone();
         tb.on_change(move |_| seen.set(seen.get() + 1));
 
-        type_keys(
-            &tb,
-            &[
-                text("a"),
-                Key::Left,
-                Key::Right,
-                Key::Backspace,
-                Key::Backspace,
-            ],
-        );
+        type_keys(&tb, &[text("a"), Key::Left, Key::Right, Key::Backspace, Key::Backspace]);
         // "a" and the first Backspace change the text; moves and the
         // Backspace on empty text do not.
         assert_eq!(calls.get(), 2);

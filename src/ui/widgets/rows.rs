@@ -8,11 +8,11 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use crate::ui::animation::FrameClock;
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::animation::FrameClock;
 use crate::ui::finger;
 use crate::ui::modifiers::{self, Modifiers};
 use crate::ui::theme;
@@ -57,10 +57,7 @@ pub(super) fn size(c: Constraints, width: Sizing, height: Sizing, natural: Size)
         Sizing::Fixed(v) => v,
         _ => natural,
     };
-    c.constrain(Size::new(
-        pick(width, c.max.w, natural.w),
-        pick(height, c.max.h, natural.h),
-    ))
+    c.constrain(Size::new(pick(width, c.max.w, natural.w), pick(height, c.max.h, natural.h)))
 }
 
 /// Natural height for `row_h` rows plus `extra` (e.g. a header).
@@ -138,11 +135,7 @@ impl Selection {
         if self.multi() && m.shift {
             let a = self.anchor.get().unwrap_or(i);
             let range: BTreeSet<usize> = (a.min(i)..=a.max(i)).collect();
-            let new = if m.command() {
-                self.set.borrow().union(&range).copied().collect()
-            } else {
-                range
-            };
+            let new = if m.command() { self.set.borrow().union(&range).copied().collect() } else { range };
             return self.replace(new);
         }
         self.anchor.set(Some(i));
@@ -159,10 +152,7 @@ impl Selection {
     /// The keyboard moved to `i`; `extend` (Shift held) selects the range
     /// from the anchor in multiple mode.
     pub fn move_to(&self, i: usize, extend: bool) -> bool {
-        let m = Modifiers {
-            shift: extend,
-            ..Modifiers::default()
-        };
+        let m = Modifiers { shift: extend, ..Modifiers::default() };
         self.click(i, m)
     }
 
@@ -454,25 +444,15 @@ impl Rows {
             let bar = self.hbar()?;
             (bar, self.hthumb(bar))
         };
-        let (track_start, track_len, thumb_start, thumb_len) = if vertical {
-            (bar.y, bar.h, thumb.y, thumb.h)
-        } else {
-            (bar.x, bar.w, thumb.x, thumb.w)
-        };
-        let grab = if thumb.contains(at) {
-            pick(at) - thumb_start
-        } else {
-            thumb_len / 2.0
-        };
+        let (track_start, track_len, thumb_start, thumb_len) =
+            if vertical { (bar.y, bar.h, thumb.y, thumb.h) } else { (bar.x, bar.w, thumb.x, thumb.w) };
+        let grab = if thumb.contains(at) { pick(at) - thumb_start } else { thumb_len / 2.0 };
         let rows = self.clone();
         let follow = move |p: Point| {
             let room = (track_len - thumb_len).max(1.0);
             let t = ((pick(p) - grab - track_start) / room).clamp(0.0, 1.0);
-            let (cell, max) = if vertical {
-                (&rows.0.scroll_y, rows.max_y())
-            } else {
-                (&rows.0.scroll_x, rows.max_x())
-            };
+            let (cell, max) =
+                if vertical { (&rows.0.scroll_y, rows.max_y()) } else { (&rows.0.scroll_x, rows.max_x()) };
             cell.set(t * max);
         };
         follow(at);
@@ -671,8 +651,7 @@ impl Rows {
     fn paint_scrollbars(&self, canvas: &mut Canvas, input: &Input) {
         let t = theme::current();
         let held = |bar: Rect| {
-            input.mouse.is_some_and(|p| bar.contains(p))
-                || input.pressed_at.is_some_and(|p| bar.contains(p))
+            input.mouse.is_some_and(|p| bar.contains(p)) || input.pressed_at.is_some_and(|p| bar.contains(p))
         };
         if let Some(bar) = self.vbar() {
             let c = if held(bar) { t.text_dim } else { t.hover };
@@ -690,12 +669,7 @@ impl Rows {
 /// `a` moved `k` (0 to 1) of the way toward `b`.
 pub(super) fn mix(a: Color, b: Color, k: f32) -> Color {
     let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * k).round() as u8;
-    Color {
-        r: m(a.r, b.r),
-        g: m(a.g, b.g),
-        b: m(a.b, b.b),
-        a: m(a.a, b.a),
-    }
+    Color { r: m(a.r, b.r), g: m(a.g, b.g), b: m(a.b, b.b), a: m(a.a, b.a) }
 }
 
 /// The check box state for a plain checked/unchecked flag.
@@ -764,7 +738,14 @@ pub(super) fn find_ci(hay: &str, needle: &str) -> Option<Range<usize>> {
 
 /// Draw `s` at `at`, with the part in `mark` (a byte range, see `find_ci`)
 /// on a tinted background: a filter match.
-pub(super) fn draw_marked(canvas: &mut Canvas, s: &str, at: Point, size: f32, color: Color, mark: Option<Range<usize>>) {
+pub(super) fn draw_marked(
+    canvas: &mut Canvas,
+    s: &str,
+    at: Point,
+    size: f32,
+    color: Color,
+    mark: Option<Range<usize>>,
+) {
     if let Some(m) = mark.filter(|m| m.end <= s.len()) {
         let t = theme::current();
         let text = canvas.text();
@@ -832,9 +813,7 @@ pub(super) fn find_prefix(
     } else {
         (lower, cursor.unwrap_or(0))
     };
-    (0..len)
-        .map(|k| (start + k) % len)
-        .find(|&i| label(i).is_some_and(|s| s.to_lowercase().starts_with(&needle)))
+    (0..len).map(|k| (start + k) % len).find(|&i| label(i).is_some_and(|s| s.to_lowercase().starts_with(&needle)))
 }
 
 /// What a key did to an `InlineEdit`.
@@ -965,11 +944,7 @@ mod tests {
     use super::*;
 
     fn mods(shift: bool, ctrl: bool) -> Modifiers {
-        Modifiers {
-            shift,
-            ctrl,
-            ..Modifiers::default()
-        }
+        Modifiers { shift, ctrl, ..Modifiers::default() }
     }
 
     #[test]

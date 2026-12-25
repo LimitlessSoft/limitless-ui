@@ -50,10 +50,7 @@ Very long words like supercalifragilisticexpialidocious are split when they woul
 
 fn label_wrapping(panel: &Panel) -> &'static str {
     // A fixed-width column; Fill hands every label the full width.
-    let column = Stack::vertical()
-        .spacing(14.0)
-        .width(Sizing::Fixed(280.0))
-        .content_width(Sizing::Fill);
+    let column = Stack::vertical().spacing(14.0).width(Sizing::Fixed(280.0)).content_width(Sizing::Fill);
     column.add(&Label::new(LOREM).wrap(true));
     column.add(&Label::new(LOREM).wrap(true).max_lines(2).muted(true));
     column.add(&Label::new("a-very-long-file-name-that-does-not-fit.tar.gz").ellipsis(true));
@@ -164,13 +161,11 @@ panel.add_at(&row, 16.0, 16.0);"#
 
 // ---------------------------------------------------------------- Avatars
 
-pub const AVATARS: &[Variant] = &[
-    ("Initials", avatar_initials),
-    ("Status & shapes", avatar_status),
-    ("Groups", avatar_groups),
-];
+pub const AVATARS: &[Variant] =
+    &[("Initials", avatar_initials), ("Status & shapes", avatar_status), ("Groups", avatar_groups)];
 
-const PEOPLE: [&str; 6] = ["Ada Lovelace", "Alan Turing", "Grace Hopper", "Linus Torvalds", "Margaret Hamilton", "Ken Thompson"];
+const PEOPLE: [&str; 6] =
+    ["Ada Lovelace", "Alan Turing", "Grace Hopper", "Linus Torvalds", "Margaret Hamilton", "Ken Thompson"];
 
 fn avatar_initials(panel: &Panel) -> &'static str {
     let list = Stack::vertical().spacing(14.0);
@@ -345,11 +340,7 @@ panel.add_at(&list, 16.0, 16.0);"#
 
 // ---------------------------------------------------------------- Badges
 
-pub const BADGES: &[Variant] = &[
-    ("Basic", badges),
-    ("Variants", badge_variants),
-    ("Tags & chips", badge_chips),
-];
+pub const BADGES: &[Variant] = &[("Basic", badges), ("Variants", badge_variants), ("Tags & chips", badge_chips)];
 
 fn badge_variants(panel: &Panel) -> &'static str {
     let list = Stack::vertical().spacing(12.0);
@@ -486,7 +477,12 @@ fn alert_styles(panel: &Panel) -> &'static str {
         (AlertStyle::Outline, AlertKind::Warning),
         (AlertStyle::Accent, AlertKind::Error),
     ] {
-        list.add(&Alert::new("The quick brown fox jumps over the lazy dog.").title(format!("{style:?}")).kind(kind).style(style));
+        list.add(
+            &Alert::new("The quick brown fox jumps over the lazy dog.")
+                .title(format!("{style:?}"))
+                .kind(kind)
+                .style(style),
+        );
     }
     list.add(&Alert::new("No icon, filled, closable.").style(AlertStyle::Filled).show_icon(false).closable(true));
     panel.add_at(&list, 16.0, 16.0);
@@ -575,7 +571,13 @@ panel.add_at(&list, 16.0, 16.0);"#
 fn alert_compact(panel: &Panel) -> &'static str {
     let list = Stack::vertical().width(Sizing::Fixed(440.0)).content_width(Sizing::Fill);
     list.add(&Alert::new("Your changes were saved.").title("Saved.").kind(AlertKind::Success).compact(true));
-    list.add(&Alert::new("Two files could not be synced.").title("Warning:").kind(AlertKind::Warning).compact(true).closable(true));
+    list.add(
+        &Alert::new("Two files could not be synced.")
+            .title("Warning:")
+            .kind(AlertKind::Warning)
+            .compact(true)
+            .closable(true),
+    );
 
     // Closes itself after 5 seconds; hover to pause the countdown.
     let toast = Alert::new("This alert closes itself in 5 seconds. Hover it to pause.")
@@ -608,17 +610,10 @@ panel.add_at(&list, 16.0, 16.0);"#
 
 // ---------------------------------------------------------------- Separators
 
-pub const SEPARATORS: &[Variant] = &[
-    ("Basic", separators),
-    ("Labels", separator_labels),
-    ("Styles", separator_styles),
-];
+pub const SEPARATORS: &[Variant] = &[("Basic", separators), ("Labels", separator_labels), ("Styles", separator_styles)];
 
 fn separator_labels(panel: &Panel) -> &'static str {
-    let form = Stack::vertical()
-        .spacing(10.0)
-        .width(Sizing::Fixed(320.0))
-        .content_width(Sizing::Fill);
+    let form = Stack::vertical().spacing(10.0).width(Sizing::Fixed(320.0)).content_width(Sizing::Fill);
     form.add(&Button::new("Continue with GitHub"));
     form.add(&Separator::horizontal().label("OR"));
     form.add(&TextBox::new().placeholder("Email"));
@@ -653,10 +648,7 @@ panel.add_at(&form, 16.0, 16.0);"#
 }
 
 fn separator_styles(panel: &Panel) -> &'static str {
-    let list = Stack::vertical()
-        .spacing(6.0)
-        .width(Sizing::Fixed(320.0))
-        .content_width(Sizing::Fill);
+    let list = Stack::vertical().spacing(6.0).width(Sizing::Fixed(320.0)).content_width(Sizing::Fill);
     list.add(&Label::new("Solid").muted(true));
     list.add(&Separator::horizontal());
     list.add(&Label::new("Dashed, 2px").muted(true));
@@ -702,21 +694,13 @@ panel.add_at(&list, 16.0, 16.0);"#
 
 // ---------------------------------------------------------------- Code blocks
 
-pub const CODE_BLOCKS: &[Variant] = &[
-    ("Basic", code_blocks),
-    ("Wrapping", code_wrapping),
-    ("Diff", code_diff),
-    ("Excerpt", code_excerpt),
-];
+pub const CODE_BLOCKS: &[Variant] =
+    &[("Basic", code_blocks), ("Wrapping", code_wrapping), ("Diff", code_diff), ("Excerpt", code_excerpt)];
 
 fn code_wrapping(panel: &Panel) -> &'static str {
     let code = "// Long lines wrap instead of scrolling sideways; only the first piece gets a number.\nlet config = Config::builder().name(\"limitless\").threads(8).retries(3).timeout(Duration::from_secs(30)).build()?;\nprintln!(\"{config:?}\");";
-    let wrapped = CodeBlock::new(code)
-        .syntax(Syntax::rust())
-        .title("wrapped")
-        .wrap(true)
-        .copy_button(true)
-        .width(420.0);
+    let wrapped =
+        CodeBlock::new(code).syntax(Syntax::rust()).title("wrapped").wrap(true).copy_button(true).width(420.0);
     panel.add_at(&wrapped, 16.0, 16.0);
     let scrolled = CodeBlock::new(code).syntax(Syntax::rust()).title("scrolls sideways").width(420.0);
     panel.add_at(&scrolled, 16.0, 230.0);
@@ -869,13 +853,8 @@ fn stat_cards(panel: &Panel) -> &'static str {
     grid.add(&top);
     let bottom = Stack::horizontal().spacing(12.0);
     // Down is good for churn: the arrow points down, but in green.
-    bottom.add(
-        &Stat::new("Churn", "2.1%")
-            .delta(-0.4)
-            .invert(true)
-            .trend(&[3.1, 2.9, 2.8, 2.5, 2.4, 2.1])
-            .width(260.0),
-    );
+    bottom
+        .add(&Stat::new("Churn", "2.1%").delta(-0.4).invert(true).trend(&[3.1, 2.9, 2.8, 2.5, 2.4, 2.1]).width(260.0));
     bottom.add(&Stat::new("Orders", "1,204").delta(0.0).delta_text("no change").caption("today").width(260.0));
     grid.add(&bottom);
     panel.add_at(&grid, 16.0, 16.0);
@@ -1104,12 +1083,7 @@ fn simple_label(panel: &Panel) -> &'static str {
 panel.add(&label);"#
 }
 
-
-pub const IMAGES: &[Variant] = &[
-    ("Image", image),
-    ("Avatars", avatars),
-    ("Placeholder & effects", image_effects),
-];
+pub const IMAGES: &[Variant] = &[("Image", image), ("Avatars", avatars), ("Placeholder & effects", image_effects)];
 
 fn image(panel: &Panel) -> &'static str {
     let gradient = Image::from_fn(64, 64, |x, y| Color::rgb(((x * 4) << 16 | (y * 4) << 8 | 0xC0) as u32))
@@ -1329,7 +1303,6 @@ list.add(&again);
 panel.add_at(&list, 16.0, 16.0);"#
 }
 
-
 fn separators(panel: &Panel) -> &'static str {
     let row = Stack::horizontal();
     let list = Stack::vertical();
@@ -1352,15 +1325,10 @@ row.add(&Label::new("Beside"));
 panel.add_at(&row, 16.0, 16.0);"#
 }
 
-
 fn code_blocks(panel: &Panel) -> &'static str {
     let sample = "use std::collections::HashMap;\n\nfn count_words(text: &str) -> HashMap<&str, usize> {\n    let mut counts = HashMap::new();\n    for word in text.split_whitespace() {\n        *counts.entry(word).or_insert(0) += 1;\n    }\n    counts\n}\n\nfn main() {\n    let counts = count_words(\"the cat and the hat\");\n    println!(\"{counts:?}\");\n}";
-    let block = CodeBlock::new(sample)
-        .syntax(Syntax::rust())
-        .title("words.rs")
-        .highlight_lines(&[6])
-        .max_rows(9)
-        .width(460.0);
+    let block =
+        CodeBlock::new(sample).syntax(Syntax::rust()).title("words.rs").highlight_lines(&[6]).max_rows(9).width(460.0);
     block.on_copy(|_, code| println!("copied {} bytes", code.len()));
     panel.add_at(&block, 16.0, 16.0);
 
@@ -1383,4 +1351,3 @@ let plain = CodeBlock::new("$ cargo run --release\n...").line_numbers(false);
 plain.on_copy(|_, code| println!("copied {} bytes", code.len()));
 panel.add_at(&plain, 16.0, 330.0);"##
 }
-

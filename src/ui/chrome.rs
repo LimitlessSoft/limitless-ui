@@ -188,13 +188,7 @@ impl TitleBar {
 
     /// The buttons that are shown, right to left, with their rects.
     /// Maximize is hidden while the window is not resizable.
-    fn buttons(
-        &self,
-        style: &WindowStyle,
-        size: Size,
-        maximized: bool,
-        resizable: bool,
-    ) -> Vec<(ChromeButton, Rect)> {
+    fn buttons(&self, style: &WindowStyle, size: Size, maximized: bool, resizable: bool) -> Vec<(ChromeButton, Rect)> {
         let b = border_width(style, maximized);
         let mut right = size.w - b;
         let mut out = Vec::new();
@@ -207,10 +201,7 @@ impl TitleBar {
                 right -= style.button_width;
                 out.push((
                     button,
-                    Rect::new(
-                        Point::new(right, b),
-                        Size::new(style.button_width, style.title_bar_height),
-                    ),
+                    Rect::new(Point::new(right, b), Size::new(style.button_width, style.title_bar_height)),
                 ));
             }
         }
@@ -269,10 +260,7 @@ impl Decorations {
             Decorations::Custom(bar) => {
                 let style = bar.style();
                 let (b, h) = (border_width(&style, maximized), style.title_bar_height);
-                Rect::new(
-                    Point::new(b, b + h),
-                    Size::new((size.w - 2.0 * b).max(0.0), (size.h - 2.0 * b - h).max(0.0)),
-                )
+                Rect::new(Point::new(b, b + h), Size::new((size.w - 2.0 * b).max(0.0), (size.h - 2.0 * b - h).max(0.0)))
             }
             _ => Rect::new(Point::ZERO, size),
         }
@@ -331,16 +319,9 @@ impl Decorations {
         // Title, clipped so it never runs under the buttons.
         let text = canvas.text();
         let measured = text.measure(title, theme.font_size);
-        let x = if style.center_title {
-            (size.w - measured.w) / 2.0
-        } else {
-            b + TITLE_PAD
-        };
+        let x = if style.center_title { (size.w - measured.w) / 2.0 } else { b + TITLE_PAD };
         let y = b + (height - measured.h) / 2.0;
-        let clip = Rect::new(
-            bar_rect.origin(),
-            Size::new((bar_rect.w - buttons_w).max(0.0), height),
-        );
+        let clip = Rect::new(bar_rect.origin(), Size::new((bar_rect.w - buttons_w).max(0.0), height));
         canvas.with_clip(clip, |c| {
             c.draw_text(title, Point::new(x, y), theme.font_size, fg);
         });
@@ -371,8 +352,7 @@ fn edge_at(at: Point, size: Size) -> Option<Edge> {
     let near = |d: f32, reach: f32| d >= 0.0 && d < reach;
     let (left, right, top, bottom) = (at.x, size.w - at.x, at.y, size.h - at.y);
     // Corners first: within EDGE of one side and CORNER of the other.
-    let corner =
-        |a: f32, b: f32| (near(a, EDGE) && near(b, CORNER)) || (near(a, CORNER) && near(b, EDGE));
+    let corner = |a: f32, b: f32| (near(a, EDGE) && near(b, CORNER)) || (near(a, CORNER) && near(b, EDGE));
     if corner(top, left) {
         Some(Edge::NW)
     } else if corner(top, right) {
@@ -395,13 +375,7 @@ fn edge_at(at: Point, size: Size) -> Option<Edge> {
 }
 
 /// The minimize / maximize / restore / close glyph, 10px, centered in `rect`.
-fn paint_icon(
-    canvas: &mut Canvas,
-    button: ChromeButton,
-    rect: Rect,
-    maximized: bool,
-    color: Color,
-) {
+fn paint_icon(canvas: &mut Canvas, button: ChromeButton, rect: Rect, maximized: bool, color: Color) {
     const S: f32 = 10.0;
     let cx = (rect.x + rect.w / 2.0).round();
     let cy = (rect.y + rect.h / 2.0).round();
@@ -412,53 +386,25 @@ fn paint_icon(
         }
         ChromeButton::Maximize if maximized => {
             // Restore: a square with another peeking out behind it.
-            outline(
-                canvas,
-                Rect::new(Point::new(x, y + 2.0), Size::new(S - 2.0, S - 2.0)),
-                color,
-            );
-            canvas.fill_rect(
-                Rect::new(Point::new(x + 2.0, y), Size::new(S - 2.0, 1.0)),
-                color,
-            );
-            canvas.fill_rect(
-                Rect::new(Point::new(x + S - 1.0, y), Size::new(1.0, S - 2.0)),
-                color,
-            );
+            outline(canvas, Rect::new(Point::new(x, y + 2.0), Size::new(S - 2.0, S - 2.0)), color);
+            canvas.fill_rect(Rect::new(Point::new(x + 2.0, y), Size::new(S - 2.0, 1.0)), color);
+            canvas.fill_rect(Rect::new(Point::new(x + S - 1.0, y), Size::new(1.0, S - 2.0)), color);
         }
         ChromeButton::Maximize => {
             outline(canvas, Rect::new(Point::new(x, y), Size::new(S, S)), color);
         }
         ChromeButton::Close => {
-            line(
-                canvas,
-                Point::new(x, y),
-                Point::new(x + S, y + S),
-                1.0,
-                color,
-            );
-            line(
-                canvas,
-                Point::new(x + S, y),
-                Point::new(x, y + S),
-                1.0,
-                color,
-            );
+            line(canvas, Point::new(x, y), Point::new(x + S, y + S), 1.0, color);
+            line(canvas, Point::new(x + S, y), Point::new(x, y + S), 1.0, color);
         }
     }
 }
 
 fn outline(canvas: &mut Canvas, r: Rect, color: Color) {
     canvas.fill_rect(Rect::new(Point::new(r.x, r.y), Size::new(r.w, 1.0)), color);
-    canvas.fill_rect(
-        Rect::new(Point::new(r.x, r.y + r.h - 1.0), Size::new(r.w, 1.0)),
-        color,
-    );
+    canvas.fill_rect(Rect::new(Point::new(r.x, r.y + r.h - 1.0), Size::new(r.w, 1.0)), color);
     canvas.fill_rect(Rect::new(Point::new(r.x, r.y), Size::new(1.0, r.h)), color);
-    canvas.fill_rect(
-        Rect::new(Point::new(r.x + r.w - 1.0, r.y), Size::new(1.0, r.h)),
-        color,
-    );
+    canvas.fill_rect(Rect::new(Point::new(r.x + r.w - 1.0, r.y), Size::new(1.0, r.h)), color);
 }
 
 /// A straight line `width` thick, as two triangles.

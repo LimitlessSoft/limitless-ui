@@ -41,9 +41,8 @@ thread_local! {
 /// ```
 pub fn every_frame(f: impl FnMut() + 'static) -> Timer {
     let stopped = Rc::new(Cell::new(false));
-    FRAME_FNS.with(|t| {
-        t.borrow_mut().push(FrameFn { f: Box::new(f), stopped: stopped.clone(), owner: simulator::owner() })
-    });
+    FRAME_FNS
+        .with(|t| t.borrow_mut().push(FrameFn { f: Box::new(f), stopped: stopped.clone(), owner: simulator::owner() }));
     Timer(stopped)
 }
 

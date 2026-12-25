@@ -109,9 +109,8 @@ fn canvas(c: &mut Criterion) {
 fn images(c: &mut Criterion) {
     let text = font();
     let mut buf = buffer(W, H);
-    let image = Bitmap::from_fn(512, 512, |x, y| {
-        Color::rgb(((x as u32 & 0xff) << 16) | ((y as u32 & 0xff) << 8) | 0x80)
-    });
+    let image =
+        Bitmap::from_fn(512, 512, |x, y| Color::rgb(((x as u32 & 0xff) << 16) | ((y as u32 & 0xff) << 8) | 0x80));
     let mut g = c.benchmark_group("draw_image");
     g.sample_size(20);
 
@@ -121,10 +120,7 @@ fn images(c: &mut Criterion) {
         ("upscale_smooth", 1024.0, true),
         ("downscale_smooth", 128.0, true),
     ] {
-        let style = ImageStyle {
-            smooth,
-            ..ImageStyle::default()
-        };
+        let style = ImageStyle { smooth, ..ImageStyle::default() };
         let dest = Rect::new(Point::new(10.0, 10.0), Size::new(size, size));
         g.throughput(Throughput::Elements((size * size) as u64));
         g.bench_function(BenchmarkId::from_parameter(name), |b| {
@@ -135,10 +131,7 @@ fn images(c: &mut Criterion) {
         });
     }
 
-    let rounded = ImageStyle {
-        radius: 24.0,
-        ..ImageStyle::default()
-    };
+    let rounded = ImageStyle { radius: 24.0, ..ImageStyle::default() };
     let dest = Rect::new(Point::new(10.0, 10.0), Size::new(512.0, 512.0));
     g.bench_function(BenchmarkId::from_parameter("rounded_clip"), |b| {
         b.iter(|| {

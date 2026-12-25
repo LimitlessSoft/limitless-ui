@@ -64,26 +64,17 @@ pub struct Constraints {
 impl Constraints {
     /// Anything from nothing up to `max`.
     pub fn loose(max: Size) -> Self {
-        Constraints {
-            min: Size::default(),
-            max,
-        }
+        Constraints { min: Size::default(), max }
     }
 
     /// Exactly `size`.
     pub fn tight(size: Size) -> Self {
-        Constraints {
-            min: size,
-            max: size,
-        }
+        Constraints { min: size, max: size }
     }
 
     /// Clamp `size` into these limits (the minimum wins if they clash).
     pub fn constrain(&self, size: Size) -> Size {
-        Size::new(
-            size.w.min(self.max.w).max(self.min.w),
-            size.h.min(self.max.h).max(self.min.h),
-        )
+        Size::new(size.w.min(self.max.w).max(self.min.w), size.h.min(self.max.h).max(self.min.h))
     }
 }
 
@@ -346,8 +337,7 @@ pub trait Widget: WidgetClone {
     /// positive when the wheel moves up (content should move down). Return
     /// true if you scrolled. Containers ask their children by default.
     fn scroll(&self, at: Point, delta: f32) -> bool {
-        self.as_container()
-            .is_some_and(|c| c.children().scroll(at, delta))
+        self.as_container().is_some_and(|c| c.children().scroll(at, delta))
     }
 
     /// Whether a parent may resize this widget right now (e.g. by a
@@ -442,8 +432,7 @@ pub trait Widget: WidgetClone {
 
     /// Whether key presses go to this widget.
     fn has_focus(&self) -> bool {
-        self.find_window()
-            .is_some_and(|window| window.is_focused(self.base()))
+        self.find_window().is_some_and(|window| window.is_focused(self.base()))
     }
 
     /// Where this widget was placed in the last layout.

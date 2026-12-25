@@ -11,8 +11,8 @@ use crate::ui::widget::{Action, Constraints, Input, Sizing, Widget, WidgetBase};
 
 use super::chart::Series;
 use super::chart_kit::{
-    dot, fade, fill_polygon, format_value, marker, nice_range, paint_tip, paint_toggle_legend, palette,
-    pick_size, small_font, stroke_dashed, stroke_polyline, ticks, Format, LINE_WIDTH, PAD,
+    dot, fade, fill_polygon, format_value, marker, nice_range, paint_tip, paint_toggle_legend, palette, pick_size,
+    small_font, stroke_dashed, stroke_polyline, ticks, Format, LINE_WIDTH, PAD,
 };
 
 type ClickFn = Box<dyn FnMut(&RadarChart, usize, &str)>;
@@ -281,14 +281,7 @@ impl RadarChart {
                 (hi, step)
             }
         };
-        Frame {
-            center,
-            radius,
-            count,
-            hi,
-            step,
-            legend_y: legend.then_some(r.y + PAD),
-        }
+        Frame { center, radius, count, hi, step, legend_y: legend.then_some(r.y + PAD) }
     }
 
     fn paint_grid(&self, canvas: &mut Canvas, f: &Frame, hovered: Option<usize>) {
@@ -330,10 +323,8 @@ impl RadarChart {
             let w = text.measure(&name, font).w;
             let a = f.angle(i);
             let (cos, sin) = (a.cos(), a.sin());
-            let anchor = Point::new(
-                f.center.x + (f.radius + LABEL_GAP) * cos,
-                f.center.y + (f.radius + LABEL_GAP) * sin,
-            );
+            let anchor =
+                Point::new(f.center.x + (f.radius + LABEL_GAP) * cos, f.center.y + (f.radius + LABEL_GAP) * sin);
             let x = if cos > 0.3 {
                 anchor.x
             } else if cos < -0.3 {
@@ -360,9 +351,7 @@ impl RadarChart {
                 continue;
             }
             let color = Self::color_of(index, s);
-            let corners: Vec<Point> = (0..f.count)
-                .map(|i| f.at(i, values.get(i).copied().unwrap_or(0.0)))
-                .collect();
+            let corners: Vec<Point> = (0..f.count).map(|i| f.at(i, values.get(i).copied().unwrap_or(0.0))).collect();
             if s.is_filled() {
                 fill_polygon(canvas, &corners, fade(color, 0.25));
             }
@@ -463,14 +452,7 @@ mod tests {
     use super::*;
 
     fn frame(count: usize) -> Frame {
-        Frame {
-            center: Point::new(0.0, 0.0),
-            radius: 100.0,
-            count,
-            hi: 10.0,
-            step: 2.5,
-            legend_y: None,
-        }
+        Frame { center: Point::new(0.0, 0.0), radius: 100.0, count, hi: 10.0, step: 2.5, legend_y: None }
     }
 
     #[test]

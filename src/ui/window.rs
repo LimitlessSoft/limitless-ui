@@ -55,10 +55,7 @@ impl WindowIcon {
         let rgba = rgba.into();
         let expected = width as usize * height as usize * 4;
         if width == 0 || height == 0 || rgba.len() != expected {
-            return Err(format!(
-                "icon is {width}x{height}, so it needs {expected} bytes of RGBA, got {}",
-                rgba.len()
-            ));
+            return Err(format!("icon is {width}x{height}, so it needs {expected} bytes of RGBA, got {}", rgba.len()));
         }
         Ok(WindowIcon { rgba: rgba.into(), width, height })
     }
@@ -176,11 +173,7 @@ impl Window {
             layout_pass: Cell::new(0),
             kept: RefCell::new(Vec::new()),
         }));
-        window
-            .0
-            .content
-            .children()
-            .set_window(WindowRef(Rc::downgrade(&window.0)));
+        window.0.content.children().set_window(WindowRef(Rc::downgrade(&window.0)));
         window
     }
 
@@ -366,9 +359,7 @@ impl Window {
             out.push(widget.clone_box());
         }
         if let Some(container) = widget.as_container() {
-            container
-                .children()
-                .for_each(|child| self.collect_focusable(child, out));
+            container.children().for_each(|child| self.collect_focusable(child, out));
         }
     }
 
@@ -425,11 +416,7 @@ impl Window {
     }
 
     pub(crate) fn is_focused(&self, base: &WidgetBase) -> bool {
-        self.0
-            .focused
-            .borrow()
-            .as_ref()
-            .is_some_and(|w| std::ptr::eq(w.base(), base))
+        self.0.focused.borrow().as_ref().is_some_and(|w| std::ptr::eq(w.base(), base))
     }
 
     /// Show `widget` above everything else, replacing any open popup or
@@ -454,10 +441,7 @@ impl Window {
 
     /// Put `widget` on top of the layer stack, closing nothing.
     pub(crate) fn push_layer(&self, widget: &dyn Widget, kind: Layer) {
-        self.0.layers.borrow_mut().push(LayerEntry {
-            widget: widget.clone_box(),
-            kind,
-        });
+        self.0.layers.borrow_mut().push(LayerEntry { widget: widget.clone_box(), kind });
     }
 
     /// Close the layer showing the widget with this `base`, and every layer
@@ -465,10 +449,7 @@ impl Window {
     pub(crate) fn close_layer(&self, base: &WidgetBase) -> bool {
         let removed = {
             let mut layers = self.0.layers.borrow_mut();
-            let Some(i) = layers
-                .iter()
-                .position(|l| std::ptr::eq(l.widget.base(), base))
-            else {
+            let Some(i) = layers.iter().position(|l| std::ptr::eq(l.widget.base(), base)) else {
                 return false;
             };
             layers.split_off(i)
@@ -483,10 +464,7 @@ impl Window {
     pub(crate) fn close_transient_layers(&self) -> bool {
         let removed = {
             let mut layers = self.0.layers.borrow_mut();
-            let keep = layers
-                .iter()
-                .rposition(|l| l.kind == Layer::Modal)
-                .map_or(0, |i| i + 1);
+            let keep = layers.iter().rposition(|l| l.kind == Layer::Modal).map_or(0, |i| i + 1);
             layers.split_off(keep)
         };
         let any = !removed.is_empty();
@@ -502,30 +480,17 @@ impl Window {
 
     /// The topmost layer and its kind.
     pub(crate) fn top_layer(&self) -> Option<(Box<dyn Widget>, Layer)> {
-        self.0
-            .layers
-            .borrow()
-            .last()
-            .map(|l| (l.widget.clone_box(), l.kind))
+        self.0.layers.borrow().last().map(|l| (l.widget.clone_box(), l.kind))
     }
 
     /// Handles to every layer, bottom to top.
     pub(crate) fn layers(&self) -> Vec<(Box<dyn Widget>, Layer)> {
-        self.0
-            .layers
-            .borrow()
-            .iter()
-            .map(|l| (l.widget.clone_box(), l.kind))
-            .collect()
+        self.0.layers.borrow().iter().map(|l| (l.widget.clone_box(), l.kind)).collect()
     }
 
     /// Whether the widget with this `base` is shown in a layer.
     pub(crate) fn is_popup(&self, base: &WidgetBase) -> bool {
-        self.0
-            .layers
-            .borrow()
-            .iter()
-            .any(|l| std::ptr::eq(l.widget.base(), base))
+        self.0.layers.borrow().iter().any(|l| std::ptr::eq(l.widget.base(), base))
     }
 
     /// Who gets the pointer at `at`: `Some(i)` for layer `i`, `None` for
@@ -564,9 +529,7 @@ impl Window {
             match self.top_layer() {
                 None if closed => return PressTarget::Blocked,
                 None => return PressTarget::Content,
-                Some((widget, kind)) if widget.rect().contains(at) => {
-                    return PressTarget::Layer(widget, kind)
-                }
+                Some((widget, kind)) if widget.rect().contains(at) => return PressTarget::Layer(widget, kind),
                 Some((_, Layer::Modal)) => return PressTarget::Blocked,
                 Some((widget, _)) => {
                     self.close_layer(widget.base());
@@ -600,17 +563,9 @@ impl Window {
     /// The innermost visible widget under `at` in `root` for which `get`
     /// returns something (the last child wins where children overlap).
     /// Widgets not laid out in the window's last layout are skipped.
-    fn find_at<T>(
-        &self,
-        root: &dyn Widget,
-        at: Point,
-        get: &dyn Fn(&WidgetBase) -> Option<T>,
-    ) -> Option<T> {
+    fn find_at<T>(&self, root: &dyn Widget, at: Point, get: &dyn Fn(&WidgetBase) -> Option<T>) -> Option<T> {
         let base = root.base();
-        if !root.is_visible()
-            || !base.laid_out_since(self.0.layout_pass.get())
-            || !base.rect().contains(at)
-        {
+        if !root.is_visible() || !base.laid_out_since(self.0.layout_pass.get()) || !base.rect().contains(at) {
             return None;
         }
         if let Some(container) = root.as_container() {
@@ -633,8 +588,7 @@ impl Window {
         let target = at.and_then(|at| {
             let root = self.root_at(at)?;
             self.find_at(root.as_ref(), at, &|base| {
-                base.tooltip()
-                    .map(|content| (base as *const WidgetBase as usize, content))
+                base.tooltip().map(|content| (base as *const WidgetBase as usize, content))
             })
         });
         self.0.tooltip.hover(target, at.unwrap_or_default());
@@ -703,11 +657,7 @@ impl Window {
         if cfg!(any(target_os = "android", target_os = "ios")) {
             return Decorations::System;
         }
-        self.0
-            .decorations
-            .borrow()
-            .clone()
-            .unwrap_or_else(|| theme::current().window.decorations.clone())
+        self.0.decorations.borrow().clone().unwrap_or_else(|| theme::current().window.decorations.clone())
     }
 
     /// True once after `set_decorations` / `set_resizable` was called.
@@ -901,9 +851,7 @@ mod tests {
             n.parent().add(&Label::new("added while scrolling"));
         });
         window.begin_layout();
-        window
-            .content()
-            .layout(&text, Point::ZERO, Constraints::tight(Size::new(400.0, 300.0)));
+        window.content().layout(&text, Point::ZERO, Constraints::tight(Size::new(400.0, 300.0)));
         n.focus();
         let r = n.rect();
         assert!(window.scroll(Point::new(r.x + 5.0, r.y + 5.0), 40.0));

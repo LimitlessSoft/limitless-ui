@@ -227,7 +227,13 @@ impl Widget for Breadcrumbs {
                 }
                 let current = self.is_current(part);
                 let over = !current && input.mouse.is_some_and(|p| pr.contains(p));
-                let color = if current { t.text } else if over { t.accent } else { t.text_dim };
+                let color = if current {
+                    t.text
+                } else if over {
+                    t.accent
+                } else {
+                    t.text_dim
+                };
                 let mut x = pr.x + PAD_X;
                 if part == Part::Item(0) {
                     if let Some(icon) = self.0.home_icon.get() {
@@ -248,19 +254,12 @@ impl Widget for Breadcrumbs {
     }
 
     fn click(&self, press: Point, release: Point, out: &mut Vec<Action>) {
-        let hit = self
-            .0
-            .parts
-            .borrow()
-            .iter()
-            .find(|(_, r)| r.contains(press) && r.contains(release))
-            .map(|&(part, _)| part);
+        let hit =
+            self.0.parts.borrow().iter().find(|(_, r)| r.contains(press) && r.contains(release)).map(|&(part, _)| part);
         let me = self.clone();
         match hit {
             Some(Part::More) => out.push(Box::new(move || me.0.expanded.set(true))),
-            Some(Part::Item(i)) if !self.is_current(Part::Item(i)) => {
-                out.push(Box::new(move || me.navigate(i)))
-            }
+            Some(Part::Item(i)) if !self.is_current(Part::Item(i)) => out.push(Box::new(move || me.navigate(i))),
             _ => {}
         }
     }

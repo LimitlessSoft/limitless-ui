@@ -285,13 +285,7 @@ pub(crate) fn fit_rect(fit: ImageFit, image: Size, room: Rect, align: (Align, Al
         Align::Center => free / 2.0,
         Align::End => free,
     };
-    Rect::new(
-        Point::new(
-            room.x + offset(align.0, room.w - size.w),
-            room.y + offset(align.1, room.h - size.h),
-        ),
-        size,
-    )
+    Rect::new(Point::new(room.x + offset(align.0, room.w - size.w), room.y + offset(align.1, room.h - size.h)), size)
 }
 
 impl Widget for Image {
@@ -361,11 +355,7 @@ impl Widget for Image {
                 Size::new(visible.w - 2.0 * b, visible.h - 2.0 * b),
             );
         }
-        canvas.draw_image(
-            &bitmap,
-            dest,
-            ImageStyle { opacity, smooth: self.0.smooth.get(), clip: Some(clip), radius },
-        );
+        canvas.draw_image(&bitmap, dest, ImageStyle { opacity, smooth: self.0.smooth.get(), clip: Some(clip), radius });
     }
 
     fn click(&self, press: Point, release: Point, out: &mut Vec<Action>) {
@@ -400,10 +390,7 @@ impl Image {
                 crate::ui::widgets::display_kit::ring(canvas, rect, radius, border, color);
             }
             let s = (rect.w.min(rect.h) * 0.4).min(48.0);
-            let icon = Rect::new(
-                Point::new(rect.x + (rect.w - s) / 2.0, rect.y + (rect.h - s) / 2.0),
-                Size::new(s, s),
-            );
+            let icon = Rect::new(Point::new(rect.x + (rect.w - s) / 2.0, rect.y + (rect.h - s) / 2.0), Size::new(s, s));
             icons::draw(canvas, Icon::Image, icon, t.text_dim);
         });
     }
@@ -427,17 +414,11 @@ mod tests {
         assert_eq!(fit_rect(ImageFit::Cover, img, room(), CENTER), r(10.0, -5.0, 100.0, 100.0));
         assert_eq!(fit_rect(ImageFit::Fill, img, room(), CENTER), room());
         assert_eq!(fit_rect(ImageFit::None, img, room(), CENTER), r(-40.0, -55.0, 200.0, 200.0));
-        assert_eq!(
-            fit_rect(ImageFit::None, img, room(), (Align::Start, Align::End)),
-            r(10.0, -130.0, 200.0, 200.0)
-        );
+        assert_eq!(fit_rect(ImageFit::None, img, room(), (Align::Start, Align::End)), r(10.0, -130.0, 200.0, 200.0));
         // ScaleDown shrinks big images, leaves small ones alone.
         assert_eq!(fit_rect(ImageFit::ScaleDown, img, room(), CENTER), r(35.0, 20.0, 50.0, 50.0));
         let small = Size::new(20.0, 10.0);
-        assert_eq!(
-            fit_rect(ImageFit::ScaleDown, small, room(), (Align::End, Align::Start)),
-            r(90.0, 20.0, 20.0, 10.0)
-        );
+        assert_eq!(fit_rect(ImageFit::ScaleDown, small, room(), (Align::End, Align::Start)), r(90.0, 20.0, 20.0, 10.0));
     }
 
     #[test]
@@ -472,9 +453,8 @@ mod tests {
     #[test]
     fn blit_one_to_one_is_exact() {
         let bmp = Bitmap::from_fn(3, 2, |x, y| Color::rgb((x as u32 * 50) << 16 | (y as u32 * 60)));
-        let Some(buf) = render(5, 4, 1.0, |c| {
-            c.draw_image(&bmp, rect(1.0, 1.0, 3.0, 2.0), ImageStyle::default())
-        }) else {
+        let Some(buf) = render(5, 4, 1.0, |c| c.draw_image(&bmp, rect(1.0, 1.0, 3.0, 2.0), ImageStyle::default()))
+        else {
             return;
         };
         for y in 0..4 {
@@ -492,9 +472,8 @@ mod tests {
     #[test]
     fn blit_blends_alpha_and_opacity() {
         let bmp = Bitmap::from_rgba(1, 1, vec![255, 0, 0, 128]);
-        let Some(buf) = render(1, 1, 1.0, |c| {
-            c.draw_image(&bmp, rect(0.0, 0.0, 1.0, 1.0), ImageStyle::default())
-        }) else {
+        let Some(buf) = render(1, 1, 1.0, |c| c.draw_image(&bmp, rect(0.0, 0.0, 1.0, 1.0), ImageStyle::default()))
+        else {
             return;
         };
         assert_eq!(buf[0], 0xFF7F7F);
@@ -512,8 +491,7 @@ mod tests {
         let bmp = Bitmap::from_rgba(2, 1, vec![0, 0, 0, 255, 255, 255, 255, 255]);
         let dest = rect(0.0, 0.0, 2.0, 0.5);
         // Scale 2: 2x1 logical = 4x1 physical, each image pixel spans two.
-        let Some(smooth) = render(4, 1, 2.0, |c| c.draw_image(&bmp, dest, ImageStyle::default()))
-        else {
+        let Some(smooth) = render(4, 1, 2.0, |c| c.draw_image(&bmp, dest, ImageStyle::default())) else {
             return;
         };
         assert_eq!(smooth.iter().map(|&p| red(p)).collect::<Vec<_>>(), [0, 64, 191, 255]);
@@ -528,9 +506,8 @@ mod tests {
     fn downscale_averages() {
         // A 4x1 checker shrunk to 1 pixel averages to mid gray.
         let bmp = Bitmap::from_fn(4, 1, |x, _| Color::rgb(if x % 2 == 0 { 0 } else { 0xFFFFFF }));
-        let Some(buf) = render(1, 1, 1.0, |c| {
-            c.draw_image(&bmp, rect(0.0, 0.0, 1.0, 1.0), ImageStyle::default())
-        }) else {
+        let Some(buf) = render(1, 1, 1.0, |c| c.draw_image(&bmp, rect(0.0, 0.0, 1.0, 1.0), ImageStyle::default()))
+        else {
             return;
         };
         assert!((120..=135).contains(&red(buf[0])), "{:x}", buf[0]);

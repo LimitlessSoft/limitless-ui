@@ -106,7 +106,11 @@ impl Touch {
                 let Some((since, from)) = recent.next() else { return Lift::Nothing };
                 let seconds = now.duration_since(*since).as_secs_f32();
                 let speed = (along(axis, self.last) - along(axis, *from)) / seconds.max(0.001);
-                if speed.abs() < SLOWEST { Lift::Nothing } else { Lift::Fling(axis, speed) }
+                if speed.abs() < SLOWEST {
+                    Lift::Nothing
+                } else {
+                    Lift::Fling(axis, speed)
+                }
             }
         }
     }

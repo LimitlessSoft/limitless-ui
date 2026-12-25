@@ -234,7 +234,11 @@ impl Heatmap {
             lo = lo.min(v);
             hi = hi.max(v);
         }
-        if lo.is_finite() { (lo, hi) } else { (0.0, 1.0) }
+        if lo.is_finite() {
+            (lo, hi)
+        } else {
+            (0.0, 1.0)
+        }
     }
 
     fn frame(&self, text: &Text) -> Frame {
@@ -248,20 +252,11 @@ impl Heatmap {
         let left = r.x + PAD + if label_w > 0.0 { label_w + LABEL_GAP } else { 0.0 };
         let has_cols = !self.0.columns.borrow().is_empty();
         let legend = self.0.legend.get();
-        let bottom = r.y + r.h
-            - PAD
-            - if has_cols { lh + 4.0 } else { 0.0 }
-            - if legend { SCALE_H + lh + 10.0 } else { 0.0 };
+        let bottom =
+            r.y + r.h - PAD - if has_cols { lh + 4.0 } else { 0.0 } - if legend { SCALE_H + lh + 10.0 } else { 0.0 };
         let grid = rect(left, r.y + PAD, (r.x + r.w - PAD - left + GAP).max(1.0), (bottom - r.y - PAD + GAP).max(1.0));
         let (lo, hi) = self.extent();
-        Frame {
-            grid,
-            rows,
-            cols,
-            lo,
-            hi,
-            scale_y: legend.then_some(r.y + r.h - PAD - SCALE_H - lh - 2.0),
-        }
+        Frame { grid, rows, cols, lo, hi, scale_y: legend.then_some(r.y + r.h - PAD - SCALE_H - lh - 2.0) }
     }
 
     fn fire_click(&self, row: usize, col: usize) {
@@ -328,7 +323,11 @@ impl Widget for Heatmap {
                     }
                     let color = mix(low, high, f.t(v));
                     if hovered == Some((row, col)) {
-                        canvas.fill_rounded_rect(rect(cell.x - 1.5, cell.y - 1.5, cell.w + 3.0, cell.h + 3.0), 3.0, theme.text);
+                        canvas.fill_rounded_rect(
+                            rect(cell.x - 1.5, cell.y - 1.5, cell.w + 3.0, cell.h + 3.0),
+                            3.0,
+                            theme.text,
+                        );
                     }
                     canvas.fill_rounded_rect(cell, 2.0, color);
                     if self.0.show_values.get() {

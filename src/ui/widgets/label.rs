@@ -109,9 +109,7 @@ impl Label {
     /// A bold title. `level` 1 is the largest; 1 to 4 (others are clamped).
     pub fn heading(text: impl Into<String>, level: u8) -> Self {
         let scale = HEADING_SCALE[(level.clamp(1, 4) - 1) as usize];
-        Label::new(text)
-            .size(theme::current().font_size * scale)
-            .bold(true)
+        Label::new(text).size(theme::current().font_size * scale).bold(true)
     }
 
     /// A clickable link: accent colored and underlined under the pointer.
@@ -288,7 +286,11 @@ impl Label {
         if self.0.link.get() {
             return if self.0.visited.get() { t.accent_pressed } else { t.accent };
         }
-        if self.0.muted.get() { t.text_dim } else { t.text }
+        if self.0.muted.get() {
+            t.text_dim
+        } else {
+            t.text
+        }
     }
 
     fn line_box(&self) -> f32 {
@@ -361,7 +363,11 @@ impl Widget for Label {
                         // Make sure it ends in "…", even if the line itself fits.
                         let more = format!("{own}{ELLIPSIS}");
                         let cut = display_kit::ellipsize(text, &more, font, avail.max(0.0));
-                        if cut.ends_with(ELLIPSIS) { cut } else { more }
+                        if cut.ends_with(ELLIPSIS) {
+                            cut
+                        } else {
+                            more
+                        }
                     } else {
                         format!("{own}{ELLIPSIS}")
                     }

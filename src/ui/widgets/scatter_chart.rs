@@ -9,8 +9,8 @@ use crate::ui::theme;
 use crate::ui::widget::{Action, Constraints, Input, Sizing, Widget, WidgetBase};
 
 use super::chart_kit::{
-    dot, draw_marker, fade, legend_width, paint_tip, paint_toggle_legend, palette, pick_size, plain, rect,
-    small_font, stroke_dashed, AxisOpts, Format, Marker, Scale, PAD,
+    dot, draw_marker, fade, legend_width, paint_tip, paint_toggle_legend, palette, pick_size, plain, rect, small_font,
+    stroke_dashed, AxisOpts, Format, Marker, Scale, PAD,
 };
 
 type ClickFn = Box<dyn FnMut(&ScatterChart, &ScatterHit)>;
@@ -158,17 +158,12 @@ struct Frame {
 
 impl Frame {
     fn at(&self, x: f32, y: f32) -> Point {
-        Point::new(
-            self.plot.x + self.plot.w * self.x.t(x),
-            self.plot.y + self.plot.h * (1.0 - self.y.t(y)),
-        )
+        Point::new(self.plot.x + self.plot.w * self.x.t(x), self.plot.y + self.plot.h * (1.0 - self.y.t(y)))
     }
 
     fn radius(&self, size: Option<f32>) -> f32 {
         match size {
-            Some(s) if self.max_size > 0.0 => {
-                (BUBBLE_MAX * (s.max(0.0) / self.max_size).sqrt()).max(BUBBLE_MIN)
-            }
+            Some(s) if self.max_size > 0.0 => (BUBBLE_MAX * (s.max(0.0) / self.max_size).sqrt()).max(BUBBLE_MIN),
             _ => POINT_R,
         }
     }
@@ -382,24 +377,16 @@ impl ScatterChart {
         let y = Scale::fit(ys, ticks_y, &self.0.y_axis.borrow());
         let y_format = self.format(false);
 
-        let axis_w = y.ticks().iter().map(|&v| text.measure(&y.label(v, y_format.as_ref()), font).w).fold(0.0, f32::max);
+        let axis_w =
+            y.ticks().iter().map(|&v| text.measure(&y.label(v, y_format.as_ref()), font).w).fold(0.0, f32::max);
         let left = r.x + PAD + axis_w + AXIS_GAP;
         let right = r.x + r.w - PAD - BUBBLE_MAX / 2.0;
         let plot_w = (right - left).max(1.0);
         let ticks_x = (plot_w / TICK_SPACING_X).floor().max(2.0) as usize;
         let x = Scale::fit(xs, ticks_x, &self.0.x_axis.borrow());
 
-        let max_size = series
-            .iter()
-            .flat_map(|s| (0..s.points.len()).filter_map(|i| s.size(i)))
-            .fold(0.0, f32::max);
-        Frame {
-            plot: rect(left, top, plot_w, plot_h),
-            x,
-            y,
-            max_size,
-            top_row: top_row.then_some(r.y + PAD),
-        }
+        let max_size = series.iter().flat_map(|s| (0..s.points.len()).filter_map(|i| s.size(i))).fold(0.0, f32::max);
+        Frame { plot: rect(left, top, plot_w, plot_h), x, y, max_size, top_row: top_row.then_some(r.y + PAD) }
     }
 
     fn paint_axes(&self, canvas: &mut Canvas, f: &Frame) {
@@ -545,7 +532,11 @@ impl Widget for ScatterChart {
                 }
                 let title = |t: &RefCell<String>, fallback: &str| {
                     let t = t.borrow();
-                    if t.is_empty() { fallback.to_string() } else { t.clone() }
+                    if t.is_empty() {
+                        fallback.to_string()
+                    } else {
+                        t.clone()
+                    }
                 };
                 let (fx, fy) = (self.format(true), self.format(false));
                 rows.push((None, format!("{}: {}", title(&self.0.x_title, "x"), f.x.value(x, fx.as_ref()))));
@@ -590,10 +581,7 @@ mod tests {
 
     #[test]
     fn extent_skips_missing_points() {
-        let series = [
-            ScatterSeries::new("a", [(1.0, 5.0), (f32::NAN, 100.0)]),
-            ScatterSeries::new("b", [(-3.0, 2.0)]),
-        ];
+        let series = [ScatterSeries::new("a", [(1.0, 5.0), (f32::NAN, 100.0)]), ScatterSeries::new("b", [(-3.0, 2.0)])];
         assert_eq!(extent(&series), Some(((-3.0, 1.0), (2.0, 5.0))));
         assert_eq!(extent(&[]), None);
     }

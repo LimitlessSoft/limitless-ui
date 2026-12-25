@@ -3,11 +3,11 @@ use std::f32::consts::TAU;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use crate::ui::animation::FrameClock;
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::animation::FrameClock;
 use crate::ui::animation::{ease_out, request_frame};
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
@@ -418,19 +418,14 @@ impl Toast {
 
     /// How long the pointer has been over it in all, up to `now`.
     fn paused(&self, now: Instant) -> Duration {
-        let ongoing = self
-            .0
-            .paused_since
-            .get()
-            .map_or(Duration::ZERO, |p| now.saturating_duration_since(p));
+        let ongoing = self.0.paused_since.get().map_or(Duration::ZERO, |p| now.saturating_duration_since(p));
         self.0.paused_for.get() + ongoing
     }
 
     /// When it starts fading out on its own, if it does.
     fn deadline(&self, now: Instant) -> Option<Instant> {
         let shown = self.0.shown_at.get()?;
-        self.counts_down()
-            .then(|| shown + self.0.duration.get() + self.paused(now))
+        self.counts_down().then(|| shown + self.0.duration.get() + self.paused(now))
     }
 
     /// Time left before it fades out on its own.
@@ -518,11 +513,7 @@ impl ToastStack {
         let mut toasts = self.0.toasts.borrow_mut();
         toasts.retain(|t| !Rc::ptr_eq(&t.0, &toast.0));
         let id = toast.0.id.borrow().clone();
-        let same = id.and_then(|id| {
-            toasts
-                .iter()
-                .position(|t| t.0.id.borrow().as_deref() == Some(id.as_str()))
-        });
+        let same = id.and_then(|id| toasts.iter().position(|t| t.0.id.borrow().as_deref() == Some(id.as_str())));
         match same {
             Some(i) => {
                 let old = std::mem::replace(&mut toasts[i], toast);
@@ -572,9 +563,7 @@ impl ToastStack {
             if let Some(f) = action {
                 (f.borrow_mut())();
             }
-        } else if toast.0.close_rect.get().is_some_and(|r| r.contains(at))
-            || toast.0.dismiss_on_click.get()
-        {
+        } else if toast.0.close_rect.get().is_some_and(|r| r.contains(at)) || toast.0.dismiss_on_click.get() {
             toast.dismiss();
         }
         true
@@ -620,19 +609,11 @@ impl Widget for ToastStack {
                 let size = lay_out_toast(toast, text, base_font, area);
                 let x = match position {
                     ToastPosition::TopLeft | ToastPosition::BottomLeft => area.x + MARGIN,
-                    ToastPosition::TopCenter | ToastPosition::BottomCenter => {
-                        area.x + (area.w - size.w) / 2.0
-                    }
-                    ToastPosition::TopRight | ToastPosition::BottomRight => {
-                        area.x + area.w - MARGIN - size.w
-                    }
+                    ToastPosition::TopCenter | ToastPosition::BottomCenter => area.x + (area.w - size.w) / 2.0,
+                    ToastPosition::TopRight | ToastPosition::BottomRight => area.x + area.w - MARGIN - size.w,
                 }
                 .max(area.x);
-                let y = if position.is_top() {
-                    area.y + offset
-                } else {
-                    area.y + area.h - offset - size.h
-                };
+                let y = if position.is_top() { area.y + offset } else { area.y + area.h - offset - size.h };
                 let rect = Rect::new(Point::new(x, y), size);
                 place_parts(toast, rect);
                 offset += size.h + GAP;
@@ -665,33 +646,22 @@ fn lay_out_toast(toast: &Toast, text: &Text, base_font: f32, area: Rect) -> Size
     let line_h = text.line_height(font);
     let (pad_x, pad_y, stripe) = (PAD_X * k, PAD_Y * k, STRIPE * k);
     let icon_w = if has_icon(toast) { (ICON + ICON_GAP) * k } else { 0.0 };
-    let button_w = toast
-        .0
-        .action
-        .borrow()
-        .as_ref()
-        .map_or(0.0, |(label, _)| text.measure(label, font).w + 2.0 * ACTION_PAD * k);
+    let button_w =
+        toast.0.action.borrow().as_ref().map_or(0.0, |(label, _)| text.measure(label, font).w + 2.0 * ACTION_PAD * k);
     toast.0.action_w.set(button_w);
     let action_w = if button_w > 0.0 { button_w + ACTION_GAP * k } else { 0.0 };
     let close_w = if toast.0.closable.get() { CLOSE * k + 4.0 * k } else { 0.0 };
     let extras = icon_w + action_w + close_w;
-    let max_text = (MAX_TEXT_W * k)
-        .min(area.w - 2.0 * MARGIN - 2.0 * pad_x - stripe - extras)
-        .max(40.0);
+    let max_text = (MAX_TEXT_W * k).min(area.w - 2.0 * MARGIN - 2.0 * pad_x - stripe - extras).max(40.0);
     let title = toast.0.title.borrow().clone();
     let title_h = if title.is_some() { line_h + TITLE_GAP * k } else { 0.0 };
     let title_w = title.as_ref().map_or(0.0, |t| text.measure(t, font).w);
     let lines = wrap(text, &toast.0.text.borrow(), font, max_text);
-    let text_w = lines
-        .iter()
-        .map(|l| text.measure(l, font).w)
-        .fold(title_w.min(max_text), f32::max);
+    let text_w = lines.iter().map(|l| text.measure(l, font).w).fold(title_w.min(max_text), f32::max);
     let text_h = lines.len().max(1) as f32 * line_h + title_h;
     let bar_h = if toast.0.progress_bar.get() && toast.counts_down() { PROGRESS * k } else { 0.0 };
-    let size = Size::new(
-        text_w + extras + 2.0 * pad_x + stripe,
-        text_h.max(icon_w.min(ICON * k)) + 2.0 * pad_y + bar_h,
-    );
+    let size =
+        Size::new(text_w + extras + 2.0 * pad_x + stripe, text_h.max(icon_w.min(ICON * k)) + 2.0 * pad_y + bar_h);
     toast.0.line_height.set(line_h);
     toast.0.font_size.set(font);
     *toast.0.lines.borrow_mut() = lines;
@@ -735,10 +705,7 @@ fn paint_toast(toast: &Toast, canvas: &mut Canvas, input: &Input, now: Instant) 
     if animating || kind == ToastKind::Loading || counting {
         request_frame();
     }
-    let fade = |c: Color| Color {
-        a: (c.a as f32 * k) as u8,
-        ..c
-    };
+    let fade = |c: Color| Color { a: (c.a as f32 * k) as u8, ..c };
     let scale = toast.0.scale.get();
     let radius = t.radius * scale;
     let stripe_w = STRIPE * scale;
@@ -758,10 +725,7 @@ fn paint_toast(toast: &Toast, canvas: &mut Canvas, input: &Input, now: Instant) 
     canvas.fill_rounded_rect(rect, radius, fade(t.border));
     canvas.fill_rounded_rect(rect.inset(1.0), radius - 1.0, fade(t.surface));
     let color = kind.color();
-    let stripe = Rect::new(
-        Point::new(rect.x + 1.0, rect.y + 1.0),
-        Size::new(stripe_w, rect.h - 2.0),
-    );
+    let stripe = Rect::new(Point::new(rect.x + 1.0, rect.y + 1.0), Size::new(stripe_w, rect.h - 2.0));
     canvas.with_clip(stripe, |c| {
         c.fill_rounded_rect(rect.inset(1.0), radius - 1.0, fade(color));
     });
@@ -770,10 +734,7 @@ fn paint_toast(toast: &Toast, canvas: &mut Canvas, input: &Input, now: Instant) 
     let mut x = rect.x + stripe_w + PAD_X * scale;
     let top = rect.y + PAD_Y * scale;
     if has_icon(toast) {
-        let icon = Rect::new(
-            Point::new(x, top + (line_h - ICON * scale) / 2.0),
-            Size::new(ICON * scale, ICON * scale),
-        );
+        let icon = Rect::new(Point::new(x, top + (line_h - ICON * scale) / 2.0), Size::new(ICON * scale, ICON * scale));
         match kind.icon() {
             Some(i) => icons::draw(canvas, i, icon, fade(color)),
             None => paint_spinner(canvas, icon, fade(color)),
@@ -809,10 +770,8 @@ fn paint_toast(toast: &Toast, canvas: &mut Canvas, input: &Input, now: Instant) 
         let left = toast.remaining(now);
         let h = PROGRESS * scale;
         let inner = rect.inset(1.0);
-        let bar = Rect::new(
-            Point::new(inner.x + stripe_w, inner.y + inner.h - h),
-            Size::new((inner.w - stripe_w) * left, h),
-        );
+        let bar =
+            Rect::new(Point::new(inner.x + stripe_w, inner.y + inner.h - h), Size::new((inner.w - stripe_w) * left, h));
         canvas.with_clip(inner, |c| c.fill_rect(bar, fade(color)));
     }
 }
@@ -856,11 +815,7 @@ pub(crate) fn wrap(text: &Text, s: &str, font: f32, max: f32) -> Vec<String> {
     for para in s.split('\n') {
         let mut line = String::new();
         for word in para.split(' ') {
-            let candidate = if line.is_empty() {
-                word.to_string()
-            } else {
-                format!("{line} {word}")
-            };
+            let candidate = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
             if !line.is_empty() && text.measure(&candidate, font).w > max {
                 lines.push(std::mem::replace(&mut line, word.to_string()));
             } else {
@@ -956,11 +911,7 @@ mod tests {
             .show(&window);
         let stack = window.toasts();
         stack.layout(&text, Point::ZERO, Constraints::loose(Size::new(600.0, 400.0)));
-        let (r, a, x) = (
-            toast.0.rect.get(),
-            toast.0.action_rect.get().unwrap(),
-            toast.0.close_rect.get().unwrap(),
-        );
+        let (r, a, x) = (toast.0.rect.get(), toast.0.action_rect.get().unwrap(), toast.0.close_rect.get().unwrap());
         assert!(r.contains(a.origin()) && r.contains(x.origin()));
         assert!(a.x + a.w <= x.x);
         // A click on the text does nothing when dismiss_on_click is off.
