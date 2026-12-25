@@ -18,8 +18,8 @@ use std::sync::Arc;
 use winit::event_loop::OwnedDisplayHandle;
 use winit::window::Window as OsWindow;
 
-use crate::platform::backend::Backend;
 use crate::base::color::Color;
+use crate::platform::backend::Backend;
 use crate::render::canvas::Canvas;
 use crate::render::frame::{Damage, PxRect};
 use crate::render::list::{DisplayList, Inst, TexKey, ATLAS, DATA_TEX, DATA_WIDTH};
@@ -638,7 +638,11 @@ impl Gpu {
             },
             wgpu::TexelCopyBufferInfo {
                 buffer: &readback,
-                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(height) },
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(row),
+                    rows_per_image: Some(height),
+                },
             },
             wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
         );
@@ -677,7 +681,8 @@ impl Gpu {
             if up.width == 0 || up.height == 0 || up.width > max || up.height > max {
                 continue; // too big for this GPU: not drawn
             }
-            let texture = self.device.create_texture(&texture_desc(up.width, up.height, wgpu::TextureFormat::Rgba8Unorm));
+            let texture =
+                self.device.create_texture(&texture_desc(up.width, up.height, wgpu::TextureFormat::Rgba8Unorm));
             self.queue.write_texture(
                 wgpu::TexelCopyTextureInfo {
                     texture: &texture,
@@ -732,7 +737,11 @@ impl Gpu {
                     aspect: wgpu::TextureAspect::All,
                 },
                 bytes,
-                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w as u32 * 16), rows_per_image: Some(height as u32) },
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(w as u32 * 16),
+                    rows_per_image: Some(height as u32),
+                },
                 wgpu::Extent3d { width: w as u32, height: height as u32, depth_or_array_layers: 1 },
             );
         }
@@ -896,7 +905,9 @@ mod tests {
             c.fill_rounded_rect(r(100.0, 10.0, 90.0, 50.0), 12.0, Color::rgba(0x3366FF, 180));
             c.stroke_rounded_rect(r(200.0, 10.0, 100.0, 60.0), 10.0, 2.0, Color::rgb(0xFFFFFF));
             c.with_opacity(0.5, |c| c.fill_rect(r(20.0, 50.0, 60.0, 60.0), Color::rgb(0x00FF00)));
-            c.with_clip(r(0.0, 80.0, 150.0, 40.0), |c| c.fill_rounded_rect(r(10.0, 70.0, 200.0, 80.0), 20.0, Color::rgb(0xAA00AA)));
+            c.with_clip(r(0.0, 80.0, 150.0, 40.0), |c| {
+                c.fill_rounded_rect(r(10.0, 70.0, 200.0, 80.0), 20.0, Color::rgb(0xAA00AA))
+            });
         });
         check("scaled", g, |c| {
             bg(c);
@@ -912,15 +923,31 @@ mod tests {
             bg(c);
             c.fill_circle(Point::new(40.0, 40.0), 25.0, Color::rgb(0xFF0000));
             c.fill_arc(Ring::ring(Point::new(120.0, 50.0), 30.0, 6.0), Color::rgb(0x00FFAA));
-            c.fill_arc(Ring::stroke(Point::new(220.0, 60.0), 35.0, 8.0, 0.3, 4.0).with_round_caps(), Color::rgba(0xFFFF00, 200));
-            let slice = Ring { center: Point::new(80.0, 160.0), outer: 60.0, inner: 20.0, start: -1.0, sweep: 2.0, round_caps: false, inset: 3.0 };
+            c.fill_arc(
+                Ring::stroke(Point::new(220.0, 60.0), 35.0, 8.0, 0.3, 4.0).with_round_caps(),
+                Color::rgba(0xFFFF00, 200),
+            );
+            let slice = Ring {
+                center: Point::new(80.0, 160.0),
+                outer: 60.0,
+                inner: 20.0,
+                start: -1.0,
+                sweep: 2.0,
+                round_caps: false,
+                inset: 3.0,
+            };
             c.fill_arc(slice, Color::rgb(0x8888FF));
         });
         check("lines and triangles", g, |c| {
             bg(c);
             c.stroke_line(Point::new(10.0, 10.0), Point::new(300.0, 200.0), 2.5, Color::rgb(0xFFFFFF));
             c.stroke_line(Point::new(10.0, 200.0), Point::new(150.0, 20.0), 1.0, Color::rgb(0x00FF00));
-            c.fill_triangle(Point::new(200.0, 30.0), Point::new(300.0, 120.0), Point::new(180.0, 150.0), Color::rgb(0xFF00FF));
+            c.fill_triangle(
+                Point::new(200.0, 30.0),
+                Point::new(300.0, 120.0),
+                Point::new(180.0, 150.0),
+                Color::rgb(0xFF00FF),
+            );
         });
         check("thin triangles", g, |c| {
             bg(c);
@@ -947,13 +974,23 @@ mod tests {
         });
         check("masks", g, |c| {
             bg(c);
-            let paint = Paint::linear(Point::new(10.0, 0.0), Point::new(200.0, 0.0), Color::rgb(0xFF0000), Color::rgba(0x0000FF, 128));
+            let paint = Paint::linear(
+                Point::new(10.0, 0.0),
+                Point::new(200.0, 0.0),
+                Color::rgb(0xFF0000),
+                Color::rgba(0x0000FF, 128),
+            );
             c.fill_rounded_rect(r(10.0, 10.0, 190.0, 60.0), 8.0, paint);
-            c.fill_polygon(&[Point::new(20.0, 100.0), Point::new(120.0, 90.0), Point::new(80.0, 200.0)], Color::rgb(0x00FFFF));
+            c.fill_polygon(
+                &[Point::new(20.0, 100.0), Point::new(120.0, 90.0), Point::new(80.0, 200.0)],
+                Color::rgb(0x00FFFF),
+            );
             let top = [Point::new(150.0, 150.0), Point::new(200.0, 100.0), Point::new(300.0, 130.0)];
             c.fill_area(&top, &[Point::new(150.0, 220.0), Point::new(300.0, 220.0)], Color::rgba(0x88FF88, 160));
             c.keyed(r(220.0, 20.0, 40.0, 40.0), 7u8, |c| {
-                c.fill_shape(r(220.0, 20.0, 40.0, 40.0), Color::rgb(0xFFFFFF), |p| (p.x - 240.0).hypot(p.y - 40.0) < 15.0)
+                c.fill_shape(r(220.0, 20.0, 40.0, 40.0), Color::rgb(0xFFFFFF), |p| {
+                    (p.x - 240.0).hypot(p.y - 40.0) < 15.0
+                })
             });
             // Opacity applies to each shape, also inside a mask: where
             // these strokes overlap they show through each other.
@@ -962,7 +999,12 @@ mod tests {
                     for i in 0..4 {
                         let x = 225.0 + i as f32 * 18.0;
                         c.stroke_line(Point::new(x, 75.0), Point::new(x + 10.0, 105.0), 4.0, Color::rgb(0xFFFFFF));
-                        c.stroke_line(Point::new(x + 10.0, 105.0), Point::new(x + 18.0, 75.0), 4.0, Color::rgb(0xFFFFFF));
+                        c.stroke_line(
+                            Point::new(x + 10.0, 105.0),
+                            Point::new(x + 18.0, 75.0),
+                            4.0,
+                            Color::rgb(0xFFFFFF),
+                        );
                     }
                 })
             });
@@ -970,14 +1012,28 @@ mod tests {
         check("areas", g, |c| {
             bg(c);
             // Chart-like: jagged top, flat bottom, gradient fading down.
-            let top: Vec<Point> = (0..60).map(|i| Point::new(10.3 + i as f32 * 4.9, 60.0 + ((i * 37 % 23) as f32 - 11.0) * 2.7)).collect();
-            let fade = Paint::linear(Point::new(0.0, 30.0), Point::new(0.0, 110.0), Color::rgba(0x33CC88, 220), Color::rgba(0x33CC88, 20));
+            let top: Vec<Point> = (0..60)
+                .map(|i| Point::new(10.3 + i as f32 * 4.9, 60.0 + ((i * 37 % 23) as f32 - 11.0) * 2.7))
+                .collect();
+            let fade = Paint::linear(
+                Point::new(0.0, 30.0),
+                Point::new(0.0, 110.0),
+                Color::rgba(0x33CC88, 220),
+                Color::rgba(0x33CC88, 20),
+            );
             c.fill_area(&top, &[Point::new(10.3, 110.0), Point::new(299.4, 110.0)], fade);
             // Top and bottom cross; bottom has its own breakpoints.
             let a = [Point::new(20.0, 150.0), Point::new(120.0, 210.0), Point::new(220.0, 140.0)];
-            let b = [Point::new(20.0, 200.0), Point::new(90.0, 160.0), Point::new(170.0, 190.0), Point::new(220.0, 170.0)];
+            let b =
+                [Point::new(20.0, 200.0), Point::new(90.0, 160.0), Point::new(170.0, 190.0), Point::new(220.0, 170.0)];
             c.fill_area(&a, &b, Color::rgba(0xFF8844, 180));
-            c.with_opacity(0.5, |c| c.fill_area(&[Point::new(240.0, 130.0), Point::new(310.0, 180.0)], &[Point::new(240.0, 230.0)], Color::rgb(0x4488FF)));
+            c.with_opacity(0.5, |c| {
+                c.fill_area(
+                    &[Point::new(240.0, 130.0), Point::new(310.0, 180.0)],
+                    &[Point::new(240.0, 230.0)],
+                    Color::rgb(0x4488FF),
+                )
+            });
         });
         let rgb = |v, a| Color::rgba(v, a);
         let stops3 = Stops::new(&[(0.0, rgb(0xFF0000, 255)), (0.5, rgb(0x00FF00, 200)), (1.0, rgb(0x0000FF, 255))]);
@@ -994,23 +1050,47 @@ mod tests {
         let stops8 = Stops::even(&rainbow.map(|v| rgb(v, 255)));
         check_native("gradients", g, |c| {
             bg(c);
-            let lin = |a: (f32, f32), b: (f32, f32), stops| Paint::Linear { from: Point::new(a.0, a.1), to: Point::new(b.0, b.1), stops };
+            let lin = |a: (f32, f32), b: (f32, f32), stops| Paint::Linear {
+                from: Point::new(a.0, a.1),
+                to: Point::new(b.0, b.1),
+                stops,
+            };
             c.fill_rounded_rect(r(10.0, 10.0, 140.0, 50.0), 10.0, lin((10.0, 10.0), (150.0, 60.0), stops3));
             c.fill_rounded_rect(r(160.0, 10.3, 150.0, 50.0), 0.0, lin((170.0, 70.0), (290.0, 5.0), stops5));
             c.fill_rounded_rect(r(10.5, 70.0, 300.0, 24.0), 12.0, lin((10.0, 0.0), (310.0, 0.0), stops8));
             c.stroke_rounded_rect(r(10.0, 100.0, 140.0, 60.0), 14.0, 5.0, lin((10.0, 160.0), (80.0, 100.0), stops8));
             c.stroke_rounded_rect(r(160.0, 100.0, 150.0, 60.0), 6.0, 2.5, lin((160.0, 100.0), (310.0, 100.0), stops5));
-            let top: Vec<Point> = (0..30).map(|i| Point::new(10.0 + i as f32 * 10.0, 190.0 + ((i * 7 % 11) as f32 - 5.0) * 3.0)).collect();
-            c.fill_area(&top, &[Point::new(10.0, 235.0), Point::new(300.0, 235.0)], lin((0.0, 170.0), (60.0, 240.0), stops3));
+            let top: Vec<Point> = (0..30)
+                .map(|i| Point::new(10.0 + i as f32 * 10.0, 190.0 + ((i * 7 % 11) as f32 - 5.0) * 3.0))
+                .collect();
+            c.fill_area(
+                &top,
+                &[Point::new(10.0, 235.0), Point::new(300.0, 235.0)],
+                lin((0.0, 170.0), (60.0, 240.0), stops3),
+            );
             // A degenerate gradient (from == to): the first stop everywhere.
             c.fill_rounded_rect(r(280.0, 170.0, 30.0, 20.0), 4.0, lin((290.0, 180.0), (290.0, 180.0), stops5));
             // One stop: one color.
-            c.fill_rounded_rect(r(280.0, 200.0, 30.0, 20.0), 0.0, lin((0.0, 0.0), (1.0, 0.0), Stops::new(&[(0.5, rgb(0xFF8800, 200))])));
+            c.fill_rounded_rect(
+                r(280.0, 200.0, 30.0, 20.0),
+                0.0,
+                lin((0.0, 0.0), (1.0, 0.0), Stops::new(&[(0.5, rgb(0xFF8800, 200))])),
+            );
         });
         check_native("checker and stripes", g, |c| {
             bg(c);
-            let checker = Paint::Checker { origin: Point::new(10.3, 10.7), cell: 7.0, a: rgb(0xFFFFFF, 255), b: rgb(0x888888, 255) };
-            let fine = Paint::Checker { origin: Point::new(-3.1, 2.2), cell: 2.5, a: rgb(0xFF0000, 200), b: rgb(0x0000FF, 90) };
+            let checker = Paint::Checker {
+                origin: Point::new(10.3, 10.7),
+                cell: 7.0,
+                a: rgb(0xFFFFFF, 255),
+                b: rgb(0x888888, 255),
+            };
+            let fine = Paint::Checker {
+                origin: Point::new(-3.1, 2.2),
+                cell: 2.5,
+                a: rgb(0xFF0000, 200),
+                b: rgb(0x0000FF, 90),
+            };
             let stripes = Paint::Stripes { period: 12.0, offset: 3.3, color: rgb(0xFFDD00, 255) };
             let thin = Paint::Stripes { period: 5.0, offset: -1.7, color: rgb(0x55FFAA, 180) };
             c.fill_rounded_rect(r(10.3, 10.7, 100.0, 60.0), 9.0, checker);
@@ -1028,48 +1108,77 @@ mod tests {
             // Convex, concave, self-intersecting (a star: its middle is
             // outside under even-odd), and one sharing a vertical edge
             // with sample-aligned coordinates.
-            let hex: Vec<Point> = (0..6).map(|i| {
-                let a = i as f32 * std::f32::consts::TAU / 6.0 + 0.2;
-                Point::new(60.0 + 45.0 * a.cos(), 60.0 + 45.0 * a.sin())
-            }).collect();
+            let hex: Vec<Point> = (0..6)
+                .map(|i| {
+                    let a = i as f32 * std::f32::consts::TAU / 6.0 + 0.2;
+                    Point::new(60.0 + 45.0 * a.cos(), 60.0 + 45.0 * a.sin())
+                })
+                .collect();
             c.fill_polygon(&hex, rgb(0x33AAFF, 255));
             let arrow = [
-                Point::new(120.0, 20.0), Point::new(200.0, 60.3), Point::new(120.0, 100.0),
-                Point::new(140.5, 60.0), Point::new(110.0, 40.0),
+                Point::new(120.0, 20.0),
+                Point::new(200.0, 60.3),
+                Point::new(120.0, 100.0),
+                Point::new(140.5, 60.0),
+                Point::new(110.0, 40.0),
             ];
             c.fill_polygon(&arrow, rgb(0xFF8844, 200));
-            let star: Vec<Point> = (0..5).map(|i| {
-                let a = i as f32 * 2.0 * std::f32::consts::TAU / 5.0 - std::f32::consts::FRAC_PI_2;
-                Point::new(260.0 + 50.0 * a.cos(), 60.0 + 50.0 * a.sin())
-            }).collect();
+            let star: Vec<Point> = (0..5)
+                .map(|i| {
+                    let a = i as f32 * 2.0 * std::f32::consts::TAU / 5.0 - std::f32::consts::FRAC_PI_2;
+                    Point::new(260.0 + 50.0 * a.cos(), 60.0 + 50.0 * a.sin())
+                })
+                .collect();
             c.fill_polygon(&star, rgb(0xFFFF66, 255));
-            let bowtie = [Point::new(20.0, 130.0), Point::new(140.0, 220.0), Point::new(140.0, 130.0), Point::new(20.0, 220.0)];
+            let bowtie =
+                [Point::new(20.0, 130.0), Point::new(140.0, 220.0), Point::new(140.0, 130.0), Point::new(20.0, 220.0)];
             c.fill_polygon(&bowtie, rgb(0x66FF99, 230));
-            c.fill_polygon(&[Point::new(160.0, 130.0), Point::new(200.0, 130.0), Point::new(200.0, 180.0), Point::new(160.25, 180.0)], rgb(0xFF00AA, 255));
+            c.fill_polygon(
+                &[
+                    Point::new(160.0, 130.0),
+                    Point::new(200.0, 130.0),
+                    Point::new(200.0, 180.0),
+                    Point::new(160.25, 180.0),
+                ],
+                rgb(0xFF00AA, 255),
+            );
             // Radar-chart like: many corners, translucent, overlapping.
-            let radar: Vec<Point> = (0..40).map(|i| {
-                let a = i as f32 * std::f32::consts::TAU / 40.0;
-                let d = 25.0 + ((i * 13 % 7) as f32) * 4.0;
-                Point::new(260.0 + d * a.cos(), 180.0 + d * a.sin())
-            }).collect();
+            let radar: Vec<Point> = (0..40)
+                .map(|i| {
+                    let a = i as f32 * std::f32::consts::TAU / 40.0;
+                    let d = 25.0 + ((i * 13 % 7) as f32) * 4.0;
+                    Point::new(260.0 + d * a.cos(), 180.0 + d * a.sin())
+                })
+                .collect();
             c.fill_polygon(&radar, rgb(0x8888FF, 140));
         });
         check_native("paint opacity and clips", g, |c| {
             bg(c);
             let lin = Paint::Linear { from: Point::new(0.0, 0.0), to: Point::new(150.0, 100.0), stops: stops8 };
-            let checker = Paint::Checker { origin: Point::ZERO, cell: 9.0, a: rgb(0xFFFFFF, 255), b: rgb(0x000000, 255) };
+            let checker =
+                Paint::Checker { origin: Point::ZERO, cell: 9.0, a: rgb(0xFFFFFF, 255), b: rgb(0x000000, 255) };
             let stripes = Paint::Stripes { period: 9.0, offset: 0.0, color: rgb(0xFF3366, 255) };
             c.with_opacity(0.6, |c| {
                 c.fill_rounded_rect(r(10.0, 10.0, 140.0, 90.0), 12.0, lin);
                 c.stroke_rounded_rect(r(160.0, 10.0, 150.0, 90.0), 10.0, 7.0, checker);
                 c.fill_area(&[Point::new(10.0, 120.0), Point::new(150.0, 110.0)], &[Point::new(10.0, 160.0)], stripes);
-                c.fill_polygon(&[Point::new(170.0, 110.0), Point::new(300.0, 120.0), Point::new(220.0, 170.0)], rgb(0x00FFFF, 255));
+                c.fill_polygon(
+                    &[Point::new(170.0, 110.0), Point::new(300.0, 120.0), Point::new(220.0, 170.0)],
+                    rgb(0x00FFFF, 255),
+                );
             });
             c.with_clip(r(30.5, 170.0, 230.0, 50.0), |c| {
                 c.fill_rounded_rect(r(10.0, 160.0, 120.0, 75.0), 20.0, checker);
                 c.with_opacity(0.4, |c| c.stroke_rounded_rect(r(140.0, 160.0, 120.0, 75.0), 15.0, 8.0, lin));
-                c.fill_polygon(&[Point::new(200.0, 150.0), Point::new(310.0, 200.0), Point::new(200.0, 235.0)], rgb(0xFFAA00, 255));
-                c.fill_area(&[Point::new(100.0, 165.0), Point::new(300.0, 190.0)], &[Point::new(100.0, 230.0)], stripes);
+                c.fill_polygon(
+                    &[Point::new(200.0, 150.0), Point::new(310.0, 200.0), Point::new(200.0, 235.0)],
+                    rgb(0xFFAA00, 255),
+                );
+                c.fill_area(
+                    &[Point::new(100.0, 165.0), Point::new(300.0, 190.0)],
+                    &[Point::new(100.0, 230.0)],
+                    stripes,
+                );
             });
         });
         check_native("many paints", g, |c| {
@@ -1082,7 +1191,12 @@ mod tests {
             }
         });
         assert!(g.list.data.len() > crate::render::list::DATA_WIDTH as usize, "spans several texture rows");
-        let image = Bitmap::from_fn(64, 48, |x, y| Color { r: (x * 4) as u8, g: (y * 5) as u8, b: 128, a: if (x + y) % 7 == 0 { 80 } else { 255 } });
+        let image = Bitmap::from_fn(64, 48, |x, y| Color {
+            r: (x * 4) as u8,
+            g: (y * 5) as u8,
+            b: 128,
+            a: if (x + y) % 7 == 0 { 80 } else { 255 },
+        });
         check("images", g, |c| {
             bg(c);
             c.draw_image(&image, r(10.0, 10.0, 64.0, 48.0), ImageStyle { smooth: false, ..ImageStyle::default() });
@@ -1138,7 +1252,12 @@ mod partial {
         page.paint(c, input);
         // Shapes drawn on the GPU and as CPU masks, moving a little.
         c.fill_circle(Point::new(marker, 380.0), 9.5, Color::rgba(0xFF3300, 200));
-        let fade = Paint::linear(Point::new(marker, 0.0), Point::new(marker + 60.0, 0.0), Color::rgb(0x3366FF), Color::rgba(0x33CC88, 90));
+        let fade = Paint::linear(
+            Point::new(marker, 0.0),
+            Point::new(marker + 60.0, 0.0),
+            Color::rgb(0x3366FF),
+            Color::rgba(0x33CC88, 90),
+        );
         c.fill_rounded_rect(Rect::new(Point::new(marker, 395.0), Size::new(60.3, 20.6)), 5.0, fade);
     }
 
@@ -1225,22 +1344,34 @@ mod timing {
         let text = Text::from_bytes(include_bytes!("../../../tests/fonts/DejaVuSans.ttf").to_vec()).unwrap();
         let page = Stack::vertical().spacing(12.0).padding(16.0);
         let toolbar = Flow::new().spacing(8.0);
-        for i in 0..12 { toolbar.add(&Button::new(format!("Action {i}"))); }
+        for i in 0..12 {
+            toolbar.add(&Button::new(format!("Action {i}")));
+        }
         page.add(&toolbar);
-        let rows: Vec<[String; 3]> = (0..500).map(|i| [format!("row {i}"), format!("{}", i * 7), "ok".into()]).collect();
+        let rows: Vec<[String; 3]> =
+            (0..500).map(|i| [format!("row {i}"), format!("{}", i * 7), "ok".into()]).collect();
         page.add(&Table::new(["Name", "Value", "Status"]).rows(rows));
         page.layout(&text, Point::ZERO, Constraints::tight(Size::new(1920.0, 1080.0)));
-        let paint = |c: &mut Canvas| { c.clear(Color::rgb(0xffffff)); page.paint(c, &Input::default()); };
+        let paint = |c: &mut Canvas| {
+            c.clear(Color::rgb(0xffffff));
+            page.paint(c, &Input::default());
+        };
         let _ = g.render_offscreen(1920, 1080, 1.0, &text, paint);
         let t = std::time::Instant::now();
-        for _ in 0..20 { g.record(1920, 1080, 1.0, &text, &mut |c: &mut Canvas| paint(c), None); }
+        for _ in 0..20 {
+            g.record(1920, 1080, 1.0, &text, &mut |c: &mut Canvas| paint(c), None);
+        }
         let rec = t.elapsed() / 20;
         let t = std::time::Instant::now();
-        for _ in 0..20 { let _ = g.render_offscreen(1920, 1080, 1.0, &text, paint); }
+        for _ in 0..20 {
+            let _ = g.render_offscreen(1920, 1080, 1.0, &text, paint);
+        }
         let full = t.elapsed() / 20;
         let mut buf = vec![0u32; 1920 * 1080];
         let t = std::time::Instant::now();
-        for _ in 0..20 { paint(&mut Canvas::new(&mut buf, 1920, 1080, 1.0, &text)); }
+        for _ in 0..20 {
+            paint(&mut Canvas::new(&mut buf, 1920, 1080, 1.0, &text));
+        }
         eprintln!("GPU record {rec:?}, GPU frame incl. 8MB readback {full:?}, CPU full frame {:?}", t.elapsed() / 20);
     }
 
@@ -1255,12 +1386,18 @@ mod timing {
         let (w, h) = (2560u32, 1040u32);
         let page = Stack::vertical().spacing(12.0).padding(16.0);
         let toolbar = Flow::new().spacing(8.0);
-        for i in 0..12 { toolbar.add(&Button::new(format!("Action {i}"))); }
+        for i in 0..12 {
+            toolbar.add(&Button::new(format!("Action {i}")));
+        }
         page.add(&toolbar);
-        let rows: Vec<[String; 3]> = (0..500).map(|i| [format!("row {i}"), format!("{}", i * 7), "ok".into()]).collect();
+        let rows: Vec<[String; 3]> =
+            (0..500).map(|i| [format!("row {i}"), format!("{}", i * 7), "ok".into()]).collect();
         page.add(&Table::new(["Name", "Value", "Status"]).rows(rows));
         page.layout(&text, Point::ZERO, Constraints::tight(Size::new(w as f32, h as f32)));
-        let paint = |c: &mut Canvas, input: &Input| { c.clear(Color::rgb(0xffffff)); page.paint(c, input); };
+        let paint = |c: &mut Canvas, input: &Input| {
+            c.clear(Color::rgb(0xffffff));
+            page.paint(c, input);
+        };
         let target = g.device.create_texture(&wgpu::TextureDescriptor {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             ..texture_desc(w, h, g.format)
@@ -1287,13 +1424,20 @@ mod timing {
         };
         frame(&mut g, &mut layer, &none);
         let t = std::time::Instant::now();
-        for _ in 0..n { frame(&mut g, &mut layer, &none); }
+        for _ in 0..n {
+            frame(&mut g, &mut layer, &none);
+        }
         let unchanged = t.elapsed() / n;
         // The pointer goes back and forth between two toolbar buttons.
-        let at = [Input { mouse: Some(Point::new(40.0, 30.0)), ..none }, Input { mouse: Some(Point::new(160.0, 30.0)), ..none }];
+        let at = [
+            Input { mouse: Some(Point::new(40.0, 30.0)), ..none },
+            Input { mouse: Some(Point::new(160.0, 30.0)), ..none },
+        ];
         let drawn = g.frames_drawn;
         let t = std::time::Instant::now();
-        for i in 0..n { frame(&mut g, &mut layer, &at[i as usize % 2]); }
+        for i in 0..n {
+            frame(&mut g, &mut layer, &at[i as usize % 2]);
+        }
         let _ = g.device.poll(wgpu::PollType::wait_indefinitely());
         let small = t.elapsed() / n;
         assert_eq!(g.frames_drawn - drawn, n as u64, "every hover frame changed something");

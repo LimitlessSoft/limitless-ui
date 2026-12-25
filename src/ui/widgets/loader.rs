@@ -3,12 +3,12 @@ use std::f32::consts::TAU;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use crate::ui::animation::FrameClock;
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::{Arc, Canvas};
 use crate::render::text::Text;
 use crate::ui::animation::request_frame;
+use crate::ui::animation::FrameClock;
 use crate::ui::theme;
 use crate::ui::widget::{Constraints, Input, Widget, WidgetBase};
 use crate::ui::widgets::ControlSize;
@@ -56,11 +56,7 @@ impl LoaderKind {
     /// Width of the indicator for a given height.
     fn width(self, size: f32) -> f32 {
         match self {
-            LoaderKind::Spinner
-            | LoaderKind::Pulse
-            | LoaderKind::Bars
-            | LoaderKind::Spokes
-            | LoaderKind::Orbit => size,
+            LoaderKind::Spinner | LoaderKind::Pulse | LoaderKind::Bars | LoaderKind::Spokes | LoaderKind::Orbit => size,
             LoaderKind::Dots | LoaderKind::Bounce => size * 1.5,
         }
     }
@@ -357,10 +353,7 @@ impl Widget for Loader {
                     for i in 0..BARS {
                         let k = wave(t, i, BARS);
                         let h = s * k;
-                        let bar = Rect::new(
-                            Point::new(area.x + i as f32 * (w + gap), cy - h / 2.0),
-                            Size::new(w, h),
-                        );
+                        let bar = Rect::new(Point::new(area.x + i as f32 * (w + gap), cy - h / 2.0), Size::new(w, h));
                         canvas.fill_rounded_rect(bar, w / 2.0, color);
                     }
                 }

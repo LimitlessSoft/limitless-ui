@@ -2,11 +2,11 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use crate::ui::animation::FrameClock;
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::animation::FrameClock;
 use crate::ui::animation::{ease_out, request_frame};
 use crate::ui::container::{Children, Container};
 use crate::ui::icons::{self, Icon};
@@ -199,11 +199,7 @@ impl Drawer {
     }
 
     pub fn is_open(&self) -> bool {
-        self.0
-            .window
-            .borrow()
-            .get()
-            .is_some_and(|w| w.is_popup(&self.0.base))
+        self.0.window.borrow().get().is_some_and(|w| w.is_popup(&self.0.base))
     }
 
     /// The sliding panel, inside the window.
@@ -213,11 +209,7 @@ impl Drawer {
 
     /// How far it has slid in, 0..=1 (eased).
     fn progress(&self) -> f32 {
-        let k = self
-            .0
-            .opened_at
-            .get()
-            .map_or(1.0, |at| at.frame_elapsed().as_secs_f32() / SLIDE_IN.as_secs_f32());
+        let k = self.0.opened_at.get().map_or(1.0, |at| at.frame_elapsed().as_secs_f32() / SLIDE_IN.as_secs_f32());
         if k < 1.0 {
             request_frame();
         }
@@ -239,12 +231,10 @@ impl Drawer {
 
     fn close_rect(&self) -> Option<Rect> {
         let p = self.0.panel.get();
-        self.0.close_button.get().then(|| {
-            Rect::new(
-                Point::new(p.x + p.w - PAD / 2.0 - CLOSE, p.y + PAD / 2.0),
-                Size::new(CLOSE, CLOSE),
-            )
-        })
+        self.0
+            .close_button
+            .get()
+            .then(|| Rect::new(Point::new(p.x + p.w - PAD / 2.0 - CLOSE, p.y + PAD / 2.0), Size::new(CLOSE, CLOSE)))
     }
 }
 
@@ -288,10 +278,7 @@ impl Widget for Drawer {
         self.0.title_height.set(title_h);
         let top = panel.y + PAD + if title_h > 0.0 { title_h + GAP } else { 0.0 };
         if let Some(content) = &*self.0.content.borrow() {
-            let room = Size::new(
-                (panel.w - 2.0 * PAD).max(0.0),
-                (panel.y + panel.h - PAD - top).max(0.0),
-            );
+            let room = Size::new((panel.w - 2.0 * PAD).max(0.0), (panel.y + panel.h - PAD - top).max(0.0));
             content.layout(text, Point::new(panel.x + PAD, top), Constraints::loose(room));
         }
         constraints.max
@@ -375,7 +362,6 @@ impl Widget for Drawer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    
 
     #[test]
     fn slides_from_each_side_and_closes() {

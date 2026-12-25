@@ -514,10 +514,7 @@ impl Table {
         };
         if let Some(message) = message {
             let size = canvas.text().measure(&message, t.font_size);
-            let at = Point::new(
-                view.x + ((view.w - size.w) / 2.0).max(PAD_X),
-                view.y + (view.h - size.h) / 2.0,
-            );
+            let at = Point::new(view.x + ((view.w - size.w) / 2.0).max(PAD_X), view.y + (view.h - size.h) / 2.0);
             canvas.with_clip(view, |canvas| {
                 canvas.draw_text(&message, at, t.font_size, t.text_dim);
             });
@@ -562,10 +559,8 @@ impl Table {
     /// Pointer hook: over a cell drawn cut short, its full text becomes the
     /// table's tooltip; elsewhere the table's own tooltip (if any) is back.
     pub(super) fn update_cell_tip(&self, at: Point) {
-        let full = self
-            .cell_at(at)
-            .filter(|cell| self.rf().truncated.borrow().contains(cell))
-            .and_then(|(pos, col)| {
+        let full =
+            self.cell_at(at).filter(|cell| self.rf().truncated.borrow().contains(cell)).and_then(|(pos, col)| {
                 let row = self.row_at_pos(pos)?;
                 self.display_text(row, col)
             });
@@ -694,7 +689,8 @@ impl Table {
         let t = theme::current();
         let buttons = self.action_rects(r);
         let (Some(first), Some(last)) = (buttons.first(), buttons.last()) else { return };
-        let back = rect(first.x - ACTION_GAP, first.y - 1.0, last.x + last.w - first.x + 2.0 * ACTION_GAP, first.h + 2.0);
+        let back =
+            rect(first.x - ACTION_GAP, first.y - 1.0, last.x + last.w - first.x + 2.0 * ACTION_GAP, first.h + 2.0);
         canvas.with_clip(self.0.rows.view(), |canvas| {
             canvas.fill_rounded_rect(back, t.radius.min(back.h / 2.0), t.surface);
             for (b, icon) in buttons.iter().zip(icons) {
@@ -784,17 +780,11 @@ pub(super) fn draw_cell_text(canvas: &mut Canvas, s: &str, at: Point, w: f32, co
 mod tests {
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
-    
 
     use crate::prelude::*;
 
     fn table() -> Table {
-        Table::new(["Name", "Size"]).rows([
-            ["beta", "10"],
-            ["Alpha", "9"],
-            ["gamma", "100"],
-            ["delta", "1.5"],
-        ])
+        Table::new(["Name", "Size"]).rows([["beta", "10"], ["Alpha", "9"], ["gamma", "100"], ["delta", "1.5"]])
     }
 
     fn lay_out(t: &Table, text: &Text) {
@@ -911,9 +901,7 @@ mod tests {
     fn truncated_cells_show_their_text_as_a_tooltip() {
         let Ok(text) = Text::load_default() else { return };
         let mut buf = vec![0u32; 400 * 300];
-        let t = Table::new(["Name"])
-            .rows([["a very long name that cannot fit"], ["short"]])
-            .column_width(0, 60.0);
+        let t = Table::new(["Name"]).rows([["a very long name that cannot fit"], ["short"]]).column_width(0, 60.0);
         Tooltip::attach(&t, "own");
         lay_out(&t, &text);
         let mut canvas = Canvas::new(&mut buf, 400, 300, 1.0, &text);

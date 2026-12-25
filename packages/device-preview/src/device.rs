@@ -37,7 +37,14 @@ pub struct Device {
     pub corners: f32,
 }
 
-const fn device(name: &'static str, kind: Kind, size: (f32, f32), bars: (f32, f32), camera: Camera, corners: f32) -> Device {
+const fn device(
+    name: &'static str,
+    kind: Kind,
+    size: (f32, f32),
+    bars: (f32, f32),
+    camera: Camera,
+    corners: f32,
+) -> Device {
     Device { name, kind, width: size.0, height: size.1, top: bars.0, bottom: bars.1, camera, corners }
 }
 
@@ -51,7 +58,10 @@ const LIST: &[(Option<&str>, Device)] = &[
     (None, device("iPhone 16", Kind::Ios, (393.0, 852.0), (59.0, 34.0), Camera::Island, 33.0)),
     (None, device("iPhone 16 Pro Max", Kind::Ios, (440.0, 956.0), (62.0, 34.0), Camera::Island, 33.0)),
     (None, device("iPhone SE", Kind::Ios, (375.0, 667.0), (20.0, 0.0), Camera::None, 0.0)),
-    (Some("Foldables"), device("Pixel 9 Pro Fold, open", Kind::Android, (852.0, 883.0), (36.0, 24.0), Camera::None, 24.0)),
+    (
+        Some("Foldables"),
+        device("Pixel 9 Pro Fold, open", Kind::Android, (852.0, 883.0), (36.0, 24.0), Camera::None, 24.0),
+    ),
     (None, device("Galaxy Z Fold6, closed", Kind::Android, (369.0, 905.0), (32.0, 24.0), Camera::Hole, 14.0)),
     (Some("Tablets"), device("Android tablet", Kind::Android, (800.0, 1280.0), (24.0, 24.0), Camera::None, 14.0)),
     (None, device("iPad mini", Kind::Ios, (744.0, 1133.0), (24.0, 20.0), Camera::None, 14.0)),
@@ -86,7 +96,8 @@ impl Device {
     pub fn find(name: &str) -> Result<Device, String> {
         let plain = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
         let wanted = plain(name);
-        let size = name.split_once(['x', 'X']).and_then(|(w, h)| Some((w.trim().parse().ok()?, h.trim().parse().ok()?)));
+        let size =
+            name.split_once(['x', 'X']).and_then(|(w, h)| Some((w.trim().parse().ok()?, h.trim().parse().ok()?)));
         if let Some((w, h)) = size.filter(|(w, h): &(f32, f32)| w.is_finite() && h.is_finite()) {
             return Ok(Device::custom(w, h));
         }
@@ -123,12 +134,20 @@ impl Device {
 
     /// The frame around the screen.
     pub(crate) fn bezel(&self) -> f32 {
-        if self.is_touch() { 14.0 } else { 2.0 }
+        if self.is_touch() {
+            14.0
+        } else {
+            2.0
+        }
     }
 
     /// The screen's size, turned on its side or not.
     pub(crate) fn size(&self, turned: bool) -> (f32, f32) {
-        if turned { (self.height, self.width) } else { (self.width, self.height) }
+        if turned {
+            (self.height, self.width)
+        } else {
+            (self.width, self.height)
+        }
     }
 
     /// What the system covers: left, top, right and bottom.

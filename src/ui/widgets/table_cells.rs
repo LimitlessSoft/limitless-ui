@@ -18,9 +18,9 @@ use crate::ui::icons::{self, Icon};
 use crate::ui::modifiers;
 use crate::ui::theme;
 use crate::ui::widget::{Align, Key};
-use crate::ui::widgets::table_rows::draw_cell_text;
 use crate::ui::widgets::rows::{self, rect, PAD_X};
 use crate::ui::widgets::table_format::merge;
+use crate::ui::widgets::table_rows::draw_cell_text;
 use crate::ui::widgets::Table;
 
 /// Whether clicks and arrow keys in a `Table` select whole rows or cells.
@@ -335,11 +335,7 @@ impl Table {
     /// Empty the selected cells (Delete; in row mode just the current
     /// cell), as one undo step.
     pub fn clear_selected_cells(&self) -> usize {
-        let cells = if self.cell_mode() {
-            self.selected_cells()
-        } else {
-            self.current_cell().into_iter().collect()
-        };
+        let cells = if self.cell_mode() { self.selected_cells() } else { self.current_cell().into_iter().collect() };
         self.edit_cells(cells.into_iter().map(|(r, c)| (r, c, String::new())))
     }
 
@@ -381,10 +377,7 @@ impl Table {
             .iter()
             .filter_map(|&p| self.row_at_pos(p))
             .map(|row| {
-                cols.iter()
-                    .map(|&c| tsv_field(&self.cell(row, c).unwrap_or_default()))
-                    .collect::<Vec<_>>()
-                    .join("\t")
+                cols.iter().map(|&c| tsv_field(&self.cell(row, c).unwrap_or_default())).collect::<Vec<_>>().join("\t")
             })
             .collect::<Vec<_>>()
             .join("\n")
@@ -520,11 +513,7 @@ impl Table {
             focused,
             cell_mode,
             sel: if cell_mode { self.selection_box() } else { None },
-            cursor: if focused && cell_mode {
-                self.cursor_pos()
-            } else {
-                None
-            },
+            cursor: if focused && cell_mode { self.cursor_pos() } else { None },
             kinds: s.kinds.borrow().clone(),
             find: self.find_highlight(),
         }
@@ -544,10 +533,7 @@ impl Table {
     ) -> bool {
         let t = theme::current();
         let (pos, row, col) = at;
-        let selected = ctx
-            .sel
-            .as_ref()
-            .is_some_and(|(p, c)| p.contains(&pos) && c.contains(&col));
+        let selected = ctx.sel.as_ref().is_some_and(|(p, c)| p.contains(&pos) && c.contains(&col));
         let row_selected = !ctx.cell_mode && self.0.rows.sel().contains(pos);
         let mut fg = fg;
         if selected {
@@ -612,7 +598,6 @@ impl Table {
     fn pos_of(&self, row: usize) -> Option<usize> {
         self.pos_of_row(row)
     }
-
 
     /// Where cell (display position, column) is drawn.
     pub(super) fn cell_rect(&self, pos: usize, col: usize) -> Rect {
@@ -963,10 +948,8 @@ fn draw_content(canvas: &mut Canvas, kind: CellKind, shown: &str, raw: &str, are
             return cut;
         }
         CellKind::Sparkline => {
-            let values: Vec<f64> = raw
-                .split(|c: char| c.is_whitespace() || c == ',' || c == ';')
-                .filter_map(parse_number)
-                .collect();
+            let values: Vec<f64> =
+                raw.split(|c: char| c.is_whitespace() || c == ',' || c == ';').filter_map(parse_number).collect();
             if values.len() >= 2 {
                 let (lo, hi) = values.iter().fold((f64::MAX, f64::MIN), |(a, b), &v| (a.min(v), b.max(v)));
                 let box_ = rect(area.x, area.y + 4.0, area.w - 3.0, area.h - 8.0);
@@ -1087,26 +1070,15 @@ fn is_true(s: &str) -> bool {
 
 /// The icon called `name`, ignoring case, spaces, dashes and underscores.
 fn icon_named(name: &str) -> Option<Icon> {
-    let key: String = name
-        .chars()
-        .filter(|c| c.is_alphanumeric())
-        .collect::<String>()
-        .to_lowercase();
+    let key: String = name.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
     if key.is_empty() {
         return None;
     }
-    ICONS
-        .iter()
-        .copied()
-        .find(|i| format!("{i:?}").to_lowercase() == key)
+    ICONS.iter().copied().find(|i| format!("{i:?}").to_lowercase() == key)
 }
 
 fn parse_number(s: &str) -> Option<f64> {
-    s.trim()
-        .replace(',', ".")
-        .parse::<f64>()
-        .ok()
-        .filter(|v| v.is_finite())
+    s.trim().replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite())
 }
 
 fn csv_field(s: &str) -> String {
@@ -1127,8 +1099,8 @@ mod tests {
     use std::rc::Rc;
 
     use super::icon_named;
-    use crate::ui::clipboard;
     use crate::prelude::*;
+    use crate::ui::clipboard;
 
     fn table() -> Table {
         Table::new(["Name", "Qty", "Done"]).rows([
@@ -1338,24 +1310,18 @@ mod tests {
     #[test]
     fn export_csv_and_tsv() {
         let t = Table::new(["Name", "Note"]).rows([["a,b", "say \"hi\""], ["c", "two\nlines"]]);
-        assert_eq!(
-            t.to_csv(),
-            "Name,Note\n\"a,b\",\"say \"\"hi\"\"\"\nc,\"two\nlines\"\n"
-        );
+        assert_eq!(t.to_csv(), "Name,Note\n\"a,b\",\"say \"\"hi\"\"\"\nc,\"two\nlines\"\n");
         t.sort_by(0, SortOrder::Descending);
         assert_eq!(t.to_tsv(), "Name\tNote\nc\ttwo lines\na,b\tsay \"hi\"\n");
     }
 
     #[test]
     fn renderers_and_styles_paint() {
-        let Some((t, text)) = laid_out(
-            table()
-                .column_kind(1, CellKind::Progress)
-                .column_kind(2, CellKind::Check)
-                .cell_style(|row, _, _| {
-                    (row == 1).then(|| CellStyle::new().background(Color::rgb(0xff0000)).bold(true))
-                }),
-        ) else {
+        let Some((t, text)) =
+            laid_out(table().column_kind(1, CellKind::Progress).column_kind(2, CellKind::Check).cell_style(
+                |row, _, _| (row == 1).then(|| CellStyle::new().background(Color::rgb(0xff0000)).bold(true)),
+            ))
+        else {
             return;
         };
         assert_eq!(icon_named("chevron-right"), Some(Icon::ChevronRight));

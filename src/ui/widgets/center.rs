@@ -74,10 +74,7 @@ impl Widget for Center {
         self.0.children.for_each(|c| {
             let s = sizes[i];
             i += 1;
-            let at = Point::new(
-                origin.x + h.offset(size.w, s.w).round(),
-                origin.y + v.offset(size.h, s.h).round(),
-            );
+            let at = Point::new(origin.x + h.offset(size.w, s.w).round(), origin.y + v.offset(size.h, s.h).round());
             if at != origin {
                 c.layout(text, at, Constraints::loose(max));
             }
@@ -175,16 +172,12 @@ impl Widget for AspectRatio {
         let cap = self.0.max_width.get();
         let mut natural = 0.0f32;
         if !max.w.is_finite() && cap.is_none() {
-            self.0
-                .children
-                .for_each(|c| natural = natural.max(c.layout(text, origin, Constraints::loose(max)).w));
+            self.0.children.for_each(|c| natural = natural.max(c.layout(text, origin, Constraints::loose(max)).w));
         }
         let size = constraints.constrain(fit_ratio(ratio, max, cap, natural));
-        self.0
-            .children
-            .for_each(|c| {
-                c.layout(text, origin, Constraints::tight(size));
-            });
+        self.0.children.for_each(|c| {
+            c.layout(text, origin, Constraints::tight(size));
+        });
         self.0.base.set_rect(Rect::new(origin, size));
         size
     }

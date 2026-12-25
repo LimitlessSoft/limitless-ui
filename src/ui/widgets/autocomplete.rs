@@ -5,8 +5,8 @@ use std::rc::{Rc, Weak};
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
-use crate::ui::icons::Icon;
 use crate::ui::finger;
+use crate::ui::icons::Icon;
 use crate::ui::theme;
 use crate::ui::widget::{Action, Constraints, Cursor, Input, Key, TextInput, Widget, WidgetBase};
 use crate::ui::widgets::editor::Editor;
@@ -271,8 +271,7 @@ impl AutoComplete {
 
     /// Whether the suggestion list is showing.
     pub fn is_open(&self) -> bool {
-        self.find_window()
-            .is_some_and(|w| w.is_popup(self.0.list.base()))
+        self.find_window().is_some_and(|w| w.is_popup(self.0.list.base()))
     }
 
     /// Whether there is anything to list: matches, or the `empty_text`
@@ -442,7 +441,11 @@ fn match_text(hay: &str, needle: &str, mode: MatchMode, case: bool) -> Option<(i
 }
 
 fn same(a: char, b: char, case: bool) -> bool {
-    if case { a == b } else { a.to_lowercase().eq(b.to_lowercase()) }
+    if case {
+        a == b
+    } else {
+        a.to_lowercase().eq(b.to_lowercase())
+    }
 }
 
 /// Byte range of the first place `needle` occurs in `hay` (ignoring case

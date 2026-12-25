@@ -158,7 +158,11 @@ impl Stage {
 
     /// The frame around the screen.
     fn bezel(&self) -> f32 {
-        if self.0.bare.get() { 0.0 } else { self.device().bezel() }
+        if self.0.bare.get() {
+            0.0
+        } else {
+            self.device().bezel()
+        }
     }
 
     /// How large the device is with its frame, in its logical pixels.

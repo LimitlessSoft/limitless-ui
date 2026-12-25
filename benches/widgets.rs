@@ -30,9 +30,7 @@ fn charts(c: &mut Criterion) {
             .series(Series::line("a", values(n, 1)))
             .series(Series::line("b", values(n, 2)))
             .series(Series::line("c", values(n, 3)));
-        g.bench_function(BenchmarkId::new("line_3_series", n), |b| {
-            b.iter(|| frame(&chart, &text, &mut buf, W, H))
-        });
+        g.bench_function(BenchmarkId::new("line_3_series", n), |b| b.iter(|| frame(&chart, &text, &mut buf, W, H)));
     }
 
     let bars = Chart::new()
@@ -48,9 +46,7 @@ fn charts(c: &mut Criterion) {
         .curved(true)
         .series(Series::stacked_area("a", values(500, 6)))
         .series(Series::stacked_area("b", values(500, 7)));
-    g.bench_function("stacked_area_curved_2x500", |b| {
-        b.iter(|| frame(&area, &text, &mut buf, W, H))
-    });
+    g.bench_function("stacked_area_curved_2x500", |b| b.iter(|| frame(&area, &text, &mut buf, W, H)));
     g.finish();
 }
 
@@ -72,9 +68,7 @@ fn tables(c: &mut Criterion) {
             })
             .collect();
         let table = Table::new(["Name", "Group", "Value", "Ratio", "Status"]).rows(rows);
-        g.bench_function(BenchmarkId::new("frame", n), |b| {
-            b.iter(|| frame(&table, &text, &mut buf, W, H))
-        });
+        g.bench_function(BenchmarkId::new("frame", n), |b| b.iter(|| frame(&table, &text, &mut buf, W, H)));
     }
     g.finish();
 }
@@ -88,17 +82,11 @@ fn editors(c: &mut Criterion) {
     let doc: String = (0..2000).map(|i| format!("{i:>5}  {LOREM}\n")).collect();
     let area = TextArea::new().width(W as f32).rows(60).line_numbers(true);
     area.set_text(doc.clone());
-    g.bench_function("textarea_2000_lines", |b| {
-        b.iter(|| frame(&area, &text, &mut buf, W, H))
-    });
+    g.bench_function("textarea_2000_lines", |b| b.iter(|| frame(&area, &text, &mut buf, W, H)));
 
-    let code: String = (0..300)
-        .map(|i| format!("fn f{i}(x: u32) -> u32 {{ x * {i} + 1 }} // {LOREM}\n"))
-        .collect();
+    let code: String = (0..300).map(|i| format!("fn f{i}(x: u32) -> u32 {{ x * {i} + 1 }} // {LOREM}\n")).collect();
     let block = CodeBlock::new(code).width(W as f32).line_numbers(true);
-    g.bench_function("code_block_300_lines", |b| {
-        b.iter(|| frame(&block, &text, &mut buf, W, H))
-    });
+    g.bench_function("code_block_300_lines", |b| b.iter(|| frame(&block, &text, &mut buf, W, H)));
     g.finish();
 }
 
@@ -132,9 +120,7 @@ fn dashboard(c: &mut Criterion) {
     }
     page.add(&form);
 
-    let rows: Vec<[String; 3]> = (0..500)
-        .map(|i| [format!("row {i}"), format!("{}", i * 7), "ok".into()])
-        .collect();
+    let rows: Vec<[String; 3]> = (0..500).map(|i| [format!("row {i}"), format!("{}", i * 7), "ok".into()]).collect();
     page.add(&Table::new(["Name", "Value", "Status"]).rows(rows));
 
     let mut g = c.benchmark_group("dashboard");
@@ -151,9 +137,7 @@ fn dashboard(c: &mut Criterion) {
     let mut f = Frame::new();
     let still = Input::default();
     f.render(W, H, 1.0, &text, |c| paint(c, &still));
-    g.bench_function("partial/unchanged", |b| {
-        b.iter(|| f.render(W, H, 1.0, &text, |c| paint(c, &still)))
-    });
+    g.bench_function("partial/unchanged", |b| b.iter(|| f.render(W, H, 1.0, &text, |c| paint(c, &still))));
     // The pointer moves between two toolbar buttons: two of them change.
     let over = |x: f32| Input { mouse: Some(Point::new(x, 30.0)), ..Input::default() };
     let (a, b2) = (over(40.0), over(160.0));

@@ -188,7 +188,11 @@ impl FunnelChart {
         let format = self.0.format.borrow();
         let first = stages.first().map_or(0.0, |s| s.value);
         let v = stages[i].value;
-        if i == 0 { format(v) } else { format!("{}  {}", format(v), percent(v.max(0.0), first)) }
+        if i == 0 {
+            format(v)
+        } else {
+            format!("{}  {}", format(v), percent(v.max(0.0), first))
+        }
     }
 
     fn frame(&self, text: &Text) -> Frame {

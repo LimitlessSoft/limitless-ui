@@ -3,11 +3,11 @@ use std::f32::consts::FRAC_PI_2;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use crate::ui::animation::FrameClock;
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::{Arc, Canvas};
 use crate::render::text::Text;
+use crate::ui::animation::FrameClock;
 use crate::ui::animation::{ease_out, request_frame};
 use crate::ui::theme;
 use crate::ui::widget::{Constraints, Input, Sizing, Widget, WidgetBase};
@@ -88,7 +88,11 @@ impl Frame {
 #[cfg(test)]
 fn angle_of(dx: f32, dy: f32) -> f32 {
     let a = dy.atan2(dx) + FRAC_PI_2;
-    if a > std::f32::consts::PI { a - std::f32::consts::TAU } else { a }
+    if a > std::f32::consts::PI {
+        a - std::f32::consts::TAU
+    } else {
+        a
+    }
 }
 
 impl Gauge {
@@ -191,13 +195,21 @@ impl Gauge {
     }
 
     fn clamp(&self, v: f32) -> f32 {
-        if v.is_finite() { v.clamp(self.0.min.get(), self.0.max.get()) } else { self.0.min.get() }
+        if v.is_finite() {
+            v.clamp(self.0.min.get(), self.0.max.get())
+        } else {
+            self.0.min.get()
+        }
     }
 
     /// Share (0..=1) of the range that `v` is at.
     fn share(&self, v: f32) -> f32 {
         let (min, max) = (self.0.min.get(), self.0.max.get());
-        if max > min { ((v - min) / (max - min)).clamp(0.0, 1.0) } else { 0.0 }
+        if max > min {
+            ((v - min) / (max - min)).clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
     }
 
     /// The value drawn right now (between values while gliding).
@@ -242,7 +254,15 @@ impl Gauge {
         }
         let c = f.center;
         // `angle_of` counts from straight up; `Arc` from pointing right.
-        let arc = Arc { center: c, outer: r1, inner: r0, start: a0 - FRAC_PI_2, sweep: a1 - a0, round_caps: false, inset: 0.0 };
+        let arc = Arc {
+            center: c,
+            outer: r1,
+            inner: r0,
+            start: a0 - FRAC_PI_2,
+            sweep: a1 - a0,
+            round_caps: false,
+            inset: 0.0,
+        };
         canvas.fill_arc(arc, color);
         // Round ends.
         let mid = (r0 + r1) / 2.0;

@@ -47,10 +47,8 @@ fn partial_redraws_match_full_redraws() {
     let mut frame = Frame::new();
     let mut full = vec![0u32; W * H];
     // The pointer sweeps across the page, hovering one widget after another.
-    let path: Vec<Option<Point>> = (0..40)
-        .map(|i| Some(Point::new(20.0 + i as f32 * 21.0, 20.0 + i as f32 * 16.0)))
-        .chain([None])
-        .collect();
+    let path: Vec<Option<Point>> =
+        (0..40).map(|i| Some(Point::new(20.0 + i as f32 * 21.0, 20.0 + i as f32 * 16.0))).chain([None]).collect();
     let mut partial_frames = 0;
     for mouse in path {
         let input = Input { mouse, ..Input::default() };

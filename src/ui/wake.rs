@@ -62,9 +62,7 @@ impl Waker {
 /// ```
 pub fn on_wake(f: impl FnMut() + 'static) -> Waker {
     let woken = Arc::new(AtomicBool::new(false));
-    HANDLERS.with(|h| {
-        h.borrow_mut().push(Handler { woken: woken.clone(), f: Box::new(f), owner: simulator::owner() })
-    });
+    HANDLERS.with(|h| h.borrow_mut().push(Handler { woken: woken.clone(), f: Box::new(f), owner: simulator::owner() }));
     Waker(woken)
 }
 

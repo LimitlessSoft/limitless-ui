@@ -9,7 +9,9 @@ use crate::render::canvas::Canvas;
 use crate::render::text::Text;
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
-use crate::ui::widget::{Action, Align, Constraints, Cursor, DragFn, Input, Key, TextInput, TextKind, Widget, WidgetBase};
+use crate::ui::widget::{
+    Action, Align, Constraints, Cursor, DragFn, Input, Key, TextInput, TextKind, Widget, WidgetBase,
+};
 use crate::ui::widgets::editor::{Editor, ERROR_COLOR};
 use crate::ui::widgets::textarea::select_by_drag;
 
@@ -360,18 +362,13 @@ impl TextBox {
     /// The clear button only shows when there is something to clear.
     fn button_shown(&self, kind: Button) -> bool {
         match kind {
-            Button::Clear => {
-                !self.0.editor.is_empty() && !self.is_read_only() && self.is_enabled()
-            }
+            Button::Clear => !self.0.editor.is_empty() && !self.is_read_only() && self.is_enabled(),
             Button::Reveal => true,
         }
     }
 
     fn button_at(&self, p: Point) -> Option<Button> {
-        self.buttons()
-            .into_iter()
-            .find(|(kind, r)| r.contains(p) && self.button_shown(*kind))
-            .map(|(kind, _)| kind)
+        self.buttons().into_iter().find(|(kind, r)| r.contains(p) && self.button_shown(*kind)).map(|(kind, _)| kind)
     }
 
     /// Whether the message line under the box is needed.
@@ -396,10 +393,7 @@ impl TextBox {
                 Button::Reveal => Icon::Eye,
             };
             let size = if kind == Button::Clear { BUTTON_ICON * 0.75 } else { BUTTON_ICON };
-            let area = Rect::new(
-                Point::new(r.x + (r.w - size) / 2.0, r.y + (r.h - size) / 2.0),
-                Size::new(size, size),
-            );
+            let area = Rect::new(Point::new(r.x + (r.w - size) / 2.0, r.y + (r.h - size) / 2.0), Size::new(size, size));
             icons::draw(canvas, icon, area, color);
         }
         if !self.has_footer() {

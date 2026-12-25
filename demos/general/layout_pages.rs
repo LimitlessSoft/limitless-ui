@@ -40,11 +40,7 @@ fn frame(w: f32, h: f32) -> Stack {
 
 // ---------------------------------------------------------------- Stack
 
-const STACKS: &[Variant] = &[
-    ("Justify", stack_justify),
-    ("Grow", stack_grow),
-    ("Reverse & dividers", stack_reverse),
-];
+const STACKS: &[Variant] = &[("Justify", stack_justify), ("Grow", stack_grow), ("Reverse & dividers", stack_reverse)];
 
 fn stack_justify(panel: &Panel) -> &'static str {
     let list = Stack::vertical().spacing(12.0);
@@ -91,9 +87,7 @@ for (name, justify) in [
 
 fn stack_grow(panel: &Panel) -> &'static str {
     // A toolbar: fixed buttons, and a search box that takes the rest.
-    let bar = Stack::horizontal()
-        .width(Sizing::Fixed(520.0))
-        .content_align(Align::Center);
+    let bar = Stack::horizontal().width(Sizing::Fixed(520.0)).content_align(Align::Center);
     let search = TextBox::new().placeholder("Search...");
     bar.add(&Button::new("Back").with_icon(Icon::ChevronLeft));
     bar.add(&search);
@@ -101,7 +95,8 @@ fn stack_grow(panel: &Panel) -> &'static str {
     bar.set_grow(&search, 1.0);
 
     // Weights share the leftover: 1 : 2 : 1.
-    let weights = Stack::horizontal().width(Sizing::Fixed(520.0)).height(Sizing::Fixed(60.0)).content_height(Sizing::Fill);
+    let weights =
+        Stack::horizontal().width(Sizing::Fixed(520.0)).height(Sizing::Fixed(60.0)).content_height(Sizing::Fill);
     let (a, b, c) = (block("1"), block("2"), block("1"));
     weights.add(&a);
     weights.add(&b);
@@ -182,12 +177,8 @@ for name in ["Cut", "Copy", "Paste"] {
 
 // ---------------------------------------------------------------- Grid
 
-const GRIDS: &[Variant] = &[
-    ("Spans", grid_spans),
-    ("Form", grid_form),
-    ("Auto columns", grid_auto),
-    ("Align & lines", grid_align),
-];
+const GRIDS: &[Variant] =
+    &[("Spans", grid_spans), ("Form", grid_form), ("Auto columns", grid_auto), ("Align & lines", grid_align)];
 
 fn grid_spans(panel: &Panel) -> &'static str {
     let grid = Grid::new(4)
@@ -222,10 +213,7 @@ grid.add(&block("c"));"#
 
 fn grid_form(panel: &Panel) -> &'static str {
     // Labels as wide as the widest; the fields take the rest of 440px.
-    let form = Grid::new(2)
-        .column(1, GridTrack::Weight(1.0))
-        .cell_align(Align::Start, Align::Center)
-        .row_spacing(10.0);
+    let form = Grid::new(2).column(1, GridTrack::Weight(1.0)).cell_align(Align::Start, Align::Center).row_spacing(10.0);
     for (name, hint) in [("Name", "Ada Lovelace"), ("Email address", "ada@example.com"), ("Role", "Engineer")] {
         form.add(&Label::new(name));
         form.add(&TextBox::new().placeholder(hint));
@@ -309,16 +297,10 @@ for i in 1..=6 {
 
 // ---------------------------------------------------------------- Flow
 
-const FLOWS: &[Variant] = &[
-    ("Justify", flow_justify),
-    ("Align & lines", flow_align),
-    ("Vertical", flow_vertical),
-];
+const FLOWS: &[Variant] = &[("Justify", flow_justify), ("Align & lines", flow_align), ("Vertical", flow_vertical)];
 
-const TAGS: [&str; 11] = [
-    "rust", "gui", "software rendering", "winit", "layout", "themes", "widgets", "charts", "tables",
-    "no gpu", "fast",
-];
+const TAGS: [&str; 11] =
+    ["rust", "gui", "software rendering", "winit", "layout", "themes", "widgets", "charts", "tables", "no gpu", "fast"];
 
 fn flow_justify(panel: &Panel) -> &'static str {
     let list = Stack::vertical().spacing(16.0);
@@ -354,11 +336,7 @@ for justify in [Justify::Center, Justify::SpaceBetween, Justify::End] {
 fn flow_align(panel: &Panel) -> &'static str {
     // Children of different heights at the bottom of each line, three to
     // a line however much room there is, with wide gaps between lines.
-    let flow = Flow::new()
-        .align(Align::End)
-        .max_per_line(3)
-        .spacing(8.0)
-        .line_spacing(24.0);
+    let flow = Flow::new().align(Align::End).max_per_line(3).spacing(8.0).line_spacing(24.0);
     for (i, h) in [30.0, 60.0, 45.0, 20.0, 70.0, 40.0, 50.0].into_iter().enumerate() {
         let item = frame(90.0, h);
         item.add(&block(&format!("{}", i + 1)));
@@ -527,9 +505,7 @@ fn group_box(panel: &Panel) -> &'static str {
     row.add(&GroupBox::new("Font", &font).width(Sizing::Fixed(160.0)));
     row.add(&GroupBox::new("Size", &size).width(Sizing::Fixed(160.0)));
     row.add(
-        &GroupBox::new("Accent frame", &Label::new("Any child"))
-            .border_color(theme::current().accent)
-            .padding(20.0),
+        &GroupBox::new("Accent frame", &Label::new("Any child")).border_color(theme::current().accent).padding(20.0),
     );
     panel.add_at(&row, 16.0, 16.0);
 
@@ -581,15 +557,12 @@ fn expander_styles(panel: &Panel) -> &'static str {
     let list = Stack::vertical().spacing(8.0).width(Sizing::Fixed(360.0)).content_width(Sizing::Fill);
     // Open from the start, with an icon.
     list.add(
-        &Expander::new("Notifications", &Label::new("You have 3 unread messages."))
-            .icon(Icon::Bell)
-            .expanded(true),
+        &Expander::new("Notifications", &Label::new("You have 3 unread messages.")).icon(Icon::Bell).expanded(true),
     );
     // No box: just the header line, like a FAQ.
-    for (q, a) in [
-        ("Is it free?", "Yes, MIT licensed."),
-        ("Does it need a GPU?", "No: every pixel is drawn on the CPU."),
-    ] {
+    for (q, a) in
+        [("Is it free?", "Yes, MIT licensed."), ("Does it need a GPU?", "No: every pixel is drawn on the CPU.")]
+    {
         list.add(&Expander::new(q, &Label::new(a)).bordered(false));
     }
     // Opens at once, without sliding.
@@ -613,10 +586,7 @@ list.add(&Expander::new("No animation", &Label::new("Snap!")).animated(false));"
 
 // ---------------------------------------------------------------- Splitter
 
-const SPLITTERS: &[Variant] = &[
-    ("Side by side", splitter_horizontal),
-    ("Nested", splitter_nested),
-];
+const SPLITTERS: &[Variant] = &[("Side by side", splitter_horizontal), ("Nested", splitter_nested)];
 
 fn splitter_horizontal(panel: &Panel) -> &'static str {
     let split = Splitter::horizontal(&block("Files"), &block("Editor"))
@@ -653,9 +623,7 @@ split.on_change(move |split, size| match split.collapsed() {
 
 fn splitter_nested(panel: &Panel) -> &'static str {
     // An IDE: sidebar | (editor over terminal).
-    let right = Splitter::vertical(&block("Editor"), &block("Terminal"))
-        .second_size(80.0)
-        .collapsible(true);
+    let right = Splitter::vertical(&block("Editor"), &block("Terminal")).second_size(80.0).collapsible(true);
     let split = Splitter::horizontal(&block("Sidebar"), &right).ratio(0.3).divider(4.0);
     let holder = frame(560.0, 300.0);
     holder.add(&split);
@@ -838,10 +806,7 @@ fn scroll_to_widget(panel: &Panel) -> &'static str {
         list.add(&row);
         rows.push(row);
     }
-    let view = ScrollView::new(&list)
-        .smooth(true)
-        .width(Sizing::Fixed(240.0))
-        .height(Sizing::Fixed(240.0));
+    let view = ScrollView::new(&list).smooth(true).width(Sizing::Fixed(240.0)).height(Sizing::Fixed(240.0));
     let buttons = Flow::new().padding(0.0);
     for (title, index, align) in [
         ("Row 50 to the top", 49, Align::Start),

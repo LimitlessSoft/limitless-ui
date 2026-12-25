@@ -8,9 +8,7 @@ use crate::render::text::Text;
 use crate::ui::theme;
 use crate::ui::widget::{Action, Constraints, Input, Sizing, Widget, WidgetBase};
 
-use super::chart_kit::{
-    draw_tip, fade, palette, percent, plain_format, rect, small_font, tip_size, Format, SWATCH,
-};
+use super::chart_kit::{draw_tip, fade, palette, percent, plain_format, rect, small_font, tip_size, Format, SWATCH};
 
 /// Width used for `Sizing::Fit`, or when the parent offers unlimited room.
 const NATURAL_W: f32 = 360.0;
@@ -160,23 +158,13 @@ impl BarSegment {
     }
 
     pub fn add_segment(&self, name: impl Into<String>, value: f32, color: Option<Color>) {
-        self.0.segments.borrow_mut().push(Segment {
-            name: name.into(),
-            value,
-            color,
-        });
+        self.0.segments.borrow_mut().push(Segment { name: name.into(), value, color });
     }
 
     /// Replace every part, e.g. with fresh data.
     pub fn set_segments<S: Into<String>>(&self, segments: impl IntoIterator<Item = (S, f32)>) {
-        *self.0.segments.borrow_mut() = segments
-            .into_iter()
-            .map(|(name, value)| Segment {
-                name: name.into(),
-                value,
-                color: None,
-            })
-            .collect();
+        *self.0.segments.borrow_mut() =
+            segments.into_iter().map(|(name, value)| Segment { name: name.into(), value, color: None }).collect();
     }
 
     pub fn set_marker(&self, at: Option<f32>) {
@@ -251,9 +239,8 @@ impl BarSegment {
         let bar = rect(r.x, self.bar_top(), r.w, self.0.thickness.get());
         let segments = self.0.segments.borrow();
         let total = self.total();
-        let shown: Vec<usize> = (0..segments.len())
-            .filter(|&i| segments[i].value.is_finite() && segments[i].value > 0.0)
-            .collect();
+        let shown: Vec<usize> =
+            (0..segments.len()).filter(|&i| segments[i].value.is_finite() && segments[i].value > 0.0).collect();
         let room = (bar.w - GAP * shown.len().saturating_sub(1) as f32).max(0.0);
         let mut x = bar.x;
         let mut parts = Vec::new();
@@ -384,10 +371,7 @@ mod tests {
 
     #[test]
     fn parts_share_the_bar_by_value() {
-        let bar = BarSegment::new()
-            .segment("a", 1.0)
-            .segment("none", 0.0)
-            .segment("b", 3.0);
+        let bar = BarSegment::new().segment("a", 1.0).segment("none", 0.0).segment("b", 3.0);
         bar.0.base.set_rect(rect(0.0, 0.0, 100.0 + GAP, 10.0));
         let f = bar.frame();
         assert_eq!(f.total, 4.0);

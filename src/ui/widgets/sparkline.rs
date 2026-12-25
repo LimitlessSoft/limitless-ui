@@ -249,7 +249,8 @@ impl Widget for Sparkline {
                     let x = self.position(i, v).x - w / 2.0;
                     let c = if v > 0.0 { color } else { negative };
                     let c = if hovered.is_some_and(|h| h != i) { fade(c, 0.5) } else { c };
-                    let block = if v > 0.0 { rect(x, p.y, w, p.h / 2.0 - 1.0) } else { rect(x, mid + 1.0, w, p.h / 2.0 - 1.0) };
+                    let block =
+                        if v > 0.0 { rect(x, p.y, w, p.h / 2.0 - 1.0) } else { rect(x, mid + 1.0, w, p.h / 2.0 - 1.0) };
                     canvas.fill_rect(block, c);
                 }
                 return;

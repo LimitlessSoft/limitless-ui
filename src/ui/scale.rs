@@ -13,9 +13,7 @@ pub const MIN: f32 = 0.25;
 pub const MAX: f32 = 5.0;
 
 /// The steps `zoom_in` / `zoom_out` move between.
-const STEPS: &[f32] = &[
-    0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0,
-];
+const STEPS: &[f32] = &[0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0];
 
 thread_local! {
     static SCALE: Cell<f32> = const { Cell::new(1.0) };

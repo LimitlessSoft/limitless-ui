@@ -2,12 +2,12 @@ use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
-use crate::ui::animation::FrameClock;
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
 use crate::ui::animation::request_frame;
+use crate::ui::animation::FrameClock;
 use crate::ui::theme;
 use crate::ui::timer::{after, Timer};
 use crate::ui::widget::{Constraints, Input, Widget, WidgetBase};
@@ -229,31 +229,22 @@ impl Tooltip {
     /// Show this tooltip when the pointer rests on `widget`. Replaces any
     /// tooltip it had.
     pub fn attach_to(self, widget: &dyn Widget) {
-        let styled = Styled {
-            tip: self,
-            target: Cell::new(Rect::default()),
-        };
-        widget
-            .base()
-            .set_tooltip(Some(TooltipContent::Styled(Rc::new(styled))));
+        let styled = Styled { tip: self, target: Cell::new(Rect::default()) };
+        widget.base().set_tooltip(Some(TooltipContent::Styled(Rc::new(styled))));
     }
 
     /// Show `text` when the pointer rests on `widget`. Replaces any
     /// tooltip it had.
     pub fn attach(widget: &dyn Widget, text: impl Into<String>) {
         let text: String = text.into();
-        widget
-            .base()
-            .set_tooltip(Some(TooltipContent::Text(text.into())));
+        widget.base().set_tooltip(Some(TooltipContent::Text(text.into())));
     }
 
     /// Show `content` when the pointer rests on `widget`. Replaces any
     /// tooltip it had. `content` should not also be added to a container.
     pub fn attach_widget(widget: &dyn Widget, content: &dyn Widget) {
         let content: Rc<dyn Widget> = Rc::from(content.clone_box());
-        widget
-            .base()
-            .set_tooltip(Some(TooltipContent::Widget(content)));
+        widget.base().set_tooltip(Some(TooltipContent::Widget(content)));
     }
 
     /// Remove `widget`'s tooltip.
@@ -353,11 +344,7 @@ impl TooltipLayer {
         let delay = target.as_ref().map(|(_, c)| c.delay());
         *self.0.target.borrow_mut() = target;
         let Some(delay) = delay else { return };
-        let warm = self
-            .0
-            .hidden_at
-            .get()
-            .is_some_and(|h| now.saturating_duration_since(h) < WARM);
+        let warm = self.0.hidden_at.get().is_some_and(|h| now.saturating_duration_since(h) < WARM);
         if warm || delay.is_zero() {
             self.show_now();
             request_frame();
@@ -460,10 +447,7 @@ impl Widget for TooltipLayer {
                     (area.h - 2.0 * (MARGIN + WIDGET_PAD) - title_h).max(0.0),
                 );
                 let inner = w.layout(text, origin, Constraints::loose(room));
-                let size = Size::new(
-                    inner.w.max(title_w) + 2.0 * WIDGET_PAD,
-                    inner.h + title_h + 2.0 * WIDGET_PAD,
-                );
+                let size = Size::new(inner.w.max(title_w) + 2.0 * WIDGET_PAD, inner.h + title_h + 2.0 * WIDGET_PAD);
                 let rect = self.place(&content, size, area);
                 let at = Point::new(rect.x + WIDGET_PAD, rect.y + WIDGET_PAD + title_h);
                 w.layout(text, at, Constraints::tight(inner));
@@ -475,14 +459,8 @@ impl Widget for TooltipLayer {
                 self.0.line_height.set(line_h);
                 let wrap_w = max_w.min(area.w - 2.0 * (MARGIN + PAD_X)).max(40.0);
                 let lines = wrap(text, &tip, font, wrap_w);
-                let width = lines
-                    .iter()
-                    .map(|l| text.measure(l, font).w)
-                    .fold(title_w, f32::max);
-                let size = Size::new(
-                    width + 2.0 * PAD_X,
-                    lines.len().max(1) as f32 * line_h + title_h + 2.0 * PAD_Y,
-                );
+                let width = lines.iter().map(|l| text.measure(l, font).w).fold(title_w, f32::max);
+                let size = Size::new(width + 2.0 * PAD_X, lines.len().max(1) as f32 * line_h + title_h + 2.0 * PAD_Y);
                 *self.0.lines.borrow_mut() = lines;
                 let rect = self.place(&content, size, area);
                 self.0.base.set_rect(rect);
@@ -505,10 +483,7 @@ impl Widget for TooltipLayer {
         if k < 1.0 {
             request_frame();
         }
-        let fade = |c: Color| Color {
-            a: (c.a as f32 * k.clamp(0.0, 1.0)) as u8,
-            ..c
-        };
+        let fade = |c: Color| Color { a: (c.a as f32 * k.clamp(0.0, 1.0)) as u8, ..c };
         let accent = content.style().is_some_and(|s| s.accent);
         let (fill, edge, ink, dim) = if accent {
             (t.accent, t.accent, t.on_accent, t.on_accent)
@@ -577,13 +552,7 @@ fn place_near(at: Point, size: Size, area: Rect) -> Rect {
 /// `gap` away from it, centered on it. Where that side has no room and the
 /// opposite one has, it flips. Kept inside `area`. Returns the box and the
 /// side it ended up on. `Placement::Pointer` counts as `Bottom`.
-pub(crate) fn place_beside(
-    target: Rect,
-    size: Size,
-    area: Rect,
-    placement: Placement,
-    gap: f32,
-) -> (Rect, Side) {
+pub(crate) fn place_beside(target: Rect, size: Size, area: Rect, placement: Placement, gap: f32) -> (Rect, Side) {
     let room = |side: Side| match side {
         Side::Top => target.y - area.y - MARGIN - gap,
         Side::Bottom => area.y + area.h - MARGIN - (target.y + target.h) - gap,
@@ -601,10 +570,9 @@ pub(crate) fn place_beside(
         Side::Right => Side::Left,
     };
     let side = match placement {
-        Placement::Auto => [Side::Top, Side::Bottom, Side::Right, Side::Left]
-            .into_iter()
-            .find(|s| fits(*s))
-            .unwrap_or(Side::Bottom),
+        Placement::Auto => {
+            [Side::Top, Side::Bottom, Side::Right, Side::Left].into_iter().find(|s| fits(*s)).unwrap_or(Side::Bottom)
+        }
         p => {
             let want = match p {
                 Placement::Top => Side::Top,
@@ -711,11 +679,7 @@ mod tests {
         let window = Window::new("test");
         window.add(&b);
         window.begin_layout();
-        window.content().layout(
-            &text,
-            Point::ZERO,
-            Constraints::tight(Size::new(800.0, 600.0)),
-        );
+        window.content().layout(&text, Point::ZERO, Constraints::tight(Size::new(800.0, 600.0)));
         let r = b.rect();
         window.pointer_moved(Some(Point::new(r.x + 4.0, r.y + 4.0)));
         let tip = window.tooltip();
@@ -812,11 +776,7 @@ mod tests {
         Tooltip::attach(&row, "row");
         Tooltip::attach(&b, "b");
         window.begin_layout();
-        window.content().layout(
-            &text,
-            Point::ZERO,
-            Constraints::tight(Size::new(400.0, 300.0)),
-        );
+        window.content().layout(&text, Point::ZERO, Constraints::tight(Size::new(400.0, 300.0)));
         let tip = window.tooltip();
         let center = |r: Rect| Point::new(r.x + r.w / 2.0, r.y + r.h / 2.0);
 

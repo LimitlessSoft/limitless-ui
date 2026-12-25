@@ -63,19 +63,13 @@ const FONT_CANDIDATES: &[&str] = &[
 impl Text {
     pub fn from_bytes(bytes: Vec<u8>) -> Result<Self, String> {
         let font = FontVec::try_from_vec(bytes).map_err(|e| e.to_string())?;
-        Ok(Self {
-            font,
-            cache: RefCell::new(HashMap::new()),
-        })
+        Ok(Self { font, cache: RefCell::new(HashMap::new()) })
     }
 
     /// Load `$LIMITLESS_UI_FONT`, or the first system font found.
     pub fn load_default() -> Result<Self, String> {
         let env = std::env::var("LIMITLESS_UI_FONT").ok();
-        let paths = env
-            .iter()
-            .map(String::as_str)
-            .chain(FONT_CANDIDATES.iter().copied());
+        let paths = env.iter().map(String::as_str).chain(FONT_CANDIDATES.iter().copied());
         for path in paths {
             if let Ok(bytes) = std::fs::read(path) {
                 return Self::from_bytes(bytes);
@@ -139,13 +133,7 @@ impl Text {
                 *p = (c.clamp(0.0, 1.0) * 255.0).round() as u8;
             }
         });
-        let metrics = Metrics {
-            xmin: bounds.min.x as i32,
-            ymin: -(bounds.max.y as i32),
-            width,
-            height,
-            advance_width,
-        };
+        let metrics = Metrics { xmin: bounds.min.x as i32, ymin: -(bounds.max.y as i32), width, height, advance_width };
         Glyph { metrics, coverage }
     }
 }

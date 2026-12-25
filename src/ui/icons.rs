@@ -195,9 +195,7 @@ impl IconSet for DefaultIcons {
             Icon::Moon => {
                 // A disc with a smaller disc bitten out of its upper right.
                 let (bx, by) = (cx + half * 0.45, cy - half * 0.35);
-                canvas.fill_shape(area, color, |p| {
-                    dist(p, cx, cy) <= half * 0.85 && dist(p, bx, by) > half * 0.68
-                });
+                canvas.fill_shape(area, color, |p| dist(p, cx, cy) <= half * 0.85 && dist(p, bx, by) > half * 0.68);
                 return;
             }
             Icon::Menu => {
@@ -260,9 +258,9 @@ impl IconSet for DefaultIcons {
                 let left = Point::new(cx - gap / 2.0 - box_w / 2.0, cy);
                 let right = Point::new(cx + gap / 2.0 + box_w / 2.0, cy);
                 canvas.fill_shape(area, color, |p| {
-                    [left, right].iter().any(|&c| {
-                        rounded_box_distance(p, c, box_w / 2.0, box_h / 2.0, radius).abs() <= stroke / 2.0
-                    })
+                    [left, right]
+                        .iter()
+                        .any(|&c| rounded_box_distance(p, c, box_w / 2.0, box_h / 2.0, radius).abs() <= stroke / 2.0)
                 });
                 return;
             }
@@ -380,8 +378,7 @@ fn draw_more(canvas: &mut Canvas, icon: Icon, area: Rect, color: Color) -> bool 
         }
         Icon::Calendar => {
             canvas.fill_shape(area, color, |p| {
-                outline(p, 0.0, 0.1, 0.9, 0.8, 0.15)
-                    || (inside(p, 0.0, 0.1, 0.9, 0.8, 0.15) && p.y <= cy - 0.3 * h)
+                outline(p, 0.0, 0.1, 0.9, 0.8, 0.15) || (inside(p, 0.0, 0.1, 0.9, 0.8, 0.15) && p.y <= cy - 0.3 * h)
             });
             line(canvas, -0.45, -0.95, -0.45, -0.6);
             line(canvas, 0.45, -0.95, 0.45, -0.6);
@@ -430,17 +427,13 @@ fn draw_more(canvas: &mut Canvas, icon: Icon, area: Rect, color: Color) -> bool 
         }
         Icon::Chart => {
             for (x, top) in [(-0.6, 0.1), (0.0, -0.8), (0.6, -0.3)] {
-                let r = Rect::new(
-                    at(x - 0.18, top),
-                    Size::new(0.36 * h, (0.85 - top) * h),
-                );
+                let r = Rect::new(at(x - 0.18, top), Size::new(0.36 * h, (0.85 - top) * h));
                 canvas.fill_rounded_rect(r, 0.06 * h, color);
             }
         }
         Icon::Window => {
             canvas.fill_shape(area, color, |p| {
-                outline(p, 0.0, 0.0, 0.92, 0.8, 0.15)
-                    || (inside(p, 0.0, 0.0, 0.92, 0.8, 0.15) && p.y <= cy - 0.35 * h)
+                outline(p, 0.0, 0.0, 0.92, 0.8, 0.15) || (inside(p, 0.0, 0.0, 0.92, 0.8, 0.15) && p.y <= cy - 0.35 * h)
             });
         }
         Icon::Plus => {
@@ -486,9 +479,7 @@ fn draw_more(canvas: &mut Canvas, icon: Icon, area: Rect, color: Color) -> bool 
                 let mut inside = false;
                 for (i, a) in corners.iter().enumerate() {
                     let b = corners[(i + 1) % corners.len()];
-                    if (a.y > p.y) != (b.y > p.y)
-                        && p.x < a.x + (p.y - a.y) * (b.x - a.x) / (b.y - a.y)
-                    {
+                    if (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) * (b.x - a.x) / (b.y - a.y) {
                         inside = !inside;
                     }
                 }
@@ -582,11 +573,8 @@ fn draw_more(canvas: &mut Canvas, icon: Icon, area: Rect, color: Color) -> bool 
             for w in outer.windows(2) {
                 canvas.stroke_line(w[0], w[1], sw * 0.8, color);
             }
-            let inner: Vec<Point> = [0.7, 0.45, 0.6, 0.3, 0.55]
-                .iter()
-                .enumerate()
-                .map(|(i, &r)| corner(r, i))
-                .collect();
+            let inner: Vec<Point> =
+                [0.7, 0.45, 0.6, 0.3, 0.55].iter().enumerate().map(|(i, &r)| corner(r, i)).collect();
             canvas.fill_shape(area, color, |p| in_polygon(p, &inner));
         }
         Icon::ScatterChart => {
@@ -605,8 +593,7 @@ fn draw_more(canvas: &mut Canvas, icon: Icon, area: Rect, color: Color) -> bool 
             // The front sheet, and the back one peeking out above-left of it.
             canvas.fill_shape(area, color, |p| {
                 let front = outline(p, 0.2, 0.2, 0.6, 0.65, 0.15);
-                let back = outline(p, -0.2, -0.2, 0.6, 0.65, 0.15)
-                    && !inside(p, 0.2, 0.2, 0.6, 0.65, 0.15);
+                let back = outline(p, -0.2, -0.2, 0.6, 0.65, 0.15) && !inside(p, 0.2, 0.2, 0.6, 0.65, 0.15);
                 front || back
             });
         }
@@ -679,6 +666,17 @@ pub fn draw(canvas: &mut Canvas, icon: Icon, area: Rect, color: Color) {
     let pad = area.w.max(area.h) * 0.25 + 1.0;
     let bounds = Rect::new(Point::new(area.x - pad, area.y - pad), Size::new(area.w + 2.0 * pad, area.h + 2.0 * pad));
     let set = Rc::as_ptr(&icons) as *const () as usize;
-    let key = (set, icon, area.x.to_bits(), area.y.to_bits(), area.w.to_bits(), area.h.to_bits(), color.r, color.g, color.b, color.a);
+    let key = (
+        set,
+        icon,
+        area.x.to_bits(),
+        area.y.to_bits(),
+        area.w.to_bits(),
+        area.h.to_bits(),
+        color.r,
+        color.g,
+        color.b,
+        color.a,
+    );
     canvas.keyed(bounds, key, |canvas| icons.draw(canvas, icon, area, color));
 }

@@ -19,9 +19,7 @@ const INITIALS_SCALE: f32 = 0.4;
 /// Status dot diameter, as a share of the avatar's size.
 const STATUS_SCALE: f32 = 0.28;
 /// Background colors picked from the name for avatars without a picture.
-const PALETTE: [u32; 8] = [
-    0x4F7DF3, 0x8957E5, 0x2DA44E, 0xD1612B, 0xBF3989, 0x1B7C83, 0xB08800, 0x6E7781,
-];
+const PALETTE: [u32; 8] = [0x4F7DF3, 0x8957E5, 0x2DA44E, 0xD1612B, 0xBF3989, 0x1B7C83, 0xB08800, 0x6E7781];
 
 /// The outline of an avatar.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
