@@ -2,8 +2,9 @@
 
 A GUI toolkit that draws every pixel itself. No GTK, Qt or native widgets.
 
-**License:** source-available, not open source. A company may use it if it has fewer than 10 people and
-made less than 100,000 USD in the prior tax year; [`LICENSE.md`](LICENSE.md) has the exact terms.
+**License:** source-available, not open source itself. Free in open source projects, for anyone. In other
+projects, a company may use it if it has fewer than 10 people and made less than 100,000 USD in the prior
+tax year. [`LICENSE.md`](LICENSE.md) has the exact terms.
 
 ## Use it in your project
 
@@ -345,11 +346,16 @@ makes a worktree off `origin/develop` next to this checkout.
 
 ## License
 
-[LimitlessSoft Small Business License 1.0.0](LICENSE.md), based on PolyForm
+[LimitlessSoft Small Business License 1.1.0](LICENSE.md), based on PolyForm
 Small Business 1.0.0. Free to use, modify and build products with (including
-products you sell) if your company has **fewer than 10** people (employees +
-contractors) **and under USD 100,000** revenue in the prior tax year.
-Individuals and solo developers fall under this.
+products you sell) in either case:
 
-Anyone above either limit needs a commercial license from
+- **Open source projects:** the project's own source code is public, under a
+  license approved by the Open Source Initiative. This holds for everyone who
+  develops, uses or distributes the project, whatever the size of their company.
+- **Small companies:** your company has **fewer than 10** people (employees +
+  contractors) **and under USD 100,000** revenue in the prior tax year.
+  Individuals and solo developers fall under this.
+
+Anyone else needs a commercial license from
 [LimitlessSoft](https://limitlesssoft.com).
