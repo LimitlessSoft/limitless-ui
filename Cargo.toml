@@ -14,6 +14,7 @@ members = [".", "packages/*", "demos/android"]
 winit = "0.30"      # window + input only, no drawing
 softbuffer = "0.4"  # raw &mut [u32] pixel buffer for that window
 ab_glyph = "0.2"    # glyph outlines read on demand, rasterized to coverage bitmaps
+zeroize = "1"       # wipes passwords from memory
 png = { version = "0.18", optional = true }  # PNG decoding for Image (feature `png`)
 # GPU rendering (feature `gpu`): one API over Vulkan, Metal, DX12 and OpenGL.
 wgpu = { version = "31", optional = true, default-features = false, features = ["vulkan", "metal", "dx12", "gles", "wgsl", "std"] }

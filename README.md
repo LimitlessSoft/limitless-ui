@@ -50,6 +50,7 @@ Cargo features: `gpu` (on by default; `default-features = false` leaves only the
 | Raw pixel buffer | `softbuffer` (`&mut [u32]`, never draws) |
 | GPU access (optional) | `wgpu` (Vulkan, Metal, DX12, OpenGL; never draws on its own) |
 | Glyph bitmaps | `ab_glyph` |
+| Wiping passwords from memory | `zeroize` |
 | Shapes, antialiasing, text placement | **ours**: `src/render/canvas.rs` |
 | Widgets, layout, hit-testing | **ours**: `src/ui/` |
 | Window model (WinForms-style: add widgets, `on_click`) | **ours**: `src/ui/window.rs` |
@@ -197,7 +198,12 @@ Like WinForms: create a window, create widgets, add them.
 - `Image` shows RGBA pixels, BMP, PPM/PGM/PAM files, and PNG with the `png` feature.
 - Overlays: `Tooltip::attach(&w, "text")` (or `attach_widget` for any widget), `Menu` (`open_below`, or `attach` for right-click),
   `Dialog` (modal, `on_result`), and `Toast` notifications (six positions, per-toast scale).
+- `TextBox::password(true)` shows dots, turns off copying and undo, and wipes the text from memory when it changes or the box goes.
 - Timers: `every(period, f)` and `after(delay, f)` run on the UI thread; `stop()` the returned `Timer`.
+- Other threads: `on_wake(f)` returns a `Waker` that can be sent to any thread; its `wake()` runs `f` on the UI thread.
+- `Window::min_size(w, h)` limits how small the user can make a window. `window.bring_to_front()` gets the user to it when it needs an
+  answer (on Wayland apps can only ask for attention, not raise themselves).
+- `set_app_id("my-app")` before `run` ties the windows to `my-app.desktop` on Linux, for the right icon and name.
 - `set_scale(1.5)` scales the whole UI; users can zoom with Ctrl+Plus/Minus/0 or Ctrl+wheel.
 - `set_icons(..)` swaps the icon set. Themes ship as packages in `packages/` (`theme-light`, `themes`).
 

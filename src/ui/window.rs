@@ -86,6 +86,7 @@ pub struct Window(Rc<Inner>);
 struct Inner {
     title: String,
     size: Cell<Size>,
+    min_size: Cell<Option<Size>>,
     icon: RefCell<Option<WindowIcon>>,
     /// `set_icon` was called since the OS window last saw the icon.
     icon_changed: Cell<bool>,
@@ -96,6 +97,8 @@ struct Inner {
     chrome_changed: Cell<bool>,
     content: Panel,
     close_requested: Cell<bool>,
+    /// `bring_to_front` was called since the runtime last looked.
+    front_requested: Cell<bool>,
     /// The widget key presses go to.
     focused: RefCell<Option<Box<dyn Widget>>>,
     /// The widget that had focus when the mouse button went down: a press
@@ -161,6 +164,7 @@ impl Window {
         let window = Window(Rc::new(Inner {
             title: title.into(),
             size: Cell::new(DEFAULT_SIZE),
+            min_size: Cell::new(None),
             icon: RefCell::new(None),
             icon_changed: Cell::new(false),
             decorations: RefCell::new(None),
@@ -168,6 +172,7 @@ impl Window {
             chrome_changed: Cell::new(false),
             content: Panel::new(),
             close_requested: Cell::new(false),
+            front_requested: Cell::new(false),
             focused: RefCell::new(None),
             press_focus: RefCell::new(None),
             layers: RefCell::new(Vec::new()),
@@ -188,6 +193,20 @@ impl Window {
     pub fn size(self, width: f32, height: f32) -> Self {
         self.0.size.set(Size::new(width, height));
         self
+    }
+
+    /// The smallest the user can make the window, in logical pixels, so its
+    /// content always fits. Grows and shrinks with the UI scale, but never
+    /// past the screen.
+    pub fn min_size(self, width: f32, height: f32) -> Self {
+        self.set_min_size(Some(Size::new(width, height)));
+        self
+    }
+
+    /// Change or remove (`None`) the smallest size of a window that may
+    /// already be open.
+    pub fn set_min_size(&self, size: Option<Size>) {
+        self.0.min_size.set(size);
     }
 
     /// The icon the desktop shows for this window. Set before it is shown.
@@ -684,6 +703,24 @@ impl Window {
         self.0.close_requested.set(true);
     }
 
+    /// Get the user to this window, because it needs an answer: un-minimize
+    /// it, put it in front with the keyboard focus, and until it has that,
+    /// mark it as asking for attention (e.g. a flashing taskbar button).
+    /// Does nothing if it has the focus already.
+    ///
+    /// Use it sparingly: it interrupts whatever the user is doing. Desktops
+    /// may refuse to put a window in front. On Wayland apps can't at all, nor
+    /// un-minimize one: there it only asks for attention, and the desktop
+    /// decides what to make of that. Phones ignore it.
+    pub fn bring_to_front(&self) {
+        self.0.front_requested.set(true);
+    }
+
+    /// True once after `bring_to_front` was called.
+    pub(crate) fn take_front_requested(&self) -> bool {
+        self.0.front_requested.replace(false)
+    }
+
     pub(crate) fn title(&self) -> &str {
         &self.0.title
     }
@@ -719,8 +756,14 @@ impl Window {
         self.0.resizable.get()
     }
 
+    /// The size to open with: at least the smallest one.
     pub(crate) fn initial_size(&self) -> Size {
-        self.0.size.get()
+        let (size, min) = (self.0.size.get(), self.min_size_now().unwrap_or_default());
+        Size::new(size.w.max(min.w), size.h.max(min.h))
+    }
+
+    pub(crate) fn min_size_now(&self) -> Option<Size> {
+        self.0.min_size.get()
     }
 
     pub(crate) fn content(&self) -> &Panel {
@@ -736,6 +779,22 @@ thread_local! {
     /// Windows passed to `show()` that the runtime has not opened yet, and
     /// the app that did.
     static QUEUE: RefCell<Vec<(Owner, Window)>> = const { RefCell::new(Vec::new()) };
+
+    static APP_ID: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// Tell Linux desktops which app the windows belong to: the name of its
+/// `.desktop` file, without the ending. They then show its icon and name,
+/// and group its windows. (It is the Wayland app ID and the X11 window
+/// class, `StartupWMClass` in the file.) Call before `run`; windows already
+/// open keep theirs. Other systems don't need it and ignore it.
+pub fn set_app_id(id: impl Into<String>) {
+    APP_ID.with(|a| *a.borrow_mut() = Some(id.into()));
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn app_id() -> Option<String> {
+    APP_ID.with(|a| a.borrow().clone())
 }
 
 /// Open `window` next to the main one. Call before `run`, or anywhere while
@@ -818,6 +877,14 @@ mod tests {
         list.remove(&a);
         assert_eq!(a.get(), 7.0);
         assert!(window.focused().is_none());
+    }
+
+    #[test]
+    fn opens_at_least_as_large_as_the_smallest_size() {
+        let window = Window::new("test").size(300.0, 900.0).min_size(400.0, 500.0);
+        assert_eq!(window.initial_size(), Size::new(400.0, 900.0));
+        window.set_min_size(None);
+        assert_eq!(window.initial_size(), Size::new(300.0, 900.0));
     }
 
     #[test]

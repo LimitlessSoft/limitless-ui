@@ -55,10 +55,12 @@ impl Offscreen {
         self.gpus[i].1.as_mut().map_err(|e| e.clone())
     }
 
-    /// Let the time `at` come: run the timers due by then, and what
-    /// `every_frame` was given, as the runtime does before a frame.
+    /// Let the time `at` come: run what a `Waker` woke, the timers due by
+    /// then, and what `every_frame` was given, as the runtime does before a
+    /// frame.
     pub fn advance(&mut self, at: Instant) {
         crate::ui::animation::begin_frame(at);
+        crate::ui::wake::run_woken();
         crate::ui::timer::run_due(at);
         crate::ui::timer::run_frame_fns();
         crate::ui::animation::end_frame();

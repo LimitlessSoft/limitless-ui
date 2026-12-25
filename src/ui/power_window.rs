@@ -283,6 +283,12 @@ impl PowerWindow {
         self
     }
 
+    /// See `Window::min_size`.
+    pub fn min_size(self, width: f32, height: f32) -> Self {
+        let _ = self.0.window.clone().min_size(width, height);
+        self
+    }
+
     /// See `Window::icon`.
     pub fn icon(self, icon: WindowIcon) -> Self {
         let _ = self.0.window.clone().icon(icon);

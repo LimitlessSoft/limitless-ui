@@ -18,7 +18,7 @@ pub use ui::scale::set_scale;
 pub use ui::theme::{clear_overrides, override_theme, remove_override, set_theme};
 pub use ui::power_window::{MenuKind, PowerWindow};
 pub use platform::backend::{active_backend, set_backends, set_vsync, simulate_gpu_loss, vsync, Backend};
-pub use ui::window::{run, show, Window, WindowIcon};
+pub use ui::window::{run, set_app_id, show, Window, WindowIcon};
 #[doc(hidden)]
 pub use platform::offscreen::Offscreen;
 #[doc(hidden)]
@@ -44,6 +44,7 @@ pub mod prelude {
         WindowStyle,
     };
     pub use crate::ui::timer::{after, every, every_frame, Timer};
+    pub use crate::ui::wake::{on_wake, Waker};
     pub use crate::ui::widget::{
         Action, Align, Constraints, Cursor, DragFn, Input, Key, Sizing, TextEdit, TextInput, TextKind, Widget, WidgetBase,
     };
@@ -70,5 +71,5 @@ pub mod prelude {
     pub use crate::ui::widgets::MatchMode;
     pub use crate::ui::widgets::{DialogKind, DialogSize, Drawer, DrawerSide, MenuBar, Placement, Popover};
     pub use crate::ui::power_window::{MenuKind, PowerWindow};
-    pub use crate::ui::window::{run, show, Window, WindowIcon, WindowRef};
+    pub use crate::ui::window::{run, set_app_id, show, Window, WindowIcon, WindowRef};
 }
