@@ -2,6 +2,46 @@
 
 A GUI toolkit that draws every pixel itself. No GTK, Qt or native widgets.
 
+**License:** source-available, not open source. A company may use it if it has fewer than 10 people and
+made less than 100,000 USD in the prior tax year; [`LICENSE.md`](LICENSE.md) has the exact terms.
+
+## Use it in your project
+
+```sh
+cargo add limitless-ui
+cargo add limitless-theme-light   # optional; limitless-themes has more
+```
+
+```rust
+use limitless_ui::prelude::*;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    set_theme(limitless_theme_light::theme()); // leave out for the built-in dark theme
+
+    let window = Window::new("Hello").size(300.0, 400.0);
+    let list = Stack::vertical().spacing(8.0).padding(24.0);
+
+    let add = Button::new("Add button");
+    add.on_click(|button| button.parent().add(&Button::new("Another one")));
+
+    list.add(&add);
+    window.add(&list);
+    run(window, &[]) // draws with the GPU if it can, else the CPU
+}
+```
+
+Drawing on the CPU is very slow without optimizations. For usable debug builds, add to your `Cargo.toml`:
+
+```toml
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+```
+
+Cargo features: `gpu` (on by default; `default-features = false` leaves only the CPU renderer) and `png` (load PNG images).
+
 ## What comes from outside vs. what is ours
 
 | Layer | Source |
@@ -253,6 +293,19 @@ git push origin v0.1.0
   workflow artifacts without publishing.
 - The binaries aren't signed with a paid certificate. Windows SmartScreen: **More info > Run
   anyway**. macOS: try to open it once, then **System Settings > Privacy & Security > Open Anyway**.
+
+### crates.io
+
+The library, the themes and the device preview are published by hand, from the tagged commit:
+
+```sh
+cargo publish --workspace --dry-run   # packages and builds all of them, uploads nothing
+cargo publish --workspace             # uploads them, dependencies first
+```
+
+- A published version is permanent: it can be yanked, but its number can't be used again.
+- The packages in `packages/` name the `limitless-ui` version they need. When the version changes,
+  change it in every `Cargo.toml` and in those dependency lines.
 
 ## Branches
 

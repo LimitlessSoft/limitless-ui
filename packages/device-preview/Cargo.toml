@@ -4,10 +4,11 @@ version = "0.1.0"
 edition = "2021"
 description = "Shows a limitless-ui app on simulated phones and tablets, on your desktop."
 license-file = "../../LICENSE.md"
+repository = "https://github.com/LimitlessSoft/limitless-ui"
 
 [dependencies]
-limitless-ui = { path = "../.." }
-limitless-theme-light = { path = "../theme-light" }
+limitless-ui = { path = "../..", version = "0.1.0" }
+limitless-theme-light = { path = "../theme-light", version = "0.1.0" }
 png = "0.18"  # writes the screenshots
 
 # The general demo on a device: cargo run -p limitless-device-preview --example demo

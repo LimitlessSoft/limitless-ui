@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 description = "A GUI toolkit that draws every pixel itself."
 license-file = "LICENSE.md"
+repository = "https://github.com/LimitlessSoft/limitless-ui"
 
 # Themes, icon sets and the device preview ship as separate packages in packages/.
 [workspace]
