@@ -1,10 +1,11 @@
 Required Notice: Copyright (c) 2026 LimitlessSoft (https://limitlesssoft.com)
 
-# LimitlessSoft Small Business License 1.0.0
+# LimitlessSoft Small Business License 1.1.0
 
 Based on the PolyForm Small Business License 1.0.0
 (<https://polyformproject.org/licenses/small-business/1.0.0>), with lower
-size and revenue limits. This is not the PolyForm license.
+size and revenue limits, and with free use in open source projects. This is not
+the PolyForm license.
 
 ## Acceptance
 
@@ -39,6 +40,14 @@ You may have "fair use" rights for the software under the law. These terms do no
 ## Small Business
 
 Use of the software for the benefit of your company is use for a permitted purpose if your company has fewer than 10 total individuals working as employees and independent contractors, and less than 100,000 USD total revenue in the prior tax year.
+
+## Open Source
+
+Use of the software as part of an open source project is use for a permitted purpose, for anyone, whatever the size or revenue of your company.  This covers developing, changing, building, running, and distributing the project, for free or for a price.
+
+An **open source project** is a work whose own complete source code is available to the public at no charge, under a license approved by the [Open Source Initiative](https://opensource.org/licenses).  A changed version of such a work is an open source project only if its own complete source code is available in the same way.  The software itself stays under these terms, and does not count as the project's own source code.
+
+This section does not cover using the software, or an open source project that contains it, as a component of a work that is not an open source project.  Distributing an open source project alongside other works, such as in an operating system, is covered.
 
 ## No Other Rights
 

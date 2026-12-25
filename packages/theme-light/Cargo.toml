@@ -1,10 +1,10 @@
 [package]
 name = "limitless-theme-light"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2021"
 description = "A light theme for limitless-ui."
 license-file = "../../LICENSE.md"
 repository = "https://github.com/LimitlessSoft/limitless-ui"
 
 [dependencies]
-limitless-ui = { path = "../..", version = "0.3.0" }
+limitless-ui = { path = "../..", version = "0.3.1" }
