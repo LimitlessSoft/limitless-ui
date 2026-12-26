@@ -2,6 +2,9 @@
 //! flows, panels, cards, group boxes, expanders, splitters, dock panels,
 //! scroll views and the small helpers (Center, AspectRatio).
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use limitless_ui::prelude::*;
 
 use super::Variant;
@@ -19,6 +22,7 @@ pub const LAYOUT_PAGES: &[(&str, Icon, &[Variant])] = &[
     ("Dock Panel", Icon::Window, DOCKS),
     ("Scroll View", Icon::Scroll, SCROLL_VIEWS),
     ("Center & Ratio", Icon::Image, CENTERS),
+    ("Sidebar", Icon::Rows, SIDEBARS),
 ];
 
 /// A filled box with a label in the middle, to show where space goes.
@@ -426,7 +430,16 @@ clipped.add_at(&Button::new("I stick out of the box"), 60.0, 40.0);
 
 // ---------------------------------------------------------------- Card
 
-const CARDS: &[Variant] = &[("Form", card_form), ("Grid of cards", card_grid)];
+const CARDS: &[Variant] = &[("Form", card_form), ("Grid of cards", card_grid), ("Border & corners", card_look)];
+
+fn card_look(panel: &Panel) -> &'static str {
+    let card = Card::new().title("Your own look").radius(16.0).border_color(theme::current().accent).shadow(false);
+    card.add(&Label::new("Its own corners and border color."));
+    panel.add_at(&card, 24.0, 24.0);
+
+    r#"let card = Card::new().title("Your own look").radius(16.0).border_color(theme::current().accent).shadow(false);
+card.add(&Label::new("Its own corners and border color."));"#
+}
 
 fn card_form(panel: &Panel) -> &'static str {
     let card = Card::new()
@@ -892,4 +905,97 @@ box_.add(&Center::new(&Badge::new("bottom left")).align(Align::Start, Align::End
 // 16:9 at most 320px wide, whatever room it gets.
 let video = AspectRatio::new(16.0 / 9.0, &block("16 : 9")).max_width(320.0);
 let square = AspectRatio::new(1.0, &block("1 : 1")).max_width(120.0);"#
+}
+
+// ---------------------------------------------------------------- Sidebar
+
+const SIDEBARS: &[Variant] = &[("Theme colors", sidebar), ("Own colors", sidebar_colors)];
+
+fn sidebar(panel: &Panel) -> &'static str {
+    let side = Stack::vertical().width(Sizing::Fixed(200.0)).padding(8.0).spacing(4.0);
+    let status = Label::new("Click an entry, or use Tab and Enter.").muted(true);
+    let open = Rc::new(RefCell::new(NavItem::new("")));
+    for (name, icon) in [("Inbox", Icon::Bell), ("Projects", Icon::Layout), ("A name that is too long", Icon::Layers)] {
+        let item = NavItem::new(name).icon(icon);
+        let (open, status) = (open.clone(), status.clone());
+        item.on_click(move |item| {
+            // One at a time: the last one gives way.
+            open.replace(item.clone()).set_selected(false);
+            item.set_selected(true);
+            status.set_text(format!("Opened {}", item.text()));
+        });
+        side.add(&item);
+    }
+    let row = Stack::horizontal().spacing(20.0);
+    row.add(&side);
+    row.add(&status);
+    panel.add_at(&row, 16.0, 16.0);
+
+    r#"let side = Stack::vertical().width(Sizing::Fixed(200.0)).padding(8.0).spacing(4.0);
+let status = Label::new("Click an entry, or use Tab and Enter.").muted(true);
+let open = Rc::new(RefCell::new(NavItem::new("")));
+for (name, icon) in [("Inbox", Icon::Bell), ("Projects", Icon::Layout), ("A name that is too long", Icon::Layers)] {
+    let item = NavItem::new(name).icon(icon);
+    let (open, status) = (open.clone(), status.clone());
+    item.on_click(move |item| {
+        // One at a time: the last one gives way.
+        open.replace(item.clone()).set_selected(false);
+        item.set_selected(true);
+        status.set_text(format!("Opened {}", item.text()));
+    });
+    side.add(&item);
+}"#
+}
+
+fn sidebar_colors(panel: &Panel) -> &'static str {
+    let colors = NavColors {
+        text: Color::rgb(0xC3D5CE),
+        hover: Color::rgb(0x1A3E36),
+        selected: Color::rgb(0x214E44),
+        selected_text: Color::rgb(0xFFFFFF),
+    };
+    let side = Stack::vertical()
+        .width(Sizing::Fixed(200.0))
+        .padding(8.0)
+        .spacing(4.0)
+        .background(Color::rgb(0x122E28))
+        .radius(0.0);
+    let status = Label::new("Click an entry, or use Tab and Enter.").muted(true);
+    let open = Rc::new(RefCell::new(NavItem::new("")));
+    for (name, icon) in [("Inbox", Icon::Bell), ("Projects", Icon::Layout), ("A name that is too long", Icon::Layers)] {
+        let item = NavItem::new(name).icon(icon).colors(colors);
+        let (open, status) = (open.clone(), status.clone());
+        item.on_click(move |item| {
+            // One at a time: the last one gives way.
+            open.replace(item.clone()).set_selected(false);
+            item.set_selected(true);
+            status.set_text(format!("Opened {}", item.text()));
+        });
+        side.add(&item);
+    }
+    let row = Stack::horizontal().spacing(20.0);
+    row.add(&side);
+    row.add(&status);
+    panel.add_at(&row, 16.0, 16.0);
+
+    r#"let colors = NavColors {
+    text: Color::rgb(0xC3D5CE),
+    hover: Color::rgb(0x1A3E36),
+    selected: Color::rgb(0x214E44),
+    selected_text: Color::rgb(0xFFFFFF),
+};
+let side = Stack::vertical().width(Sizing::Fixed(200.0)).padding(8.0).spacing(4.0).background(Color::rgb(0x122E28)).radius(0.0);
+let status = Label::new("Click an entry, or use Tab and Enter.").muted(true);
+let open = Rc::new(RefCell::new(NavItem::new("")));
+for (name, icon) in [("Inbox", Icon::Bell), ("Projects", Icon::Layout), ("A name that is too long", Icon::Layers)] {
+    let item = NavItem::new(name).icon(icon).colors(colors);
+    let (open, status) = (open.clone(), status.clone());
+    item.on_click(move |item| {
+        // One at a time: the last one gives way.
+        open.replace(item.clone()).set_selected(false);
+        item.set_selected(true);
+        status.set_text(format!("Opened {}", item.text()));
+    });
+    side.add(&item);
+}"#
 }

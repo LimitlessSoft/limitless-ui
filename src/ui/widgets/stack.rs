@@ -130,7 +130,10 @@ struct Inner {
     spacing: Cell<Option<f32>>,
     padding: Cell<f32>,
     background: Cell<Option<Color>>,
+    /// `None`: the theme's radius.
+    radius: Cell<Option<f32>>,
     width: Cell<Sizing>,
+    max_width: Cell<f32>,
     height: Cell<Sizing>,
     content_width: Cell<Sizing>,
     content_height: Cell<Sizing>,
@@ -167,7 +170,9 @@ impl Stack {
             spacing: Cell::new(None),
             padding: Cell::new(0.0),
             background: Cell::new(None),
+            radius: Cell::new(None),
             width: Cell::new(Sizing::Fit),
+            max_width: Cell::new(f32::INFINITY),
             height: Cell::new(Sizing::Fit),
             content_width: Cell::new(Sizing::Fit),
             content_height: Cell::new(Sizing::Fit),
@@ -197,6 +202,14 @@ impl Stack {
     /// How wide the stack itself is (default `Sizing::Fit`).
     pub fn width(self, sizing: Sizing) -> Self {
         self.0.width.set(sizing);
+        self
+    }
+
+    /// The widest the stack gets, padding included (default: no limit). A
+    /// `Fill` stack with one keeps the lines of a page readable in a wide
+    /// window.
+    pub fn max_width(self, width: f32) -> Self {
+        self.0.max_width.set(width.max(0.0));
         self
     }
 
@@ -267,6 +280,12 @@ impl Stack {
         self
     }
 
+    /// Corner radius of the background (default: the theme's).
+    pub fn radius(self, radius: f32) -> Self {
+        self.0.radius.set(Some(radius.max(0.0)));
+        self
+    }
+
     /// Let `widget` (a child of this stack) grow along the stack to take
     /// the room the other children leave; children with a `weight` share it
     /// in proportion (like CSS `flex-grow`). 0 stops it growing. Needs a
@@ -316,12 +335,12 @@ impl Widget for Stack {
         let axis = self.0.axis;
         let spacing = self.0.spacing.get().unwrap_or(theme::current().spacing);
         let p = self.0.padding.get();
-        let max = constraints.max;
+        let max = Size::new(constraints.max.w.min(self.0.max_width.get()), constraints.max.h);
         self.0.grow.forget_removed(&self.0.children);
         let (width, height) = (self.0.width.get(), self.0.height.get());
         // The stack's own box, as far as it is known before the children:
         // a fixed size, or else everything the parent offers.
-        let own = Size::new(offered(width, max.w), offered(height, max.h));
+        let own = Size::new(offered(width, max.w).min(self.0.max_width.get()), offered(height, max.h));
         let inner = Size::new((own.w - 2.0 * p).max(0.0), (own.h - 2.0 * p).max(0.0));
         let (inner_main, inner_cross) = split(axis, inner);
         let (main_sizing, cross_sizing) = split_sizing(axis, self.0.content_width.get(), self.0.content_height.get());
@@ -390,8 +409,10 @@ impl Widget for Stack {
         }
 
         let content = join(axis, main + 2.0 * p, cross + 2.0 * p);
-        let size =
-            constraints.constrain(Size::new(own_size(width, content.w, max.w), own_size(height, content.h, max.h)));
+        let size = constraints.constrain(Size::new(
+            own_size(width, content.w, max.w).min(self.0.max_width.get()),
+            own_size(height, content.h, max.h),
+        ));
         self.0.base.set_rect(Rect::new(origin, size));
 
         // Now that the stack's size is known, move children that do not
@@ -417,7 +438,8 @@ impl Widget for Stack {
 
     fn paint(&self, canvas: &mut Canvas, input: &Input) {
         if let Some(bg) = self.0.background.get() {
-            canvas.fill_rounded_rect(self.rect(), theme::current().radius, bg);
+            let radius = self.0.radius.get().unwrap_or_else(|| theme::current().radius);
+            canvas.fill_rounded_rect(self.rect(), radius, bg);
         }
         if self.0.dividers.get() {
             self.paint_dividers(canvas);

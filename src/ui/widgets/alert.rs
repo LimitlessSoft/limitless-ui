@@ -10,7 +10,7 @@ use crate::ui::animation::request_frame;
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
 use crate::ui::timer::{self, Timer};
-use crate::ui::widget::{Action, Constraints, Input, Widget, WidgetBase};
+use crate::ui::widget::{Action, Constraints, Input, Sizing, Widget, WidgetBase};
 use crate::ui::widgets::display_kit;
 
 /// Space between the edge and the content.
@@ -140,6 +140,7 @@ struct Inner {
     style: Cell<AlertStyle>,
     compact: Cell<bool>,
     show_icon: Cell<bool>,
+    width: Cell<Sizing>,
     actions: RefCell<Vec<AlertAction>>,
     /// Close after this long on screen.
     auto_dismiss: Cell<Option<Duration>>,
@@ -169,6 +170,7 @@ impl Alert {
             style: Cell::new(AlertStyle::default()),
             compact: Cell::new(false),
             show_icon: Cell::new(true),
+            width: Cell::new(Sizing::Fit),
             actions: RefCell::new(Vec::new()),
             auto_dismiss: Cell::new(None),
             deadline: Cell::new(None),
@@ -214,6 +216,12 @@ impl Alert {
     /// sitting on a line of its own.
     pub fn compact(self, on: bool) -> Self {
         self.0.compact.set(on);
+        self
+    }
+
+    /// How wide the alert is (default `Sizing::Fit`: as wide as its text).
+    pub fn width(self, sizing: Sizing) -> Self {
+        self.0.width.set(sizing);
         self
     }
 
@@ -423,7 +431,11 @@ impl Widget for Alert {
         let line_h = text.line_height(font);
         let pad = self.pad();
         let bold = display_kit::bold_extra(font);
-        let avail = if constraints.max.w.is_finite() { constraints.max.w } else { MAX_W };
+        let avail = match self.0.width.get() {
+            Sizing::Fixed(v) => v.min(constraints.max.w),
+            _ if constraints.max.w.is_finite() => constraints.max.w,
+            _ => MAX_W,
+        };
         let chrome = self.chrome_w();
         let text_max = (avail - chrome - bold).max(40.0);
         let title = self.0.title.borrow();
@@ -452,7 +464,12 @@ impl Widget for Alert {
         }
         let content_h = text_h.max(ICON).max(if self.0.closable.get() { CLOSE - pad } else { 0.0 });
         let natural = Size::new(text_w.min(text_max + bold) + chrome, content_h + 2.0 * pad);
-        let size = constraints.constrain(natural);
+        let w = match self.0.width.get() {
+            Sizing::Fixed(v) => v,
+            Sizing::Fill if constraints.max.w.is_finite() => constraints.max.w,
+            _ => natural.w,
+        };
+        let size = constraints.constrain(Size::new(w, natural.h));
         self.0.base.set_rect(Rect::new(origin, size));
         if !actions.is_empty() {
             let mut x = self.text_x();
