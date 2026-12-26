@@ -939,7 +939,7 @@ dependencies = [
 
 [[package]]
 name = "limitless-device-preview"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "limitless-theme-light",
  "limitless-themes",
@@ -949,21 +949,21 @@ dependencies = [
 
 [[package]]
 name = "limitless-theme-light"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "limitless-ui",
 ]
 
 [[package]]
 name = "limitless-themes"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "limitless-ui",
 ]
 
 [[package]]
 name = "limitless-ui"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "ab_glyph",
  "criterion",
@@ -980,7 +980,7 @@ dependencies = [
 
 [[package]]
 name = "limitless-ui-demo-android"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "limitless-theme-light",
  "limitless-themes",

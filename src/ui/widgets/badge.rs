@@ -129,6 +129,8 @@ struct Inner {
     kind: Cell<BadgeKind>,
     /// `Some`: overrides the kind's color.
     color: Cell<Option<Color>>,
+    /// `None`: a tint of the color.
+    background: Cell<Option<Color>>,
     subtle: Cell<bool>,
     outline: Cell<bool>,
     size: Cell<BadgeSize>,
@@ -182,6 +184,7 @@ impl Badge {
             text: RefCell::new(text),
             kind: Cell::new(BadgeKind::default()),
             color: Cell::new(None),
+            background: Cell::new(None),
             subtle: Cell::new(false),
             outline: Cell::new(false),
             size: Cell::new(BadgeSize::default()),
@@ -211,6 +214,14 @@ impl Badge {
     /// Tinted background and colored text instead of a solid fill.
     pub fn subtle(self, on: bool) -> Self {
         self.0.subtle.set(on);
+        self
+    }
+
+    /// The background of a `subtle` badge (default: a tint of its color).
+    /// Turns `subtle` on.
+    pub fn background(self, color: Color) -> Self {
+        self.0.background.set(Some(color));
+        self.0.subtle.set(true);
         self
     }
 
@@ -488,7 +499,14 @@ impl Widget for Badge {
             }
         } else if subtle {
             let a = if hover { SUBTLE_ALPHA * 2 } else { SUBTLE_ALPHA };
-            canvas.fill_rounded_rect(r, radius, Color { a, ..fill });
+            match self.0.background.get() {
+                Some(bg) if hover => {
+                    canvas.fill_rounded_rect(r, radius, bg);
+                    canvas.fill_rounded_rect(r, radius, Color { a: SUBTLE_ALPHA, ..fill });
+                }
+                Some(bg) => canvas.fill_rounded_rect(r, radius, bg),
+                None => canvas.fill_rounded_rect(r, radius, Color { a, ..fill }),
+            }
             fill
         } else {
             canvas.fill_rounded_rect(r, radius, fill);

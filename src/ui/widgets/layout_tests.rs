@@ -711,3 +711,82 @@ fn panel_padding_and_unlimited_room() {
     assert_eq!(at(&a), (18.0, 8.0));
     assert_eq!(size, Size::new(18.0 + 50.0 + 8.0, 8.0 + 30.0 + 8.0));
 }
+
+#[test]
+fn a_stack_stops_at_its_max_width() {
+    let stack = Stack::vertical().width(Sizing::Fill).content_width(Sizing::Fill).padding(10.0).max_width(300.0);
+    let child = fixed(50.0, 20.0);
+    stack.add(&child);
+    let Some(size) = lay_out(&stack, 900.0, 500.0) else {
+        return;
+    };
+    assert_eq!((size.w, child.rect().w), (300.0, 280.0));
+    // It still shrinks with less room.
+    assert_eq!(lay_out(&stack, 200.0, 500.0).unwrap().w, 200.0);
+    let fixed = Stack::vertical().width(Sizing::Fixed(500.0)).max_width(300.0);
+    assert_eq!(lay_out(&fixed, 900.0, 500.0).unwrap().w, 300.0);
+}
+
+#[test]
+fn an_alert_is_as_wide_as_asked() {
+    let wide = |alert: Alert| lay_out(&alert, 600.0, 500.0).map(|s| s.w);
+    let Some(fit) = wide(Alert::new("Short")) else {
+        return;
+    };
+    assert!(fit < 200.0);
+    assert_eq!(wide(Alert::new("Short").width(Sizing::Fill)), Some(600.0));
+    assert_eq!(wide(Alert::new("Short").width(Sizing::Fixed(300.0))), Some(300.0));
+}
+
+/// The pixels of `widget`, drawn at 0,0 on black.
+fn pixels(widget: &dyn Widget, w: u32, h: u32) -> Option<Vec<u32>> {
+    let window = Window::new("test").decorations(Decorations::None);
+    override_theme(|t| t.background = Color::rgb(0));
+    window.add(widget);
+    let mut out = crate::Offscreen::new(Text::load_default().ok()?);
+    let drawn = out.render(Backend::Cpu, &window, w, h, 1.0, std::time::Instant::now()).unwrap();
+    Some(drawn.iter().map(|p| p & 0xFFFFFF).collect())
+}
+
+#[test]
+fn own_colors_and_corners_are_drawn() {
+    const W: u32 = 60;
+    let see = |widget: &dyn Widget, x: u32, y: u32| pixels(widget, W, 60).map(|p| p[(y * W + x) as usize]);
+    let red = Color::rgb(0xFF0000);
+
+    let stack = |r| Stack::vertical().width(Sizing::Fill).height(Sizing::Fill).background(red).radius(r);
+    let Some(square) = see(&stack(0.0), 0, 0) else {
+        return;
+    };
+    assert_eq!(square, 0xFF0000);
+    assert_eq!(see(&stack(20.0), 0, 0), Some(0));
+
+    let card = |r| {
+        Card::new()
+            .width(Sizing::Fill)
+            .height(Sizing::Fill)
+            .shadow(false)
+            .background(Color::rgb(0xFF))
+            .radius(r)
+            .border_color(red)
+    };
+    assert_eq!(see(&card(0.0), 0, 0), Some(0xFF0000), "the border");
+    assert_eq!(see(&card(0.0), 5, 5), Some(0xFF), "inside it");
+    assert_eq!(see(&card(20.0), 0, 0), Some(0));
+
+    let badge = Badge::new("Wide enough").color(red).background(Color::rgb(0xFF));
+    assert_eq!(see(&badge, 10, 1), Some(0xFF));
+}
+
+#[test]
+fn a_drawing_stays_in_its_rect() {
+    let drawing = Drawing::new(20.0, 10.0, |canvas, area| {
+        canvas.fill_rect(area.inset(-30.0), Color::rgb(0x00FF00));
+    });
+    let Some(p) = pixels(&drawing, 60, 60) else {
+        return;
+    };
+    assert_eq!(drawing.rect(), Rect::new(Point::ZERO, Size::new(20.0, 10.0)));
+    assert_eq!((p[0], p[9 * 60 + 19]), (0x00FF00, 0x00FF00));
+    assert_eq!(p.iter().filter(|&&c| c != 0).count(), 200);
+}

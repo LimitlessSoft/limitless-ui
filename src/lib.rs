@@ -74,6 +74,7 @@ pub mod prelude {
     pub use crate::ui::widgets::{CalendarView, DatePreset, Locale, ParseDateError, Time, TimePicker};
     pub use crate::ui::widgets::{ChartHit, Marker, StackMode};
     pub use crate::ui::widgets::{DialogKind, DialogSize, Drawer, DrawerSide, MenuBar, Placement, Popover};
+    pub use crate::ui::widgets::{Drawing, NavColors, NavItem};
     pub use crate::ui::widgets::{DropPosition, ListItem};
     pub use crate::ui::widgets::{FunnelChart, Gauge, Heatmap, ScatterHit};
     pub use crate::ui::widgets::{ProgressKind, ProgressLabel, ProgressRing, RangeSlider, Skeleton, ThumbLabel};
