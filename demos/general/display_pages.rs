@@ -1083,7 +1083,27 @@ fn simple_label(panel: &Panel) -> &'static str {
 panel.add(&label);"#
 }
 
-pub const IMAGES: &[Variant] = &[("Image", image), ("Avatars", avatars), ("Placeholder & effects", image_effects)];
+pub const IMAGES: &[Variant] =
+    &[("Image", image), ("Avatars", avatars), ("Placeholder & effects", image_effects), ("Drawing", drawing)];
+
+fn drawing(panel: &Panel) -> &'static str {
+    let light = Drawing::new(48.0, 120.0, |canvas, area| {
+        canvas.fill_rounded_rect(area, 12.0, Color::rgb(0x2A2C33));
+        for (i, color) in [0xF85149, 0xD29922, 0x3FB950].into_iter().enumerate() {
+            let middle = Point::new(area.x + area.w / 2.0, area.y + 24.0 + i as f32 * 36.0);
+            canvas.fill_circle(middle, 13.0, Color::rgb(color));
+        }
+    });
+    panel.add_at(&light, 16.0, 16.0);
+
+    r#"let light = Drawing::new(48.0, 120.0, |canvas, area| {
+    canvas.fill_rounded_rect(area, 12.0, Color::rgb(0x2A2C33));
+    for (i, color) in [0xF85149, 0xD29922, 0x3FB950].into_iter().enumerate() {
+        let middle = Point::new(area.x + area.w / 2.0, area.y + 24.0 + i as f32 * 36.0);
+        canvas.fill_circle(middle, 13.0, Color::rgb(color));
+    }
+});"#
+}
 
 fn image(panel: &Panel) -> &'static str {
     let gradient = Image::from_fn(64, 64, |x, y| Color::rgb(((x * 4) << 16 | (y * 4) << 8 | 0xC0) as u32))

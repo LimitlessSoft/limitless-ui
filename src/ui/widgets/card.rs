@@ -58,6 +58,9 @@ struct CardInner {
     height: Cell<Sizing>,
     background: Cell<Option<Color>>,
     border: Cell<bool>,
+    /// `None`: the theme's.
+    border_color: Cell<Option<Color>>,
+    radius: Cell<Option<f32>>,
     shadow: Cell<bool>,
     fill_body: Cell<bool>,
     /// From the last layout: where the header text goes, and the line
@@ -87,6 +90,8 @@ impl Card {
             height: Cell::new(Sizing::Fit),
             background: Cell::new(None),
             border: Cell::new(true),
+            border_color: Cell::new(None),
+            radius: Cell::new(None),
             shadow: Cell::new(true),
             fill_body: Cell::new(false),
             title_at: Cell::new(Point::ZERO),
@@ -146,6 +151,19 @@ impl Card {
     /// Draw a 1px border (default true).
     pub fn border(self, on: bool) -> Self {
         self.0.border.set(on);
+        self
+    }
+
+    /// Color of the border and of the line above the footer (default: the
+    /// theme's border color).
+    pub fn border_color(self, color: Color) -> Self {
+        self.0.border_color.set(Some(color));
+        self
+    }
+
+    /// Corner radius (default: the theme's).
+    pub fn radius(self, radius: f32) -> Self {
+        self.0.radius.set(Some(radius.max(0.0)));
         self
     }
 
@@ -308,7 +326,8 @@ impl Widget for Card {
     fn paint(&self, canvas: &mut Canvas, input: &Input) {
         let t = theme::current();
         let r = self.rect();
-        let radius = t.radius.max(4.0);
+        let radius = self.0.radius.get().unwrap_or(t.radius.max(4.0));
+        let border = self.0.border_color.get().unwrap_or(t.border);
         if self.0.shadow.get() {
             paint_shadow(canvas, r, radius);
         }
@@ -323,12 +342,12 @@ impl Widget for Card {
                 canvas.draw_text(&description, self.0.description_at.get(), t.font_size, t.text_dim);
             }
             if let Some(line) = self.0.footer_line.get() {
-                canvas.fill_rect(line, t.border);
+                canvas.fill_rect(line, border);
             }
             self.0.children.paint(canvas, input);
         });
         if self.0.border.get() {
-            stroke_rounded_rect(canvas, r, radius, 1.0, t.border);
+            stroke_rounded_rect(canvas, r, radius, 1.0, border);
         }
     }
 

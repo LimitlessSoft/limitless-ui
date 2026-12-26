@@ -169,7 +169,7 @@ Like WinForms: create a window, create widgets, add them.
   - `TabPanel`: one page at a time behind tabs (`add_tab`, `on_change`), can collapse and animate
   - `Accordion`: sections that open and close (`add_section`), one or many at once; drag items between accordions in the same `drag_group`
 - Sizes: `width`/`height` take `Sizing::Fit` (natural), `Fill` (stretch) or `Fixed(px)`. `Stack` also has
-  `content_width`/`content_height` for its children and `content_align`/`main_align` for alignment.
+  `content_width`/`content_height` for its children, `content_align`/`main_align` for alignment and `max_width`.
 - A window holds a `Panel` that puts widgets at 0,0. Add a `Stack` to lay them out.
 - `PowerWindow::new("App")`: a window built on a `DockPanel` with menus on the left, right and bottom
   (`add_left_button`, ...), shown as an accordion or an icon strip (`MenuKind`). Tool buttons (`add_left_tool`, ...)
@@ -196,7 +196,8 @@ Like WinForms: create a window, create widgets, add them.
   for live data), `BarList` (ranked horizontal bars) and `BarSegment` (one bar split into parts, optional marker).
 - `Label::new("text")`: text that can wrap, cut itself short with "…" (`ellipsis`, `max_lines`), be bold, muted,
   underlined or struck through, and be selectable (drag, Ctrl+C). `Label::heading(text, 1..4)` and `Label::link(text)` (`on_click`).
-- `Image` shows RGBA pixels, BMP, PPM/PGM/PAM files, and PNG with the `png` feature.
+- `Image` shows RGBA pixels, BMP, PPM/PGM/PAM files, and PNG with the `png` feature. `Drawing::new(w, h, |canvas, area| ..)` is a picture you draw in code, sharp at any scale.
+- `NavItem::new("Home").icon(..)`: an entry in a sidebar (`selected`, `on_click`, its own `colors`).
 - Overlays: `Tooltip::attach(&w, "text")` (or `attach_widget` for any widget), `Menu` (`open_below`, or `attach` for right-click),
   `Dialog` (modal, `on_result`), and `Toast` notifications (six positions, per-toast scale).
 - `TextBox::password(true)` shows dots, turns off copying and undo, and wipes the text from memory when it changes or the box goes.
