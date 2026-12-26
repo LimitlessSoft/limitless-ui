@@ -16,6 +16,8 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # As in bench-pr.yml, which uses the cache saved here.
+  CARGO_TARGET_DIR: ${{ github.workspace }}/target
 
 jobs:
   # One runner per benchmark file (Cargo.toml [[bench]] entries).
@@ -32,6 +34,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: bench
+          save-if: ${{ github.ref == 'refs/heads/master' }}
 
       - name: Run
         run: |
