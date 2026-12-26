@@ -3,10 +3,10 @@ name: Bench PR
 # Compares a PR against its base branch. Both are measured in the same job,
 # on the same runner, so the comparison is fair even on shared machines.
 # Advisory only: results go to the job summary and never fail the PR.
+# Started by tests.yml, once the tests have passed.
 
 on:
-  pull_request:
-    branches: [develop, master]
+  workflow_call:
   workflow_dispatch:
 
 concurrency:
@@ -44,7 +44,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
+          # Saved by the nightly benchmarks.
           shared-key: bench
+          save-if: 'false'
           # Both checkouts build into one target dir next to them.
           workspaces: pr -> ../target
 

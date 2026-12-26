@@ -3,6 +3,10 @@ name: Tests
 on:
   pull_request:
     branches: [develop, master]
+  schedule:
+    # Nightly on master, to keep the caches fresh (see below). It also shows
+    # when a new Rust release breaks something.
+    - cron: '0 2 * * *'
   workflow_dispatch:
 
 concurrency:
@@ -19,6 +23,10 @@ env:
   # without it.
   LIMITLESS_UI_FONT: ${{ github.workspace }}/tests/fonts/DejaVuSans.ttf
 
+# Pull requests can only use caches saved on master (GitHub keeps the ones they
+# save to themselves), so only runs on master save them. The jobs that build
+# for running share one, saved by the job that builds the most.
+
 jobs:
   # Compile the tests once and package them, so the shards don't each rebuild.
   build:
@@ -28,6 +36,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: tests
+          save-if: ${{ github.ref == 'refs/heads/master' }}
       - uses: taiki-e/install-action@nextest
       - run: cargo nextest archive --workspace --archive-file nextest.tar.zst
       - uses: actions/upload-artifact@v4
@@ -67,6 +78,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: tests
+          save-if: 'false'
       - run: cargo test --workspace --doc
 
   features:
@@ -76,6 +90,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: tests
+          save-if: 'false'
       - run: cargo test --features png --lib
 
   demos:
@@ -85,6 +102,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: tests
+          save-if: 'false'
       - run: cargo build --examples --benches
 
   # Not required: a new Rust release can add lints that fail unchanged code.
@@ -110,6 +130,9 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: clippy
+          save-if: ${{ github.ref == 'refs/heads/master' }}
       - run: cargo clippy --workspace --all-targets -- -D warnings
 
   # Single required status check for branch protection.
@@ -122,3 +145,11 @@ jobs:
       - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped')
         run: exit 1
       - run: echo "All required checks passed."
+
+  # Not required either, and slow, so it starts when the runners have nothing
+  # better to do. Not on the way to master: develop was compared already.
+  bench:
+    name: Speed
+    needs: ci-ok
+    if: github.event_name == 'pull_request' && github.base_ref == 'develop'
+    uses: ./.github/workflows/bench-pr.yml
