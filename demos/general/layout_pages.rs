@@ -573,9 +573,10 @@ fn expander_styles(panel: &Panel) -> &'static str {
         &Expander::new("Notifications", &Label::new("You have 3 unread messages.")).icon(Icon::Bell).expanded(true),
     );
     // No box: just the header line, like a FAQ.
-    for (q, a) in
-        [("Is it free?", "Yes, MIT licensed."), ("Does it need a GPU?", "No: every pixel is drawn on the CPU.")]
-    {
+    for (q, a) in [
+        ("Is it free?", "For open source projects and small companies."),
+        ("Does it need a GPU?", "No, it can also draw on the CPU."),
+    ] {
         list.add(&Expander::new(q, &Label::new(a)).bordered(false));
     }
     // Opens at once, without sliding.
@@ -590,7 +591,7 @@ list.add(
         .expanded(true),
 );
 // No box: just the header line, like a FAQ.
-for (q, a) in [("Is it free?", "Yes, MIT licensed."), /* ... */] {
+for (q, a) in [("Is it free?", "For open source projects and small companies."), /* ... */] {
     list.add(&Expander::new(q, &Label::new(a)).bordered(false));
 }
 // Opens at once, without sliding.
