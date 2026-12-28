@@ -1,9 +1,9 @@
 # Benchmark results
 
 Latest commit: [`00d0c66`](https://github.com/LimitlessSoft/limitless-ui/commit/00d0c66d9455bf8714f18220adcb4bf873acc85e): Merge pull request #28 from LimitlessSoft/develop
-Latest run: [Actions run #52091238567](https://github.com/LimitlessSoft/limitless-ui/actions/runs/52091238567)
+Latest run: [Actions run #52280683923](https://github.com/LimitlessSoft/limitless-ui/actions/runs/52280683923)
 
-> 5 run(s) recorded, nightly from `master`. Charts show the last 30.
+> 6 run(s) recorded, nightly from `master`. Charts show the last 30.
 > Runs land on whichever self-hosted runner is free, so expect some noise.
 
 ## layout
