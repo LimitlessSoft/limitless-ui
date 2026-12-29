@@ -23,6 +23,8 @@ on:
       # Changes with every new version.
       - '!demos/android/Cargo.toml'
       - src/platform/android/**
+      # Our own runners can't build it, so nothing else would notice.
+      - src/platform/macos.rs
   workflow_dispatch:
 
 concurrency:
