@@ -183,12 +183,7 @@ impl Fingers {
             pinch.zooming = true;
             pinch.apart = apart;
         }
-        let wanted = pinch.scale * apart / pinch.apart;
-        // It may have been set out of these bounds: then leave it there.
-        let wanted = wanted.clamp(pinch.scale.min(PINCH_MIN), pinch.scale.max(PINCH_MAX));
-        // Whole percents, and 100% is easy to hit.
-        let wanted = (wanted * 100.0).round() / 100.0;
-        Some(if (wanted - 1.0).abs() < 0.035 { 1.0 } else { wanted })
+        Some(pinched(pinch.scale, apart / pinch.apart))
     }
 
     pub(crate) fn lifted(&mut self, id: u64) {
@@ -204,6 +199,44 @@ impl Fingers {
         let at = |id| self.down.iter().find(|(i, _)| *i == id).map_or((0.0, 0.0), |f| f.1);
         let (a, b) = (at(a), at(b));
         (a.0 - b.0).hypot(a.1 - b.1).max(1.0)
+    }
+}
+
+/// The UI scale a pinch asks for that started at `scale` and moved the
+/// fingers `factor` times as far apart.
+fn pinched(scale: f32, factor: f32) -> f32 {
+    // It may have been set out of these bounds: then leave it there.
+    let wanted = (scale * factor).clamp(scale.min(PINCH_MIN), scale.max(PINCH_MAX));
+    // Whole percents, and 100% is easy to hit.
+    let wanted = (wanted * 100.0).round() / 100.0;
+    if (wanted - 1.0).abs() < 0.035 {
+        1.0
+    } else {
+        wanted
+    }
+}
+
+/// A pinch on a trackpad, which only tells how much each move adds.
+pub(crate) struct TrackpadPinch {
+    /// The UI scale when it started.
+    scale: f32,
+    factor: f32,
+}
+
+impl TrackpadPinch {
+    pub(crate) fn new(scale: f32) -> Self {
+        TrackpadPinch { scale, factor: 1.0 }
+    }
+
+    /// The fingers moved apart by `delta` of how far they were (negative:
+    /// together). Returns the UI scale that asks for.
+    pub(crate) fn moved(&mut self, delta: f32) -> f32 {
+        if delta.is_finite() {
+            // Within what makes a difference, so turning around works at once.
+            let reach = (PINCH_MIN.min(self.scale) / self.scale, PINCH_MAX.max(self.scale) / self.scale);
+            self.factor = (self.factor * (1.0 + delta)).clamp(reach.0, reach.1);
+        }
+        pinched(self.scale, self.factor)
     }
 }
 
@@ -322,6 +355,22 @@ mod tests {
         assert!(f.pressed(3, (100.0, 300.0), 1.5, true));
         f.moved(3, (100.0, 400.0));
         assert_eq!(f.moved(3, (100.0, 300.0)), Some(0.75));
+    }
+
+    #[test]
+    fn a_trackpad_pinch_adds_up() {
+        let mut p = TrackpadPinch::new(1.0);
+        // Too little on its own to leave 100%.
+        assert_eq!(p.moved(0.02), 1.0);
+        assert_eq!(p.moved(0.02), 1.04);
+        assert_eq!(p.moved(f32::NAN), 1.04);
+        for _ in 0..100 {
+            p.moved(0.1);
+        }
+        assert_eq!(p.moved(0.0), PINCH_MAX);
+        assert_eq!(p.moved(-0.5), 1.5, "turns around at once");
+        assert_eq!(p.moved(-0.9), PINCH_MIN);
+        assert_eq!(TrackpadPinch::new(5.0).moved(0.1), 5.0, "no jump to the largest");
     }
 
     #[test]

@@ -676,7 +676,7 @@ impl Editor {
         }
         let before = (self.caret.get(), self.anchor.get());
         let m = modifiers::current();
-        let (shift, word, alt) = (m.shift, m.command(), m.alt);
+        let (shift, word, line, alt) = (m.shift, m.word(), m.line(), m.alt);
         let multi = self.multiline;
         let changed = match key {
             Key::Text(s) => self.type_text(&self.insertable(s)),
@@ -687,8 +687,17 @@ impl Editor {
             }
             Key::Enter if multi => self.newline(),
             Key::Tab if multi && !m.ctrl => self.tab(shift),
+            Key::Backspace if line => self.delete_rest_of_line(true),
+            Key::Delete if line => self.delete_rest_of_line(false),
             Key::Backspace => self.backspace(word),
             Key::Delete => self.delete_forward(word),
+            Key::Left if line => self.move_to(self.smart_home(), shift),
+            Key::Right if line => self.move_to(self.line_end(), shift),
+            Key::Up if line => self.move_to(0, shift),
+            Key::Down if line => {
+                let end = self.text.borrow().len();
+                self.move_to(end, shift)
+            }
             Key::Left => {
                 let r = self.selection();
                 let to = if !shift && !r.is_empty() {
@@ -711,8 +720,8 @@ impl Editor {
                 };
                 self.move_to(to, shift)
             }
-            Key::Home if word => self.move_to(0, shift),
-            Key::End if word => {
+            Key::Home if m.command() => self.move_to(0, shift),
+            Key::End if m.command() => {
                 let end = self.text.borrow().len();
                 self.move_to(end, shift)
             }
@@ -1112,6 +1121,21 @@ impl Editor {
         }
         let to = if word { self.next_word() } else { self.next_stop() };
         self.replace(r.start, to, "", EditKind::Other)
+    }
+
+    /// Delete the selection, or else what is before (`back`) or after the
+    /// caret in its line; if that is nothing, the line break there.
+    fn delete_rest_of_line(&self, back: bool) -> bool {
+        let at = self.caret.get();
+        let end = if back { self.line_start() } else { self.line_end() };
+        if self.selection().is_empty() && end != at {
+            return self.replace(end.min(at), end.max(at), "", EditKind::Other);
+        }
+        if back {
+            self.backspace(false)
+        } else {
+            self.delete_forward(false)
+        }
     }
 
     // ---- editing primitives ----
@@ -2078,6 +2102,50 @@ mod tests {
     const ALT: Modifiers = Modifiers { shift: false, ctrl: false, alt: true, logo: false };
     const SHIFT_ALT: Modifiers = Modifiers { shift: true, ctrl: false, alt: true, logo: false };
     const NONE: Modifiers = Modifiers { shift: false, ctrl: false, alt: false, logo: false };
+
+    const LOGO: Modifiers = Modifiers { shift: false, ctrl: false, alt: false, logo: true };
+
+    #[test]
+    fn mac_keys_move_and_delete() {
+        modifiers::with_mac_keys(true, || {
+            let e = editor("one two\n  three four\nfive");
+            let caret = |e: &Editor| e.caret.get();
+            press(&e, Key::Up, LOGO);
+            assert_eq!(caret(&e), 0);
+            press(&e, Key::Right, ALT);
+            assert_eq!(caret(&e), 4);
+            press(&e, Key::Right, LOGO);
+            assert_eq!(caret(&e), 7);
+            press(&e, Key::Down, LOGO);
+            assert_eq!(caret(&e), e.text().len());
+            press(&e, Key::Up, NONE);
+            press(&e, Key::Right, LOGO);
+            press(&e, Key::Backspace, ALT);
+            assert_eq!(e.text(), "one two\n  three \nfive");
+            press(&e, Key::Left, Modifiers { shift: true, ..LOGO });
+            assert_eq!(e.selected_text(), "three ");
+            press(&e, Key::Right, LOGO);
+            press(&e, Key::Backspace, LOGO);
+            assert_eq!(e.text(), "one two\n\nfive");
+            press(&e, Key::Backspace, LOGO);
+            assert_eq!(e.text(), "one two\nfive", "nothing left in the line: the break before it");
+            press(&e, Key::Up, LOGO);
+            press(&e, Key::Delete, LOGO);
+            assert_eq!(e.text(), "\nfive");
+        });
+    }
+
+    #[test]
+    fn mac_keys_are_only_for_macs() {
+        modifiers::with_mac_keys(false, || {
+            let e = editor("one two");
+            press(&e, Key::End, NONE);
+            press(&e, Key::Left, LOGO);
+            assert_eq!(e.caret.get(), 4, "a word, not the line");
+            press(&e, Key::Left, ALT);
+            assert_eq!(e.caret.get(), 3, "a character");
+        });
+    }
 
     #[test]
     fn shift_arrows_select_and_typing_replaces() {

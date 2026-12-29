@@ -4,7 +4,7 @@
 //! These fonts hold either pictures (PNG, in a `CBDT` or `sbix` table) or
 //! colored shapes (a `COLR` table, painted in `colr`). An emoji made of
 //! several characters (a flag, a family) is one glyph that the font's
-//! ligatures lead to.
+//! ligatures (in Apple's font, its `morx` table) lead to.
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
@@ -17,6 +17,7 @@ use crate::render::bitmap::Bitmap;
 use crate::render::clusters::is_invisible;
 
 mod colr;
+mod morx;
 
 /// Asked in this order; those that exist are read when the first emoji shows
 /// up. `LIMITLESS_UI_EMOJI_FONT` replaces them.
@@ -28,6 +29,8 @@ const FONTS: &[&str] = &[
     "/usr/share/fonts/google-noto-emoji/NotoColorEmoji.ttf",
     // Windows
     "C:\\Windows\\Fonts\\seguiemj.ttf",
+    // macOS
+    "/System/Library/Fonts/Apple Color Emoji.ttc",
     // Android
     "/system/fonts/SamsungColorEmoji.ttf",
     "/system/fonts/NotoColorEmoji.ttf",
@@ -58,17 +61,31 @@ pub(crate) struct Picture {
 struct Font {
     path: String,
     /// Read when needed; `None` if there is no such font.
-    data: OnceCell<Option<Vec<u8>>>,
+    data: OnceCell<Option<Data>>,
+}
+
+type Data = Box<dyn AsRef<[u8]>>;
+
+/// The contents of the font file at `path`.
+fn read(path: &str) -> Option<Data> {
+    // Apple's is almost 200 MB: only load what is used of it.
+    #[cfg(target_os = "macos")]
+    if path.starts_with("/System/") {
+        let file = std::fs::File::open(path).ok()?;
+        // SAFETY: nothing can change the file, macOS keeps /System read-only.
+        return Some(Box::new(unsafe { memmap2::Mmap::map(&file) }.ok()?));
+    }
+    Some(Box::new(std::fs::read(path).ok()?))
 }
 
 impl Font {
     fn face(&self) -> Option<Face<'_>> {
         let data = self.data.get_or_init(|| {
-            let data = std::fs::read(&self.path).ok()?;
-            Face::parse(&data, 0).is_ok().then_some(data)
+            let data = read(&self.path)?;
+            Face::parse((*data).as_ref(), 0).is_ok().then_some(data)
         });
         // Parsing only finds the tables, so there is no need to keep it.
-        Face::parse(data.as_ref()?, 0).ok()
+        Face::parse((**data.as_ref()?).as_ref(), 0).ok()
     }
 }
 
@@ -97,7 +114,7 @@ impl EmojiFonts {
 
     #[cfg(test)]
     pub(crate) fn from_bytes(fonts: Vec<Vec<u8>>) -> Self {
-        let font = |data| Font { path: String::new(), data: OnceCell::from(Some(data)) };
+        let font = |data| Font { path: String::new(), data: OnceCell::from(Some(Box::new(data) as Data)) };
         EmojiFonts { fonts: fonts.into_iter().map(font).collect(), ..Self::default() }
     }
 
@@ -148,6 +165,9 @@ fn one_glyph(face: &Face, cluster: &str) -> Option<GlyphId> {
 /// Apply `face`'s ligatures to `glyphs`. Its other substitutions only matter
 /// for emoji it has no glyph for.
 fn join(face: &Face, glyphs: &mut Vec<GlyphId>) {
+    if let Some(table) = &face.tables().morx {
+        return morx::apply(table, glyphs);
+    }
     let Some(table) = face.tables().gsub else { return };
     for lookup in table.lookups {
         let mut at = 0;
@@ -173,7 +193,12 @@ fn draw(face: &Face, glyph: GlyphId, px: f32) -> Option<Picture> {
     if face.is_color_glyph(glyph) {
         return colr::draw(face, glyph, px);
     }
-    let image = face.glyph_raster_image(glyph, px.ceil() as u16)?;
+    let mut image = face.glyph_raster_image(glyph, px.ceil() as u16)?;
+    if face.tables().sbix.is_some() {
+        // Apple's pictures say they stand on the baseline, but macOS draws
+        // them this much lower, in line with the text.
+        image.y -= image.pixels_per_em as i16 / 8;
+    }
     if image.format != RasterImageFormat::PNG {
         return None;
     }
@@ -315,6 +340,45 @@ mod tests {
                 assert_eq!(p.bitmap.pixel(0, 0).a, 0, "{s} at {px}: the corner is empty");
             }
         }
+    }
+
+    /// The way Apple's emoji font is made; see tests/fonts/apple.py.
+    #[test]
+    fn fonts_like_apples_work() {
+        let font = include_bytes!("../../tests/fonts/NotoColorEmoji-apple.ttf").to_vec();
+        let text = Text::for_tests().with_emoji(EmojiFonts::from_bytes(vec![font]));
+        let flag = emoji(&text, "🇷🇸");
+        assert_eq!(flag.glyph, GlyphId(4));
+        assert_eq!(pieces(&text, "🇷🇸🇷🇸"), [Piece::Emoji(flag); 2]);
+        assert_eq!(pieces(&text, "🇸🇷").len(), 2, "not a flag in this font");
+        for px in [16.0, 109.0, 200.0] {
+            let p = text.picture(flag, px).unwrap();
+            let bottom = (p.y + p.bitmap.height() as i32) as f32;
+            assert!((bottom - px / 8.0).abs() <= 1.0, "below the baseline at {px}: {bottom}");
+            let [r, g, b, a] = color_at(&text, "🇷🇸", px, (0.95, 0.42));
+            assert!(b > r + 40 && b > g && a == 255, "blue at {px}: {r} {g} {b} {a}");
+        }
+    }
+
+    /// The real one, whose glyphs change from version to version.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_emoji_of_macos_work() {
+        let text = Text::for_tests().with_emoji(EmojiFonts {
+            fonts: vec![Font { path: "/System/Library/Fonts/Apple Color Emoji.ttc".into(), data: OnceCell::new() }],
+            ..Default::default()
+        });
+        let all = ["😀", "❤️", "👍", "👍🏽", "🏳️‍🌈", "🇷🇸", "1️⃣", "👨‍👩‍👧", "👩🏽‍💻", "🧑🏻‍🤝‍🧑🏿", "🏴󠁧󠁢󠁥󠁮󠁧󠁿"];
+        let glyphs: Vec<GlyphId> = all.iter().map(|s| emoji(&text, s).glyph).collect();
+        for (i, s) in all.iter().enumerate() {
+            assert!(!glyphs[..i].contains(&glyphs[i]), "{s} looks like another one");
+            for px in [16.0, 40.0, 200.0] {
+                let p = text.picture(emoji(&text, s), px).unwrap_or_else(|| panic!("{s} at {px}"));
+                assert!(p.bitmap.pixels().as_chunks::<4>().0.iter().any(|p| p[3] == 255), "{s} at {px} is empty");
+            }
+        }
+        let [r, g, b, a] = color_at(&text, "😀", 160.0, (0.5, 0.7));
+        assert!(r > 200 && g > 150 && b + 40 < r && a == 255, "yellow: {r} {g} {b} {a}");
     }
 
     #[test]

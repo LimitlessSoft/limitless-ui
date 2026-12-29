@@ -1,7 +1,8 @@
 [package]
 name = "limitless-ui"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2021"
+rust-version = "1.90"
 description = "A GUI toolkit that draws every pixel itself."
 license-file = "LICENSE.md"
 repository = "https://github.com/LimitlessSoft/limitless-ui"
@@ -30,12 +31,20 @@ pollster = { version = "0.4", optional = true }  # waits for wgpu's async setup 
 winit = { version = "0.30", features = ["android-native-activity"] }
 jni = "0.22"
 
+# macOS: the clipboard, and the emoji font without reading all of it into
+# memory. The versions winit uses.
+[target.'cfg(target_os = "macos")'.dependencies]
+memmap2 = { version = "0.9", optional = true }
+objc2 = "0.5"
+objc2-app-kit = { version = "0.2", default-features = false, features = ["std", "NSPasteboard", "NSResponder", "NSView", "NSWindow"] }
+objc2-foundation = { version = "0.2", default-features = false, features = ["std", "NSArray", "NSDictionary", "NSEnumerator", "NSObject", "NSString", "NSUserDefaults", "NSValue"] }
+
 [features]
 default = ["gpu", "emoji"]
 # The GPU renderer (wgpu). Without it every window uses the CPU renderer.
 gpu = ["dep:wgpu", "dep:pollster"]
 # Color emoji in all text, from the system's emoji font.
-emoji = ["png", "dep:ttf-parser", "dep:ab_glyph_rasterizer"]
+emoji = ["png", "dep:ttf-parser", "dep:ab_glyph_rasterizer", "dep:memmap2"]
 # Load PNG files in `Image::load` / `Bitmap::decode`. BMP and PPM/PGM/PAM
 # need no extra dependencies and always work.
 png = ["dep:png"]
