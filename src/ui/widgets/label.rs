@@ -4,6 +4,7 @@ use std::rc::Rc;
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
+use crate::render::clusters::clusters;
 use crate::render::text::Text;
 use crate::ui::clipboard;
 use crate::ui::theme;
@@ -381,10 +382,9 @@ impl Widget for Label {
                 let mut stops = Vec::new();
                 if self.0.selectable.get() {
                     let mut x = 0.0;
-                    for (i, ch) in own[..visible].char_indices() {
+                    for (i, cluster) in clusters(&own[..visible]) {
                         stops.push((start + i, x));
-                        let mut buf = [0u8; 4];
-                        x += text.measure(ch.encode_utf8(&mut buf), font).w;
+                        x += text.measure(cluster, font).w;
                     }
                     stops.push((start + visible, x));
                 }

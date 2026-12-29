@@ -1,6 +1,7 @@
 //! What a finger on the screen is doing: a tap, a swipe that scrolls (and
-//! keeps going when let go), a drag, or being held still. Only the finger's
-//! path is judged here; the runtime decides what is under it.
+//! keeps going when let go), a drag, or being held still; and two fingers
+//! pinching. Only the fingers' paths are judged here; the runtime decides
+//! what is under them.
 
 use std::time::{Duration, Instant};
 
@@ -18,6 +19,14 @@ const RECENT: Duration = Duration::from_millis(100);
 const SLOWEST: f32 = 30.0;
 /// How quickly let-go scrolling slows down: by e every 1/`FRICTION` seconds.
 const FRICTION: f32 = 2.5;
+
+/// How much two fingers must move apart or together, relative to where they
+/// came down, to be pinching rather than resting.
+const PINCH_SLOP: f32 = 0.05;
+/// The UI scales a pinch can reach: smaller and larger ones are hard to get
+/// back from with fingers.
+const PINCH_MIN: f32 = 0.5;
+const PINCH_MAX: f32 = 3.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Mode {
@@ -129,6 +138,75 @@ fn along(axis: Axis, p: Point) -> f32 {
     }
 }
 
+/// All fingers on the screen, to spot two of them pinching. In physical
+/// pixels: the logical ones change with the UI scale a pinch sets.
+#[derive(Default)]
+pub(crate) struct Fingers {
+    down: Vec<(u64, (f32, f32))>,
+    pinch: Option<Pinch>,
+}
+
+struct Pinch {
+    fingers: (u64, u64),
+    /// How far apart they were when they started to pinch, and the UI scale
+    /// then.
+    apart: f32,
+    scale: f32,
+    /// They moved enough to count.
+    zooming: bool,
+}
+
+impl Fingers {
+    /// A finger came down. Returns whether that starts a pinch, which it
+    /// does as the second one if they `may_pinch`. `scale`: the UI scale now.
+    pub(crate) fn pressed(&mut self, id: u64, at: (f32, f32), scale: f32, may_pinch: bool) -> bool {
+        self.lifted(id); // in case its end was never reported
+        self.down.push((id, at));
+        let [(a, _), (b, _)] = self.down[..] else { return false };
+        if may_pinch {
+            self.pinch = Some(Pinch { fingers: (a, b), apart: self.apart(a, b), scale, zooming: false });
+        }
+        may_pinch
+    }
+
+    /// A finger moved. Returns the UI scale the pinch it is part of asks for.
+    pub(crate) fn moved(&mut self, id: u64, at: (f32, f32)) -> Option<f32> {
+        self.down.iter_mut().find(|(i, _)| *i == id)?.1 = at;
+        let (a, b) = self.pinch.as_ref().map(|p| p.fingers).filter(|(a, b)| id == *a || id == *b)?;
+        let apart = self.apart(a, b);
+        let pinch = self.pinch.as_mut()?;
+        if !pinch.zooming {
+            if (apart / pinch.apart - 1.0).abs() < PINCH_SLOP {
+                return None;
+            }
+            // Go on from here, so it doesn't jump.
+            pinch.zooming = true;
+            pinch.apart = apart;
+        }
+        let wanted = pinch.scale * apart / pinch.apart;
+        // It may have been set out of these bounds: then leave it there.
+        let wanted = wanted.clamp(pinch.scale.min(PINCH_MIN), pinch.scale.max(PINCH_MAX));
+        // Whole percents, and 100% is easy to hit.
+        let wanted = (wanted * 100.0).round() / 100.0;
+        Some(if (wanted - 1.0).abs() < 0.035 { 1.0 } else { wanted })
+    }
+
+    pub(crate) fn lifted(&mut self, id: u64) {
+        self.down.retain(|(i, _)| *i != id);
+        self.pinch.take_if(|p| p.fingers.0 == id || p.fingers.1 == id);
+    }
+
+    pub(crate) fn pinching(&self) -> bool {
+        self.pinch.is_some()
+    }
+
+    fn apart(&self, a: u64, b: u64) -> f32 {
+        let at = |id| self.down.iter().find(|(i, _)| *i == id).map_or((0.0, 0.0), |f| f.1);
+        let (a, b) = (at(a), at(b));
+        (a.0 - b.0).hypot(a.1 - b.1).max(1.0)
+    }
+}
+
 /// Scrolling that goes on, slowing down, after the finger let go.
 pub(crate) struct Fling {
     /// Where the finger came down: what is there scrolls.
@@ -218,5 +296,48 @@ mod tests {
             assert!(now < t0 + ms(10_000), "never ends");
         }
         assert!((350.0..450.0).contains(&total), "{total}");
+    }
+
+    #[test]
+    fn two_fingers_pinch() {
+        let mut f = Fingers::default();
+        assert!(!f.pressed(1, (100.0, 100.0), 1.0, true));
+        assert_eq!(f.moved(1, (100.0, 110.0)), None);
+        assert!(f.pressed(2, (100.0, 310.0), 1.0, true));
+        // Resting fingers wobble.
+        assert_eq!(f.moved(2, (100.0, 315.0)), None);
+        // From 220 apart, where it starts to count, to twice that.
+        assert_eq!(f.moved(2, (100.0, 330.0)), Some(1.0));
+        assert_eq!(f.moved(2, (100.0, 550.0)), Some(2.0));
+        assert_eq!(f.moved(2, (100.0, 5000.0)), Some(PINCH_MAX));
+        assert_eq!(f.moved(1, (100.0, 4990.0)), Some(PINCH_MIN));
+        // Close to 100% is 100%.
+        f.moved(1, (100.0, 100.0));
+        assert_eq!(f.moved(2, (100.0, 324.0)), Some(1.0));
+
+        // One is lifted and comes back: on from the scale there is now.
+        f.lifted(2);
+        assert!(!f.pinching());
+        assert_eq!(f.moved(1, (100.0, 200.0)), None);
+        assert!(f.pressed(3, (100.0, 300.0), 1.5, true));
+        f.moved(3, (100.0, 400.0));
+        assert_eq!(f.moved(3, (100.0, 300.0)), Some(0.75));
+    }
+
+    #[test]
+    fn a_pinch_leaves_an_extreme_scale_reachable() {
+        let mut f = Fingers::default();
+        f.pressed(1, (0.0, 0.0), 5.0, true);
+        f.pressed(2, (100.0, 0.0), 5.0, true);
+        assert_eq!(f.moved(2, (110.0, 0.0)), Some(5.0), "no jump to the largest");
+        assert_eq!(f.moved(2, (66.0, 0.0)), Some(3.0));
+    }
+
+    #[test]
+    fn a_finger_beside_a_drag_does_not_pinch() {
+        let mut f = Fingers::default();
+        f.pressed(1, (0.0, 0.0), 1.0, true);
+        assert!(!f.pressed(2, (100.0, 0.0), 1.0, false));
+        assert_eq!(f.moved(2, (300.0, 0.0)), None);
     }
 }

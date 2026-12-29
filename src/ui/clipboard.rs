@@ -1,8 +1,9 @@
 //! Copy and paste text.
 //!
-//! The toolkit has no system clipboard of its own (winit offers none), so
-//! by default text is copied and pasted within the app. Hook up the
-//! system's (e.g. with the `arboard` crate) with `set_provider`:
+//! On Android this is the system clipboard. Elsewhere the toolkit has none
+//! of its own (winit offers none), so by default text is copied and pasted
+//! within the app. Hook up the system's (e.g. with the `arboard` crate) with
+//! `set_provider`:
 //!
 //! ```ignore
 //! let board = std::rc::Rc::new(std::cell::RefCell::new(arboard::Clipboard::new()?));
@@ -21,6 +22,7 @@ type SetFn = Rc<dyn Fn(&str)>;
 
 thread_local! {
     /// What was copied last, when no provider is set.
+    #[cfg(not(target_os = "android"))]
     static TEXT: RefCell<Option<String>> = const { RefCell::new(None) };
     static PROVIDER: RefCell<Option<(GetFn, SetFn)>> = const { RefCell::new(None) };
 }
@@ -30,7 +32,7 @@ pub fn set(text: impl Into<String>) {
     let text = text.into();
     match provider() {
         Some((_, set)) => set(&text),
-        None => TEXT.with(|t| *t.borrow_mut() = Some(text)),
+        None => built_in::set(text),
     }
 }
 
@@ -38,7 +40,29 @@ pub fn set(text: impl Into<String>) {
 pub fn get() -> Option<String> {
     match provider() {
         Some((get, _)) => get(),
-        None => TEXT.with(|t| t.borrow().clone()),
+        None => built_in::get(),
+    }
+}
+
+#[cfg(target_os = "android")]
+mod built_in {
+    pub(super) use crate::platform::android::clipboard::get;
+
+    pub(super) fn set(text: String) {
+        crate::platform::android::clipboard::set(&text);
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+mod built_in {
+    use super::TEXT;
+
+    pub(super) fn get() -> Option<String> {
+        TEXT.with(|t| t.borrow().clone())
+    }
+
+    pub(super) fn set(text: String) {
+        TEXT.with(|t| *t.borrow_mut() = Some(text));
     }
 }
 

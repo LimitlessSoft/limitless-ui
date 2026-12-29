@@ -93,6 +93,30 @@ struct WinState {
     modifiers: ModifiersState,
 }
 
+impl WinState {
+    fn set_modifiers(&mut self, held: ModifiersState) {
+        self.modifiers = held;
+        crate::ui::modifiers::set(crate::ui::modifiers::Modifiers {
+            shift: held.shift_key(),
+            ctrl: held.control_key(),
+            alt: held.alt_key(),
+            logo: held.super_key(),
+        });
+    }
+}
+
+/// Which modifier `event`'s key is, if it is one.
+#[cfg(target_os = "android")]
+fn modifier(event: &KeyEvent) -> Option<ModifiersState> {
+    match event.logical_key {
+        OsKey::Named(NamedKey::Shift) => Some(ModifiersState::SHIFT),
+        OsKey::Named(NamedKey::Control) => Some(ModifiersState::CONTROL),
+        OsKey::Named(NamedKey::Alt) => Some(ModifiersState::ALT),
+        OsKey::Named(NamedKey::Super) => Some(ModifiersState::SUPER),
+        _ => None,
+    }
+}
+
 /// How a window is drawn.
 enum Output {
     /// Not at all: Android took the window's surface away while the app is
@@ -698,6 +722,7 @@ impl ApplicationHandler for Runtime {
         for win in self.windows.values_mut() {
             win.output = Output::None;
             win.view.touch = None;
+            win.view.fingers = Default::default();
             win.view.fling = None;
         }
     }
@@ -787,14 +812,14 @@ impl ApplicationHandler for Runtime {
                 self.after(el, id, after);
             }
             WindowEvent::ModifiersChanged(modifiers) => {
-                let m = modifiers.state();
-                win.modifiers = m;
-                crate::ui::modifiers::set(crate::ui::modifiers::Modifiers {
-                    shift: m.shift_key(),
-                    ctrl: m.control_key(),
-                    alt: m.alt_key(),
-                    logo: m.super_key(),
-                });
+                win.set_modifiers(modifiers.state());
+            }
+            // winit doesn't say which of these are held there.
+            #[cfg(target_os = "android")]
+            WindowEvent::KeyboardInput { event, .. } if modifier(&event).is_some() => {
+                let mut held = win.modifiers;
+                held.set(modifier(&event).unwrap_or_default(), event.state == ElementState::Pressed);
+                win.set_modifiers(held);
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 #[cfg(target_os = "android")]
@@ -859,6 +884,9 @@ impl ApplicationHandler for Runtime {
                 }
             }
             WindowEvent::Focused(false) => {
+                // Letting go of them elsewhere goes unnoticed.
+                #[cfg(target_os = "android")]
+                win.set_modifiers(ModifiersState::empty());
                 win.view.window.hide_tooltip();
                 win.view.window.settle_focus();
                 if win.view.window.close_transient_layers() {

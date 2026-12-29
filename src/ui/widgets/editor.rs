@@ -15,6 +15,7 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
+use crate::render::clusters::{self, clusters};
 use crate::render::text::Text;
 use crate::ui::clipboard;
 use crate::ui::finger;
@@ -1229,13 +1230,13 @@ impl Editor {
     fn prev_stop(&self) -> usize {
         let text = self.text.borrow();
         let at = self.caret.get();
-        text[..at].char_indices().next_back().map_or(0, |(i, _)| i)
+        at - clusters::last(&text[..at]).len()
     }
 
     fn next_stop(&self) -> usize {
         let text = self.text.borrow();
         let at = self.caret.get();
-        text[at..].chars().next().map_or(at, |c| at + c.len_utf8())
+        at + clusters::first(&text[at..]).len()
     }
 
     /// Start of the word before the caret (skipping spaces first).
@@ -1353,7 +1354,7 @@ impl Editor {
         let at = self.caret.get();
         let starts = line_starts(&text);
         let line = starts.iter().rposition(|&s| s <= at).unwrap_or(0);
-        let column = text[starts[line]..at].chars().count();
+        let column = clusters(&text[starts[line]..at]).count();
         let target = line as isize + lines;
         if target < 0 {
             return 0;
@@ -1363,7 +1364,8 @@ impl Editor {
         }
         let start = starts[target as usize];
         let end = text[start..].find('\n').map_or(text.len(), |i| start + i);
-        text[start..end].char_indices().nth(column).map_or(end, |(i, _)| start + i)
+        let position = clusters(&text[start..end]).nth(column).map_or(end, |(i, _)| start + i);
+        position
     }
 
     /// With word wrap: the caret `rows` rows on screen up or down, nearest
@@ -1505,12 +1507,12 @@ impl Editor {
         for (line_no, line) in content.split('\n').enumerate() {
             let mut x = 0.0;
             let mut stops = Vec::with_capacity(line.len() + 1);
-            for (i, ch) in line.char_indices() {
+            for (i, cluster) in clusters(line) {
                 stops.push((start + i, x));
-                x += match (mask_w, ch) {
-                    (Some(w), _) => w,
-                    (None, '\t') if tab_w > 0.0 => tab_w - x % tab_w,
-                    _ => text.measure(ch.encode_utf8(&mut [0; 4]), font_size).w,
+                x += match (mask_w, cluster) {
+                    (Some(w), _) => w * cluster.chars().count() as f32,
+                    (None, "\t") if tab_w > 0.0 => tab_w - x % tab_w,
+                    _ => text.measure(cluster, font_size).w,
                 };
             }
             stops.push((start + line.len(), x));
@@ -2352,5 +2354,26 @@ mod tests {
         // "a" and the first Backspace change the text; moves and the
         // Backspace on empty text do not.
         assert_eq!(calls.get(), 2);
+    }
+
+    #[test]
+    fn emoji_of_several_characters_act_as_one() {
+        let text = Text::for_tests();
+        let e = editor("a👍🏽🇷🇸b");
+        e.layout(&text, Point::ZERO, Constraints::tight(Size::new(300.0, 100.0)));
+        let ends = ["", "a", "a👍🏽", "a👍🏽🇷🇸", "a👍🏽🇷🇸b"].map(str::len);
+        let stops: Vec<usize> = e.lines.borrow()[0].stops.iter().map(|s| s.0).collect();
+        assert_eq!(stops, ends);
+        for end in &ends[1..] {
+            e.key(&Key::Right);
+            assert_eq!(e.caret(), *end);
+        }
+        e.key(&Key::Left);
+        e.key(&Key::Backspace);
+        assert_eq!(e.text(), "a👍🏽b");
+        e.key(&Key::Home);
+        e.key(&Key::Right);
+        e.key(&Key::Delete);
+        assert_eq!(e.text(), "ab");
     }
 }

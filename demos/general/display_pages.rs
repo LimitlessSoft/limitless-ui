@@ -15,6 +15,7 @@ pub const LABELS: &[Variant] = &[
     ("Styles", label_styles),
     ("Wrapping", label_wrapping),
     ("Links & selection", label_links),
+    ("Emoji", label_emoji),
 ];
 
 fn label_styles(panel: &Panel) -> &'static str {
@@ -42,6 +43,30 @@ list.add(&Label::new("Underlined").underline(true));
 list.add(&Label::new("$49.00").strikethrough(true).muted(true));
 list.add(&Label::new("Custom color and size").color(Color::rgb(0xD29922)).size(20.0));
 list.add(&Label::new("Two lines:\nthe second one").line_spacing(1.4));
+panel.add_at(&list, 16.0, 16.0);"#
+}
+
+fn label_emoji(panel: &Panel) -> &'static str {
+    let list = Stack::vertical().spacing(12.0);
+    // From the system's emoji font, in any text and at any size.
+    list.add(&Label::new("Party 🎉 pizza 🍕 rocket 🚀"));
+    list.add(&Label::new("🦄 🌈 🔥").size(40.0));
+    // Skin tones, flags, keycaps and families count as one character.
+    list.add(&Label::new("👍🏽 🇷🇸 1️⃣ 🏳️‍🌈 👨‍👩‍👧").size(24.0));
+    let field = TextBox::new();
+    field.set_text("Type some more 😀❤️");
+    list.add(&field);
+    panel.add_at(&list, 16.0, 16.0);
+
+    r#"let list = Stack::vertical().spacing(12.0);
+// From the system's emoji font, in any text and at any size.
+list.add(&Label::new("Party 🎉 pizza 🍕 rocket 🚀"));
+list.add(&Label::new("🦄 🌈 🔥").size(40.0));
+// Skin tones, flags, keycaps and families count as one character.
+list.add(&Label::new("👍🏽 🇷🇸 1️⃣ 🏳️‍🌈 👨‍👩‍👧").size(24.0));
+let field = TextBox::new();
+field.set_text("Type some more 😀❤️");
+list.add(&field);
 panel.add_at(&list, 16.0, 16.0);"#
 }
 
