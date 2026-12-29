@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798456029156,
+  "lastUpdate": 1798541111624,
   "repoUrl": "https://github.com/LimitlessSoft/limitless-ui",
   "entries": {
     "Benchmark": [
@@ -1631,6 +1631,244 @@ window.BENCHMARK_DATA = {
             "name": "widgets::dashboard/partial/hover",
             "value": 396651,
             "range": "± 25451",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "Aleksa Ristic",
+            "username": "AleksaRistic216",
+            "email": "32262570+AleksaRistic216@users.noreply.github.com"
+          },
+          "committer": {
+            "name": "GitHub",
+            "username": "web-flow",
+            "email": "noreply@github.com"
+          },
+          "id": "00d0c66d9455bf8714f18220adcb4bf873acc85e",
+          "message": "Merge pull request #28 from LimitlessSoft/develop\n\nCI: tests first, and caches that pull requests can use",
+          "timestamp": "2026-12-26T13:08:48Z",
+          "url": "https://github.com/LimitlessSoft/limitless-ui/commit/00d0c66d9455bf8714f18220adcb4bf873acc85e"
+        },
+        "date": 1798541109436,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "rendering::canvas/clear/1920x1080",
+            "value": 565387,
+            "range": "± 72518",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "rendering::canvas/fill_rect/1000",
+            "value": 260964743,
+            "range": "± 21248402",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "rendering::canvas/fill_rounded_rect/1000",
+            "value": 254806060,
+            "range": "± 22380312",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "rendering::canvas/fill_rect_with_opacity/1000",
+            "value": 234998120,
+            "range": "± 23730790",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "rendering::canvas/stroke_line/1000",
+            "value": 97121861,
+            "range": "± 10013750",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "rendering::canvas/fill_triangle/1000",
+            "value": 44740906,
+            "range": "± 7725287",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "rendering::draw_image/1to1_nearest",
+            "value": 12855488,
+            "range": "± 1928467",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "rendering::draw_image/1to1_smooth",
+            "value": 16070138,
+            "range": "± 2402592",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "rendering::draw_image/upscale_smooth",
+            "value": 68784526,
+            "range": "± 9899279",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "rendering::draw_image/downscale_smooth",
+            "value": 6140817,
+            "range": "± 618391",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "rendering::draw_image/rounded_clip",
+            "value": 16425839,
+            "range": "± 2349629",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "rendering::scale/rounded_rects_200/1",
+            "value": 41955114,
+            "range": "± 2696409",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "rendering::scale/rounded_rects_200/1.5",
+            "value": 112754268,
+            "range": "± 12220634",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "rendering::scale/rounded_rects_200/2",
+            "value": 204808449,
+            "range": "± 18839409",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "text::measure/word",
+            "value": 475,
+            "range": "± 98",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "text::measure/sentence",
+            "value": 9808,
+            "range": "± 2867",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "text::measure/paragraph",
+            "value": 84270,
+            "range": "± 17784",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "text::glyph/cold_ascii/12",
+            "value": 428389,
+            "range": "± 77717",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "text::glyph/cold_ascii/14",
+            "value": 426746,
+            "range": "± 83711",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "text::glyph/cold_ascii/32",
+            "value": 799269,
+            "range": "± 126282",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "text::glyph/cached_ascii/14",
+            "value": 3830,
+            "range": "± 728",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "text::draw_text/full_screen_14px",
+            "value": 7542425,
+            "range": "± 1790891",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "text::draw_text/one_line/12",
+            "value": 101870,
+            "range": "± 19669",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "text::draw_text/one_line/24",
+            "value": 190244,
+            "range": "± 34252",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "text::draw_text/one_line/48",
+            "value": 310067,
+            "range": "± 77340",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "widgets::chart/line_3_series/100",
+            "value": 4440260,
+            "range": "± 540475",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "widgets::chart/line_3_series/2000",
+            "value": 10198724,
+            "range": "± 558792",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "widgets::chart/bars_2x200",
+            "value": 23174529,
+            "range": "± 2647111",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "widgets::chart/stacked_area_curved_2x500",
+            "value": 29192397,
+            "range": "± 4101531",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "widgets::table/frame/100",
+            "value": 9998411,
+            "range": "± 1232587",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "widgets::table/frame/10000",
+            "value": 10541151,
+            "range": "± 1106320",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "widgets::editor/textarea_2000_lines",
+            "value": 66085553,
+            "range": "± 9214847",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "widgets::editor/code_block_300_lines",
+            "value": 19539116,
+            "range": "± 2478246",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "widgets::dashboard/frame",
+            "value": 8035621,
+            "range": "± 756625",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "widgets::dashboard/partial/unchanged",
+            "value": 217902,
+            "range": "± 26404",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "widgets::dashboard/partial/hover",
+            "value": 508327,
+            "range": "± 99670",
             "unit": "ns/iter"
           }
         ]
