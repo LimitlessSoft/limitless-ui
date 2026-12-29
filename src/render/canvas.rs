@@ -12,9 +12,11 @@ use std::hash::{Hash, Hasher};
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect};
 use crate::render::bitmap::Bitmap;
+#[cfg(feature = "emoji")]
+use crate::render::emoji::Picture;
 use crate::render::frame::{FxHasher, Recorder};
 use crate::render::list::{kind, Cmd, DisplayList, Inst, TexKey, Upload, DATA_TEX};
-use crate::render::text::Text;
+use crate::render::text::{Glyph, Piece, Text};
 
 /// Polygons with more corners than this are drawn as masks on the GPU.
 const POLYGON_MAX: usize = 1024;
@@ -1265,26 +1267,36 @@ impl<'a> Canvas<'a> {
         let px = size * self.scale;
         let baseline = (pos.y * self.scale + text.ascent(px)).round() as i32;
         let mut pen = pos.x * self.scale;
-        let (cx0, cy0, cx1, cy1) = self.clip;
-        let (cx0, cy0, cx1, cy1) = (cx0 as i32, cy0 as i32, cx1 as i32, cy1 as i32);
+        let (_, cy0, cx1, cy1) = self.clip;
+        let (cy0, cx1, cy1) = (cy0 as i32, cx1 as i32, cy1 as i32);
         // The whole line is above or below the clip: nothing to draw.
         let line_top = (pos.y * self.scale) as i32 - px as i32;
         let line_bottom = (pos.y * self.scale + px * 2.0) as i32;
         if line_bottom < cy0 || line_top >= cy1 {
             return;
         }
-        if self.list.is_some() {
-            let color = self.rgba(c);
-            for ch in s.chars() {
-                if pen as i32 >= cx1 + px as i32 {
-                    break;
+        let color = self.rgba(c);
+        text.pieces(s, |piece| {
+            if pen as i32 >= cx1 + px as i32 {
+                return false; // the rest is right of the clip
+            }
+            let ch = match piece {
+                Piece::Char(ch) => ch,
+                #[cfg(feature = "emoji")]
+                Piece::Emoji(emoji) => {
+                    if let Some(picture) = text.picture(emoji, px) {
+                        self.draw_picture(&picture, (pen.round() as i32, baseline), c.a);
+                    }
+                    pen += emoji.advance * px;
+                    return true;
                 }
-                let g = text.glyph(ch, px);
-                let m = &g.metrics;
-                let gx = pen.round() as i32 + m.xmin;
-                let gy = baseline - m.height as i32 - m.ymin;
-                pen += m.advance_width;
-                let Some(list) = &mut self.list else { return };
+            };
+            let g = text.glyph(ch, px);
+            let m = &g.metrics;
+            let gx = pen.round() as i32 + m.xmin;
+            let gy = baseline - m.height as i32 - m.ymin;
+            pen += m.advance_width;
+            if let Some(list) = &mut self.list {
                 let slot = match list.glyphs.get(&(ch, px.to_bits())) {
                     Some(slot) => *slot,
                     None => {
@@ -1293,7 +1305,7 @@ impl<'a> Canvas<'a> {
                         } else {
                             match list.alloc_glyph(m.width as u32, m.height as u32) {
                                 Some(slot) => Some(slot),
-                                None => return, // atlas full: the renderer records again
+                                None => return false, // atlas full: the renderer records again
                             }
                         };
                         if let Some(slot) = slot {
@@ -1303,7 +1315,7 @@ impl<'a> Canvas<'a> {
                         slot
                     }
                 };
-                let Some((ax, ay, w, h)) = slot else { continue };
+                let Some((ax, ay, w, h)) = slot else { return true };
                 let (gx, gy) = (gx as f32, gy as f32);
                 let inst = Inst {
                     rect: [gx, gy, gx + w as f32, gy + h as f32],
@@ -1313,32 +1325,39 @@ impl<'a> Canvas<'a> {
                     ..Inst::default()
                 };
                 self.push(inst, 0);
+                return true;
             }
-            return;
-        }
+            self.blend_glyph(&g, (gx, gy), c);
+            true
+        });
+    }
 
-        for ch in s.chars() {
-            if pen as i32 >= cx1 + px as i32 {
-                break; // the rest is right of the clip
-            }
-            let g = text.glyph(ch, px);
-            let m = &g.metrics;
-            let gx = pen.round() as i32 + m.xmin;
-            let gy = baseline - m.height as i32 - m.ymin;
-            pen += m.advance_width;
-            let (col0, col1) = ((cx0 - gx).max(0), (cx1 - gx).min(m.width as i32));
-            let (row0, row1) = ((cy0 - gy).max(0), (cy1 - gy).min(m.height as i32));
-            for row in row0..row1 {
-                let y = (gy + row) as usize;
-                for col in col0..col1 {
-                    let cov = g.coverage[row as usize * m.width + col as usize];
-                    if cov > 0 {
-                        let x = (gx + col) as usize;
-                        self.blend_at(self.row(y) + x - self.ox, c, cov as f32 / 255.0);
-                    }
+    /// Draw a character's bitmap with its top left corner at `x`, `y`
+    /// (physical).
+    fn blend_glyph(&mut self, g: &Glyph, (x, y): (i32, i32), c: Color) {
+        let (cx0, cy0, cx1, cy1) = self.clip;
+        let (width, height) = (g.metrics.width, g.metrics.height as i32);
+        let (col0, col1) = ((cx0 as i32 - x).max(0), (cx1 as i32 - x).min(width as i32));
+        let (row0, row1) = ((cy0 as i32 - y).max(0), (cy1 as i32 - y).min(height));
+        for row in row0..row1 {
+            let to = self.row((y + row) as usize);
+            for col in col0..col1 {
+                let cov = g.coverage[row as usize * width + col as usize];
+                if cov > 0 {
+                    self.blend_at(to + (x + col) as usize - self.ox, c, cov as f32 / 255.0);
                 }
             }
         }
+    }
+
+    /// Draw an emoji pixel by pixel, with the pen at `pen` (physical).
+    #[cfg(feature = "emoji")]
+    fn draw_picture(&mut self, picture: &Picture, pen: (i32, i32), alpha: u8) {
+        let at = |v: i32| v as f32 / self.scale;
+        let (w, h) = (picture.bitmap.width() as i32, picture.bitmap.height() as i32);
+        let dest = Rect { x: at(pen.0 + picture.x), y: at(pen.1 + picture.y), w: at(w), h: at(h) };
+        let style = ImageStyle { opacity: f32::from(alpha) / 255.0, smooth: false, ..ImageStyle::default() };
+        self.draw_image(&picture.bitmap, dest, style);
     }
 
     /// Draw `image` stretched over `dest` (logical coordinates), alpha-blended.

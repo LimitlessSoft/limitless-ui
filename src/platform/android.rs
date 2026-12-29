@@ -1,5 +1,5 @@
 //! What Android needs beyond winit: the app handle it starts us with, the
-//! parts of the screen it covers, and going to the background.
+//! parts of the screen it covers, the clipboard, and going to the background.
 //!
 //! An Android app is a `cdylib` with an `android_main`, which hands over the
 //! app and then does what `main` does elsewhere:
@@ -21,6 +21,7 @@ pub use winit::platform::android::activity::AndroidApp;
 
 use crate::platform::view::Insets;
 
+pub(crate) mod clipboard;
 pub(crate) mod keyboard;
 
 thread_local! {

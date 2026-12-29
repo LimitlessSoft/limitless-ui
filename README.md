@@ -41,7 +41,8 @@ opt-level = 1
 opt-level = 3
 ```
 
-Cargo features: `gpu` (on by default; `default-features = false` leaves only the CPU renderer) and `png` (load PNG images).
+Cargo features: `gpu` and `emoji` (color emoji), both on by default, and `png` (load PNG images; `emoji` includes it). `default-features = false`
+leaves only the CPU renderer and text without color emoji.
 
 ## What comes from outside vs. what is ours
 
@@ -51,8 +52,10 @@ Cargo features: `gpu` (on by default; `default-features = false` leaves only the
 | Raw pixel buffer | `softbuffer` (`&mut [u32]`, never draws) |
 | GPU access (optional) | `wgpu` (Vulkan, Metal, DX12, OpenGL; never draws on its own) |
 | Glyph bitmaps | `ab_glyph` |
+| Reading emoji fonts (optional) | `ttf-parser`, and `png` for those made of pictures |
 | Wiping passwords from memory | `zeroize` |
 | Shapes, antialiasing, text placement | **ours**: `src/render/canvas.rs` |
+| Painting emoji | **ours**: `src/render/emoji.rs` |
 | Widgets, layout, hit-testing | **ours**: `src/ui/` |
 | Window model (WinForms-style: add widgets, `on_click`) | **ours**: `src/ui/window.rs` |
 | Event loop, window glue | **ours**: `src/platform/runtime.rs` |
@@ -68,6 +71,9 @@ If no font is found, point it at one:
 ```sh
 LIMITLESS_UI_FONT=/path/to/font.ttf cargo run --example general
 ```
+
+Emoji come from the system's emoji font: Noto Color Emoji on Linux, Segoe UI Emoji on Windows, and what the phone has on Android.
+`LIMITLESS_UI_EMOJI_FONT` names another one. Not on macOS yet: there they are drawn as a box.
 
 ## Android
 
@@ -95,7 +101,7 @@ What differs on a phone:
   for a `NumberBox`, nothing corrected in passwords and code. The page is fitted into what the keyboard leaves free; if the field doesn't fit,
   the page moves up instead. A widget of your own gets the keyboard by returning its text from `Widget::text_input` and handling
   `Key::Text`, `Key::Backspace` and `Key::Edit`.
-- Not there yet: the system clipboard, pinch to zoom, emoji (they are typed, but drawn as a box).
+- Copy and paste use the system clipboard: with the keyboard's own copy and paste buttons, or Ctrl+C/X/V on a physical keyboard.
 - After the CPU has drawn into the window, Android keeps the GPU out of it until the app has been in the background once.
 - On devices where wgpu's OpenGL can't do sRGB (the emulator), it draws in 16-bit color. Vulkan is not affected.
 
@@ -135,7 +141,8 @@ going to the background. How much the system bars cover is approximate. Every wi
 computer screens.
 
 Touch works on any touchscreen, not just on Android: tap to click, swipe to scroll (it keeps going when let go), swipe sideways to drag a
-slider, hold for the context menu, or hold and then move to drag or select text.
+slider, hold for the context menu, or hold and then move to drag or select text. Pinch with two fingers to change the UI scale (50% to 300%),
+as Ctrl+wheel does with a mouse.
 
 ## Rendering
 
@@ -176,7 +183,7 @@ Like WinForms: create a window, create widgets, add them.
   toggle resizable side panels; `dock()` gives the panel for toolbars and status bars.
 - Every widget has `parent()` (the container it is in) and `window()`.
 - `TextBox` (one line) and `TextArea` (many lines) take keyboard input once clicked; `on_change` runs after each edit.
-- Editing in both: selection (Shift+keys, drag, double/triple click), clipboard (`Ctrl+C/X/V`, via `clipboard`, in-app unless you `clipboard::set_provider` a system one), undo/redo, word moves. `TextArea` adds line numbers, current-line highlight, auto-indent, bracket closing, block indent, moving/duplicating lines (`Alt+Up/Down`), read-only, `max_length`, find/replace and `go_to_line`.
+- Editing in both: selection (Shift+keys, drag, double/triple click), clipboard (`Ctrl+C/X/V`, via `clipboard`, the system's on Android, elsewhere in-app unless you `clipboard::set_provider` a system one), undo/redo, word moves. `TextArea` adds line numbers, current-line highlight, auto-indent, bracket closing, block indent, moving/duplicating lines (`Alt+Up/Down`), read-only, `max_length`, find/replace and `go_to_line`.
 - `TextArea::syntax(Syntax::rust())` colors code. Presets: Rust, C, C#, JavaScript, Python; `Syntax::new("Lua").keywords(..).line_comment("--")` for any other language. Colors come from `Theme::syntax`.
 - `CodeBlock::new(code).syntax(Syntax::rust()).title("main.rs").highlight_lines(&[3]).max_rows(12)`: read-only code with line numbers; scrolls with the wheel (Shift for sideways). `on_copy` adds a copy button that hands you the code.
 - `set_theme(theme)` swaps the whole look. `override_theme(|t| t.radius = 0.0)` changes part of it
@@ -329,8 +336,8 @@ makes a worktree off `origin/develop` next to this checkout.
 ## Roadmap
 
 - [x] Keyboard input, focus, `TextBox` / `TextArea`
-- [x] Text selection, clipboard (in-app, pluggable), undo/redo
-- [ ] Word wrap, blinking caret, system clipboard built in
+- [x] Text selection, clipboard (the system's on Android, elsewhere in-app and pluggable), undo/redo
+- [ ] Word wrap, blinking caret, system clipboard built in on desktop
 - [x] Alignment, expand/fill, fixed sizes in `Stack`
 - [x] Images
 - [ ] Borders/strokes, shadows
@@ -338,6 +345,9 @@ makes a worktree off `origin/develop` next to this checkout.
 - [x] GPU renderer (wgpu: Vulkan, Metal, DX12, OpenGL) behind the same `Canvas` API, picked in `run` (see Rendering)
 - [x] Touch, and Android (see Android)
 - [x] On-screen keyboard on Android
+- [x] Pinch to zoom
+- [x] Color emoji (Linux, Android; Windows is untested)
+- [ ] Emoji on macOS
 - [x] Device preview: the app on simulated phones and tablets, one or several side by side, and screenshots of all of them
 - [ ] iOS
 - [ ] Shaping (HarfBuzz/rustybuzz) for complex scripts

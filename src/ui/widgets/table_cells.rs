@@ -13,6 +13,7 @@ use std::ops::RangeInclusive;
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect};
 use crate::render::canvas::Canvas;
+use crate::render::clusters::clusters;
 use crate::ui::clipboard;
 use crate::ui::icons::{self, Icon};
 use crate::ui::modifiers;
@@ -1034,11 +1035,11 @@ fn draw_text_sized(canvas: &mut Canvas, s: &str, at: Point, w: f32, size: f32, c
     }
     let room = w - text.measure("\u{2026}", size).w;
     let mut end = 0;
-    for (i, c) in s.char_indices() {
-        if text.measure(&s[..i + c.len_utf8()], size).w > room {
+    for (i, c) in clusters(s) {
+        if text.measure(&s[..i + c.len()], size).w > room {
             break;
         }
-        end = i + c.len_utf8();
+        end = i + c.len();
     }
     canvas.draw_text(&format!("{}\u{2026}", s[..end].trim_end()), at, size, color);
     true

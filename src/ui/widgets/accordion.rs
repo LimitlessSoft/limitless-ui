@@ -8,6 +8,7 @@ use crate::ui::animation::FrameClock;
 
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
+use crate::render::clusters;
 use crate::render::text::Text;
 use crate::ui::container::{ChildData, Children, Container};
 use crate::ui::finger;
@@ -255,7 +256,7 @@ impl Section {
 
     /// What a collapsed accordion shows for this item.
     fn letter(&self) -> String {
-        self.title().chars().find(|c| !c.is_whitespace()).map(|c| c.to_uppercase().collect()).unwrap_or_default()
+        clusters::first(self.title().trim_start()).to_uppercase()
     }
 }
 

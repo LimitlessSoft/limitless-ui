@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
+use crate::render::clusters;
 use crate::render::text::Text;
 use crate::ui::animation::FrameClock;
 use crate::ui::finger;
@@ -863,8 +864,8 @@ impl InlineEdit {
     pub fn key(&self, key: &Key) -> EditKey {
         let len = self.text.borrow().len();
         let caret = self.caret.get();
-        let prev = || self.text.borrow()[..caret].chars().next_back().map_or(0, char::len_utf8);
-        let next = || self.text.borrow()[caret..].chars().next().map_or(0, char::len_utf8);
+        let prev = || clusters::last(&self.text.borrow()[..caret]).len();
+        let next = || clusters::first(&self.text.borrow()[caret..]).len();
         match key {
             Key::Enter => return EditKey::Commit,
             Key::Escape => return EditKey::Cancel,

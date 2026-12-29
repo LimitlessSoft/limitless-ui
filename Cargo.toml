@@ -15,7 +15,11 @@ winit = "0.30"      # window + input only, no drawing
 softbuffer = "0.4"  # raw &mut [u32] pixel buffer for that window
 ab_glyph = "0.2"    # glyph outlines read on demand, rasterized to coverage bitmaps
 zeroize = "1"       # wipes passwords from memory
-png = { version = "0.18", optional = true }  # PNG decoding for Image (feature `png`)
+png = { version = "0.18", optional = true }  # PNG decoding for Image and emoji (feature `png`)
+# Emoji (feature `emoji`): reads the system's emoji fonts and fills their
+# shapes. `ab_glyph` is built on both.
+ttf-parser = { version = "0.25", optional = true }
+ab_glyph_rasterizer = { version = "0.1", optional = true }
 # GPU rendering (feature `gpu`): one API over Vulkan, Metal, DX12 and OpenGL.
 wgpu = { version = "31", optional = true, default-features = false, features = ["vulkan", "metal", "dx12", "gles", "wgsl", "std"] }
 pollster = { version = "0.4", optional = true }  # waits for wgpu's async setup calls
@@ -27,9 +31,11 @@ winit = { version = "0.30", features = ["android-native-activity"] }
 jni = "0.22"
 
 [features]
-default = ["gpu"]
+default = ["gpu", "emoji"]
 # The GPU renderer (wgpu). Without it every window uses the CPU renderer.
 gpu = ["dep:wgpu", "dep:pollster"]
+# Color emoji in all text, from the system's emoji font.
+emoji = ["png", "dep:ttf-parser", "dep:ab_glyph_rasterizer"]
 # Load PNG files in `Image::load` / `Bitmap::decode`. BMP and PPM/PGM/PAM
 # need no extra dependencies and always work.
 png = ["dep:png"]

@@ -5,6 +5,7 @@ use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::bitmap::Bitmap;
 use crate::render::canvas::{Canvas, ImageStyle};
+use crate::render::clusters;
 use crate::render::text::Text;
 use crate::ui::theme;
 use crate::ui::widget::{Action, Align, Constraints, Input, Widget, WidgetBase};
@@ -58,7 +59,7 @@ impl AvatarStatus {
 /// words, upper-cased ("Ada Lovelace" is "AL", "plato" is "P").
 pub(crate) fn initials(name: &str) -> String {
     let words: Vec<&str> = name.split_whitespace().collect();
-    let first = |w: &str| w.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+    let first = |w: &str| clusters::first(w).to_uppercase();
     match words.as_slice() {
         [] => "?".to_string(),
         [one] => first(one),

@@ -10,11 +10,12 @@ use winit::event::TouchPhase;
 use winit::window::CursorIcon;
 
 use crate::base::geometry::{Point, Rect, Size};
-use crate::platform::touch::{Fling, Lift, Mode, Move, Touch};
+use crate::platform::touch::{Fingers, Fling, Lift, Mode, Move, Touch};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
 use crate::ui::chrome::{ChromeButton, Decorations, Edge, Hit};
 use crate::ui::finger;
+use crate::ui::scale;
 use crate::ui::widget::{self, Action, Constraints, Cursor, DragFn, Input, ReleaseFn, Widget, WidgetClone};
 use crate::ui::widgets::Axis;
 use crate::ui::window::{Layer, PressTarget, Window};
@@ -73,8 +74,10 @@ pub(crate) struct View {
     /// Pointer position in physical pixels, to recompute `input.mouse`
     /// when the scale changes.
     cursor_px: Option<(f32, f32)>,
-    /// The finger on the screen.
+    /// The finger that taps, scrolls and drags: the first on the screen.
     pub(crate) touch: Option<Touch>,
+    /// All of them, for pinching.
+    pub(crate) fingers: Fingers,
     /// Scrolling that goes on after the finger let go.
     pub(crate) fling: Option<Fling>,
     /// A finger tapped since the last `take_tapped`.
@@ -103,6 +106,7 @@ impl View {
             last_caption_click: None,
             cursor_px: None,
             touch: None,
+            fingers: Fingers::default(),
             fling: None,
             tapped: false,
             insets: Insets::default(),
@@ -263,12 +267,8 @@ impl View {
                 mode = Mode::Drag;
                 self.pointer_moved(host, px);
             } else {
-                // Nothing to drag: take the press back.
-                self.input.pressed_at = None;
-                self.drag_release = None;
-                self.press_layer = None;
-                self.chrome_pressed = None;
-                self.window.settle_focus();
+                // Nothing to drag.
+                self.take_press_back();
                 if axis == Axis::Horizontal && self.starts_scrolling(start, axis, by) {
                     mode = Mode::Scroll(axis);
                 }
@@ -281,6 +281,26 @@ impl View {
             touch.set_mode(mode);
         }
         host.request_redraw();
+    }
+
+    /// The press turned out not to be one.
+    fn take_press_back(&mut self) {
+        self.input.pressed_at = None;
+        self.drag_release = None;
+        self.press_layer = None;
+        self.chrome_pressed = None;
+        self.window.settle_focus();
+    }
+
+    /// A second finger came down: from now on the two only zoom.
+    fn start_pinch(&mut self, host: &dyn Host) {
+        self.fling = None;
+        self.window.hide_tooltip();
+        self.take_press_back();
+        if let Some(touch) = &mut self.touch {
+            touch.set_mode(Mode::Done);
+        }
+        self.pointer_left(host);
     }
 
     /// Scroll what is at `at`, if it can scroll along `axis` at all: at its
@@ -374,14 +394,16 @@ impl View {
         }
     }
 
-    /// A finger touched the screen, moved or was lifted. Only the first
-    /// finger counts.
+    /// A finger touched the screen, moved or was lifted. The first one acts;
+    /// with a second one it pinches, which sets the UI scale.
     pub(crate) fn touch(&mut self, host: &dyn Host, id: u64, phase: TouchPhase, px: (f32, f32)) -> After {
         let now = Instant::now();
         let s = host.scale();
         let at = Point::new(px.0 / s, px.1 / s);
         if phase == TouchPhase::Started {
-            if self.touch.is_none() {
+            if self.fingers.pressed(id, px, scale::scale(), self.drag.is_none()) {
+                self.start_pinch(host);
+            } else if self.touch.is_none() && !self.fingers.pinching() {
                 // A finger that stops the scrolling does nothing else.
                 let stopped = self.fling.take().is_some();
                 self.touch = Some(Touch::new(id, at, now, !stopped));
@@ -395,6 +417,16 @@ impl View {
                 host.request_redraw();
             }
             return After::Nothing;
+        }
+        if phase == TouchPhase::Moved {
+            if let Some(scale) = self.fingers.moved(id, px).filter(|s| *s != scale::scale()) {
+                scale::set_scale(scale);
+                self.show_field = true;
+                host.request_redraw();
+                return After::Handlers;
+            }
+        } else {
+            self.fingers.lifted(id);
         }
         let Some(touch) = self.touch.as_mut().filter(|t| t.id == id) else {
             return After::Nothing;
