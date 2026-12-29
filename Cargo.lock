@@ -939,7 +939,7 @@ dependencies = [
 
 [[package]]
 name = "limitless-device-preview"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "limitless-theme-light",
  "limitless-themes",
@@ -949,21 +949,21 @@ dependencies = [
 
 [[package]]
 name = "limitless-theme-light"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "limitless-ui",
 ]
 
 [[package]]
 name = "limitless-themes"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "limitless-ui",
 ]
 
 [[package]]
 name = "limitless-ui"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "ab_glyph",
  "ab_glyph_rasterizer",
@@ -971,6 +971,10 @@ dependencies = [
  "jni",
  "limitless-theme-light",
  "limitless-themes",
+ "memmap2",
+ "objc2 0.5.3",
+ "objc2-app-kit",
+ "objc2-foundation 0.2.2",
  "png",
  "pollster",
  "softbuffer",
@@ -982,7 +986,7 @@ dependencies = [
 
 [[package]]
 name = "limitless-ui-demo-android"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "limitless-theme-light",
  "limitless-themes",

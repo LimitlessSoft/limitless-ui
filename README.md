@@ -66,14 +66,28 @@ leaves only the CPU renderer and text without color emoji.
 cargo run --example general
 ```
 
+This needs Rust 1.90 or newer (`rustup update`).
+
 If no font is found, point it at one:
 
 ```sh
 LIMITLESS_UI_FONT=/path/to/font.ttf cargo run --example general
 ```
 
-Emoji come from the system's emoji font: Noto Color Emoji on Linux, Segoe UI Emoji on Windows, and what the phone has on Android.
-`LIMITLESS_UI_EMOJI_FONT` names another one. Not on macOS yet: there they are drawn as a box.
+Emoji come from the system's emoji font: Noto Color Emoji on Linux, Segoe UI Emoji on Windows, Apple Color Emoji on macOS, and what the
+phone has on Android. `LIMITLESS_UI_EMOJI_FONT` names another one.
+
+## macOS
+
+Apps run on Apple Silicon and Intel Macs, drawn with Metal or the CPU. What differs there:
+
+- Keys do what they do in other Mac apps: Command for shortcuts (`Cmd+C/X/V/A/Z`, `Shift+Cmd+Z`) and zoom (`Cmd+Plus/Minus/0`); Option with the
+  arrows, Backspace and Delete for words; Command with them for the line, or with up and down for the whole text. `Cmd+W` closes the window,
+  `Cmd+M` minimizes it, `Cmd+Q` quits. `Modifiers::command()` is true for Command and for Ctrl.
+- Option types characters (`Option+S` for ß), also in two steps (`Option+E`, `E` for é; not in passwords). Input methods for other scripts work,
+  but what is being composed only shows once it is done. A held key repeats instead of offering accents.
+- Ctrl+click is a right-click. On a trackpad, two fingers scroll both ways and pinching changes the UI scale.
+- `Cmd+Q` ends the process at once: `run` doesn't return.
 
 ## Android
 
@@ -183,7 +197,7 @@ Like WinForms: create a window, create widgets, add them.
   toggle resizable side panels; `dock()` gives the panel for toolbars and status bars.
 - Every widget has `parent()` (the container it is in) and `window()`.
 - `TextBox` (one line) and `TextArea` (many lines) take keyboard input once clicked; `on_change` runs after each edit.
-- Editing in both: selection (Shift+keys, drag, double/triple click), clipboard (`Ctrl+C/X/V`, via `clipboard`, the system's on Android, elsewhere in-app unless you `clipboard::set_provider` a system one), undo/redo, word moves. `TextArea` adds line numbers, current-line highlight, auto-indent, bracket closing, block indent, moving/duplicating lines (`Alt+Up/Down`), read-only, `max_length`, find/replace and `go_to_line`.
+- Editing in both: selection (Shift+keys, drag, double/triple click), clipboard (`Ctrl+C/X/V`, `Cmd` on macOS; via `clipboard`, the system's on macOS and Android, elsewhere in-app unless you `clipboard::set_provider` a system one), undo/redo, word moves. `TextArea` adds line numbers, current-line highlight, auto-indent, bracket closing, block indent, moving/duplicating lines (`Alt+Up/Down`), read-only, `max_length`, find/replace and `go_to_line`.
 - `TextArea::syntax(Syntax::rust())` colors code. Presets: Rust, C, C#, JavaScript, Python; `Syntax::new("Lua").keywords(..).line_comment("--")` for any other language. Colors come from `Theme::syntax`.
 - `CodeBlock::new(code).syntax(Syntax::rust()).title("main.rs").highlight_lines(&[3]).max_rows(12)`: read-only code with line numbers; scrolls with the wheel (Shift for sideways). `on_copy` adds a copy button that hands you the code.
 - `set_theme(theme)` swaps the whole look. `override_theme(|t| t.radius = 0.0)` changes part of it
@@ -213,7 +227,7 @@ Like WinForms: create a window, create widgets, add them.
 - `Window::min_size(w, h)` limits how small the user can make a window. `window.bring_to_front()` gets the user to it when it needs an
   answer (on Wayland apps can only ask for attention, not raise themselves).
 - `set_app_id("my-app")` before `run` ties the windows to `my-app.desktop` on Linux, for the right icon and name.
-- `set_scale(1.5)` scales the whole UI; users can zoom with Ctrl+Plus/Minus/0 or Ctrl+wheel.
+- `set_scale(1.5)` scales the whole UI; users can zoom with Ctrl+Plus/Minus/0 (Cmd on macOS) or Ctrl+wheel.
 - `set_icons(..)` swaps the icon set. Themes ship as packages in `packages/` (`theme-light`, `themes`).
 
 The `general` demo (`demos/general/`) has a sample of every widget, with its code beside it.
@@ -336,8 +350,8 @@ makes a worktree off `origin/develop` next to this checkout.
 ## Roadmap
 
 - [x] Keyboard input, focus, `TextBox` / `TextArea`
-- [x] Text selection, clipboard (the system's on Android, elsewhere in-app and pluggable), undo/redo
-- [ ] Word wrap, blinking caret, system clipboard built in on desktop
+- [x] Text selection, clipboard (the system's on macOS and Android, elsewhere in-app and pluggable), undo/redo
+- [ ] Word wrap, blinking caret, system clipboard built in on Linux and Windows
 - [x] Alignment, expand/fill, fixed sizes in `Stack`
 - [x] Images
 - [ ] Borders/strokes, shadows
@@ -346,8 +360,9 @@ makes a worktree off `origin/develop` next to this checkout.
 - [x] Touch, and Android (see Android)
 - [x] On-screen keyboard on Android
 - [x] Pinch to zoom
-- [x] Color emoji (Linux, Android; Windows is untested)
-- [ ] Emoji on macOS
+- [x] Color emoji (Linux, macOS, Android; Windows is untested)
+- [x] macOS: its keys, clipboard, emoji and trackpad gestures (see macOS)
+- [ ] Input methods: show what is being composed (macOS), and support them on Linux and Windows
 - [x] Device preview: the app on simulated phones and tablets, one or several side by side, and screenshots of all of them
 - [ ] iOS
 - [ ] Shaping (HarfBuzz/rustybuzz) for complex scripts

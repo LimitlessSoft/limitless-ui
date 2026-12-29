@@ -102,7 +102,7 @@ impl Text {
     }
 
     #[cfg(feature = "emoji")]
-    fn with_emoji(self, emoji: EmojiFonts) -> Self {
+    pub(crate) fn with_emoji(self, emoji: EmojiFonts) -> Self {
         Self { emoji, ..self }
     }
 

@@ -10,7 +10,9 @@ use std::time::{Duration, Instant};
 use softbuffer::{Context, Surface};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
-use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
+#[cfg(target_os = "android")]
+use winit::event::KeyEvent;
+use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key as OsKey, ModifiersState, NamedKey};
 use winit::monitor::MonitorHandle;
@@ -22,11 +24,15 @@ use crate::base::geometry::Size;
 use crate::platform::android::keyboard::Keyboard;
 use crate::platform::backend::{self, Backend};
 use crate::platform::simulator;
+use crate::platform::touch::TrackpadPinch;
 use crate::platform::view::{After, Host, Insets, View};
 use crate::render::frame::{Frame, PxRect};
 use crate::render::text::Text;
 use crate::ui::chrome::{Decorations, Edge};
+use crate::ui::finger;
+use crate::ui::modifiers::mac_keys;
 use crate::ui::widget::Key;
+use crate::ui::widgets::Axis;
 use crate::ui::window::{take_queued, Window, WindowIcon};
 use crate::ui::{scale, theme, wake};
 
@@ -42,6 +48,8 @@ pub(crate) fn run(main: Window, backends: &[Backend]) -> Result<(), Box<dyn Erro
         Keyboard::wake_with(event_loop.create_proxy());
         event_loop
     };
+    #[cfg(target_os = "macos")]
+    crate::platform::macos::repeat_held_keys();
     event_loop.set_control_flow(ControlFlow::Wait);
     let proxy = event_loop.create_proxy();
     // Fails only once the loop has ended, when there is nothing to wake.
@@ -91,6 +99,18 @@ struct WinState {
     output: Output,
     /// Shift/Ctrl/Alt/Super currently held.
     modifiers: ModifiersState,
+    /// Two fingers pinching on a trackpad.
+    pinch: Option<TrackpadPinch>,
+    /// How far a trackpad has scrolled with Ctrl held since the last zoom
+    /// step, in logical pixels.
+    zoom_scroll: f32,
+    /// The left button went down with Ctrl held on a Mac: a right-click, so
+    /// letting go of it does nothing.
+    ctrl_click: bool,
+    /// Where the text field being typed into is, for the system's input
+    /// methods.
+    #[cfg(target_os = "macos")]
+    typing_at: Option<crate::base::geometry::Rect>,
 }
 
 impl WinState {
@@ -102,6 +122,32 @@ impl WinState {
             alt: held.alt_key(),
             logo: held.super_key(),
         });
+    }
+
+    /// Let macOS put characters together from several keys (Option+E, E for
+    /// é; other scripts) while a text field has the focus. Not for
+    /// passwords: other programs may see what is typed that way.
+    #[cfg(target_os = "macos")]
+    fn sync_input_method(&mut self) {
+        use crate::ui::widget::TextKind;
+        use winit::dpi::{PhysicalPosition, PhysicalSize};
+
+        let area = self.view.window.typing_in().and_then(|w| w.text_input()).and_then(|mut input| {
+            input.text.zeroize(); // may be a password
+            (input.kind != TextKind::Password).then_some(input.area)
+        });
+        if area == self.typing_at {
+            return;
+        }
+        if area.is_some() != self.typing_at.is_some() {
+            self.os.set_ime_allowed(area.is_some());
+        }
+        self.typing_at = area;
+        if let Some(r) = area {
+            let s = Host::scale(&*self.os);
+            let at = PhysicalPosition::new(r.x * s, r.y * s);
+            self.os.set_ime_cursor_area(at, PhysicalSize::new(r.w * s, r.h * s));
+        }
     }
 }
 
@@ -171,6 +217,9 @@ fn refresh_interval(os: &OsWindow) -> Duration {
 /// Logical pixels one wheel notch scrolls.
 const WHEEL_STEP: f32 = 40.0;
 
+/// Logical pixels a trackpad scrolls with Ctrl held for one zoom step.
+const ZOOM_STEP: f32 = 30.0;
+
 /// Phones give an app one window, filling the screen: windows passed to
 /// `show()` open as pages in it, one over the other.
 const ONE_WINDOW: bool = cfg!(any(target_os = "android", target_os = "ios"));
@@ -202,14 +251,23 @@ impl Host for OsWindow {
     }
 
     fn is_maximized(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        return crate::platform::macos::is_maximized(self);
+        #[cfg(not(target_os = "macos"))]
         OsWindow::is_maximized(self)
     }
 
     fn toggle_maximized(&self) {
+        #[cfg(target_os = "macos")]
+        crate::platform::macos::toggle_maximized(self);
+        #[cfg(not(target_os = "macos"))]
         self.set_maximized(!OsWindow::is_maximized(self));
     }
 
     fn minimize(&self) {
+        #[cfg(target_os = "macos")]
+        crate::platform::macos::minimize(self);
+        #[cfg(not(target_os = "macos"))]
         self.set_minimized(true);
     }
 
@@ -374,6 +432,11 @@ impl Runtime {
                 os,
                 output,
                 modifiers: ModifiersState::empty(),
+                pinch: None,
+                zoom_scroll: 0.0,
+                ctrl_click: false,
+                #[cfg(target_os = "macos")]
+                typing_at: None,
             },
         );
         id
@@ -590,7 +653,7 @@ impl Runtime {
         crate::ui::timer::run_frame_fns();
         let scale = Host::scale(&*win.os);
         let logical = win.os.logical_size();
-        let maximized = OsWindow::is_maximized(&win.os);
+        let maximized = Host::is_maximized(&*win.os);
         let decorations = win.view.window.decorations_now();
         win.view.lay_out(&self.text, decorations.content_rect(logical, maximized), insets_now(), scale);
 
@@ -628,6 +691,8 @@ impl Runtime {
                 crate::ui::animation::end_frame();
             }
         }
+        #[cfg(target_os = "macos")]
+        win.sync_input_method();
         // Something is animating: draw again as soon as possible.
         if crate::ui::animation::take_frame_request() {
             win.os.request_redraw();
@@ -804,6 +869,19 @@ impl ApplicationHandler for Runtime {
                 win.view.pointer_moved(&*win.os, (position.x as f32, position.y as f32));
             }
             WindowEvent::CursorLeft { .. } => win.view.pointer_left(&*win.os),
+            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. }
+                if mac_keys() && win.modifiers == ModifiersState::CONTROL =>
+            {
+                win.ctrl_click = true;
+                if win.view.context_menu(&*win.os) {
+                    self.after_handlers(el);
+                }
+            }
+            WindowEvent::MouseInput { state: ElementState::Released, button: MouseButton::Left, .. }
+                if win.ctrl_click =>
+            {
+                win.ctrl_click = false;
+            }
             WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
                 win.view.press(&*win.os)
             }
@@ -827,7 +905,15 @@ impl ApplicationHandler for Runtime {
                     self.back(el, id);
                     return;
                 }
-                if win.modifiers.control_key() {
+                // What every Mac app does with these.
+                if mac_keys() && win.modifiers == ModifiersState::SUPER && !event.repeat {
+                    match &event.logical_key {
+                        OsKey::Character(c) if c.eq_ignore_ascii_case("w") => return self.close(el, id),
+                        OsKey::Character(c) if c.eq_ignore_ascii_case("m") => return Host::minimize(&*win.os),
+                        _ => {}
+                    }
+                }
+                if win.modifiers.control_key() || (mac_keys() && win.modifiers.super_key()) {
                     if let OsKey::Character(c) = &event.logical_key {
                         let zoom: Option<fn()> = match c.as_str() {
                             "+" | "=" => Some(scale::zoom_in),
@@ -842,7 +928,7 @@ impl ApplicationHandler for Runtime {
                         }
                     }
                 }
-                let Some(mut key) = to_key(&event, win.modifiers) else {
+                let Some(mut key) = to_key(&event.logical_key, event.text.as_deref(), win.modifiers) else {
                     return;
                 };
                 win.view.window.hide_tooltip();
@@ -854,14 +940,22 @@ impl ApplicationHandler for Runtime {
                 self.after_handlers(el);
             }
             WindowEvent::MouseWheel { delta, .. } if win.modifiers.control_key() => {
-                let dy = match delta {
+                let steps = match delta {
                     MouseScrollDelta::LineDelta(_, y) => y,
-                    MouseScrollDelta::PixelDelta(p) => p.y as f32,
+                    // A trackpad sends many small ones.
+                    MouseScrollDelta::PixelDelta(p) => {
+                        win.zoom_scroll += p.y as f32 / win.os.scale_factor() as f32;
+                        let steps = (win.zoom_scroll / ZOOM_STEP).trunc();
+                        win.zoom_scroll -= steps * ZOOM_STEP;
+                        steps
+                    }
                 };
-                if dy > 0.0 {
+                if steps > 0.0 {
                     scale::zoom_in();
-                } else if dy < 0.0 {
+                } else if steps < 0.0 {
                     scale::zoom_out();
+                } else {
+                    return;
                 }
                 self.after_handlers(el);
             }
@@ -869,13 +963,46 @@ impl ApplicationHandler for Runtime {
                 let Some(at) = win.view.input.mouse else {
                     return;
                 };
-                let dy = match delta {
-                    MouseScrollDelta::LineDelta(_, y) => y * WHEEL_STEP,
-                    MouseScrollDelta::PixelDelta(p) => p.y as f32 / Host::scale(&*win.os),
+                let (dx, dy) = match delta {
+                    MouseScrollDelta::LineDelta(x, y) => (x * WHEEL_STEP, y * WHEEL_STEP),
+                    MouseScrollDelta::PixelDelta(p) => {
+                        let s = Host::scale(&*win.os);
+                        (p.x as f32 / s, p.y as f32 / s)
+                    }
                 };
                 win.view.window.hide_tooltip();
-                if win.view.window.scroll(at, dy) {
+                // Sideways on a trackpad, a wheel that tilts, or Shift on a
+                // Mac: like a finger, that must not scroll up or down.
+                let scrolled = if dx.abs() > dy.abs() {
+                    finger::along(Axis::Horizontal, || win.view.window.scroll(at, dx))
+                } else {
+                    win.view.window.scroll(at, dy)
+                };
+                if scrolled {
                     win.os.request_redraw();
+                }
+            }
+            WindowEvent::PinchGesture { delta, phase, .. } => {
+                if phase == TouchPhase::Started {
+                    win.pinch = Some(TrackpadPinch::new(scale::scale()));
+                }
+                let Some(pinch) = &mut win.pinch else { return };
+                let wanted = pinch.moved(delta as f32);
+                if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                    win.pinch = None;
+                }
+                if wanted != scale::scale() {
+                    scale::set_scale(wanted);
+                    self.after_handlers(el);
+                }
+            }
+            // Put together by the system from several keys.
+            WindowEvent::Ime(Ime::Commit(text)) => {
+                let text: String = text.chars().filter(|c| !c.is_control()).collect();
+                if !text.is_empty() {
+                    win.view.window.hide_tooltip();
+                    win.view.window.dispatch_key(&Key::Text(text));
+                    self.after_handlers(el);
                 }
             }
             WindowEvent::Focused(true) => {
@@ -965,10 +1092,12 @@ fn to_os_icon(icon: &WindowIcon) -> Option<winit::window::Icon> {
     winit::window::Icon::from_rgba(icon.rgba().to_vec(), icon.width(), icon.height()).ok()
 }
 
-/// Turn a winit key press into our `Key`. `None` for keys we ignore,
-/// including shortcuts (Ctrl/Alt/Super held) other than Ctrl+A/C/X/V/Z/Y.
-fn to_key(event: &KeyEvent, modifiers: ModifiersState) -> Option<Key> {
-    if let OsKey::Named(named) = &event.logical_key {
+/// Turn a winit key press (the key, and the text it types) into our `Key`.
+/// `None` for keys we ignore, including shortcuts (Ctrl/Alt/Super held) other
+/// than Ctrl+A/C/X/V/Z/Y. On a Mac these are with Command, and Option types
+/// characters: on many keyboards @, [ and the like.
+fn to_key(logical: &OsKey, text: Option<&str>, modifiers: ModifiersState) -> Option<Key> {
+    if let OsKey::Named(named) = logical {
         let key = match named {
             NamedKey::Backspace => Some(Key::Backspace),
             NamedKey::Delete => Some(Key::Delete),
@@ -989,9 +1118,10 @@ fn to_key(event: &KeyEvent, modifiers: ModifiersState) -> Option<Key> {
             return key;
         }
     }
-    let command = modifiers.control_key() || modifiers.super_key();
+    let mac = mac_keys();
+    let command = modifiers.super_key() || (modifiers.control_key() && !mac);
     if command && !modifiers.alt_key() {
-        if let OsKey::Character(c) = &event.logical_key {
+        if let OsKey::Character(c) = logical {
             let shortcut = match c.to_ascii_lowercase().as_str() {
                 "a" => Some(Key::SelectAll),
                 "c" => Some(Key::Copy),
@@ -1007,10 +1137,10 @@ fn to_key(event: &KeyEvent, modifiers: ModifiersState) -> Option<Key> {
             }
         }
     }
-    if command || modifiers.alt_key() {
+    if command || modifiers.control_key() || (modifiers.alt_key() && !mac) {
         return None;
     }
-    let text: String = event.text.as_ref()?.chars().filter(|c| !c.is_control()).collect();
+    let text: String = text?.chars().filter(|c| !c.is_control()).collect();
     (!text.is_empty()).then_some(Key::Text(text))
 }
 
@@ -1024,5 +1154,42 @@ fn resize_direction(edge: Edge) -> ResizeDirection {
         Edge::NW => ResizeDirection::NorthWest,
         Edge::SE => ResizeDirection::SouthEast,
         Edge::SW => ResizeDirection::SouthWest,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::modifiers::with_mac_keys;
+
+    const CTRL: ModifiersState = ModifiersState::CONTROL;
+    const ALT: ModifiersState = ModifiersState::ALT;
+    const LOGO: ModifiersState = ModifiersState::SUPER;
+
+    /// What pressing the key that types `s` with `held` does.
+    fn typed(s: &str, held: ModifiersState) -> Option<Key> {
+        to_key(&OsKey::Character(s.into()), Some(s), held)
+    }
+
+    #[test]
+    fn shortcuts_and_option_on_a_mac() {
+        with_mac_keys(true, || {
+            assert_eq!(typed("c", LOGO), Some(Key::Copy));
+            assert_eq!(typed("Z", LOGO | ModifiersState::SHIFT), Some(Key::Redo));
+            assert_eq!(typed("c", CTRL), None);
+            assert_eq!(typed("s", LOGO), None);
+            assert_eq!(typed("@", ALT), Some(Key::Text("@".into())));
+            assert_eq!(typed("@", ALT | LOGO), None);
+        });
+    }
+
+    #[test]
+    fn shortcuts_elsewhere() {
+        with_mac_keys(false, || {
+            assert_eq!(typed("c", CTRL), Some(Key::Copy));
+            assert_eq!(typed("a", ModifiersState::empty()), Some(Key::Text("a".into())));
+            assert_eq!(typed("a", ALT), None);
+            assert_eq!(typed("s", CTRL), None);
+        });
     }
 }
