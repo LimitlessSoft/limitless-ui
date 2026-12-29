@@ -551,4 +551,31 @@ mod tests {
         assert_eq!(Rc::strong_count(&ticks), 2, "let go of");
         assert_eq!(owner(), Owner(None));
     }
+
+    #[test]
+    fn two_fingers_zoom_and_do_not_click() {
+        let button = Button::new("Tap");
+        button.on_click(|_| panic!("pinched, not tapped"));
+        let window = Window::new("app");
+        window.add(&button);
+        let sim = Simulator::new(|| window);
+        draw(&sim, PHONE);
+        let finger = |id, phase, y| {
+            let after = sim.0.view.borrow_mut().touch(&PHONE, id, phase, (55.0, y));
+            sim.settle(after);
+        };
+        finger(1, TouchPhase::Started, 45.0);
+        finger(2, TouchPhase::Started, 145.0);
+        assert!(sim.0.view.borrow().hold_due().is_none(), "no menu either");
+        finger(2, TouchPhase::Moved, 155.0);
+        finger(2, TouchPhase::Moved, 210.0);
+        assert_eq!(scale::scale(), 1.5);
+        finger(1, TouchPhase::Ended, 45.0);
+        // The one that is left does nothing.
+        finger(2, TouchPhase::Moved, 45.0);
+        finger(2, TouchPhase::Ended, 45.0);
+        assert_eq!(scale::scale(), 1.5);
+        assert!(!sim.take_tapped());
+        scale::set_scale(1.0);
+    }
 }

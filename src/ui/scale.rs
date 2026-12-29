@@ -4,7 +4,8 @@
 //! OS scale factor (HiDPI) by this one, so at 1.5 every size, font, radius,
 //! gap and icon is drawn 1.5x larger, and the window holds less logical space.
 //!
-//! Users can change it with Ctrl+Plus / Ctrl+Minus / Ctrl+0 or Ctrl+wheel.
+//! Users can change it with Ctrl+Plus / Ctrl+Minus / Ctrl+0 or Ctrl+wheel,
+//! and by pinching with two fingers.
 
 use std::cell::Cell;
 

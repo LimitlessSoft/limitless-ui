@@ -825,7 +825,7 @@ mod tests {
     const H: u32 = 240;
 
     fn font() -> Text {
-        Text::from_bytes(include_bytes!("../../../tests/fonts/DejaVuSans.ttf").to_vec()).unwrap()
+        Text::for_tests()
     }
 
     /// Every GPU backend that works here.
@@ -917,6 +917,17 @@ mod tests {
                     c.draw_text("Scaled text", Point::new(30.0, 40.0), 24.0, Color::rgb(0xFFFFFF));
                     c.with_scale(2.0, |c| c.fill_circle(Point::new(70.0, 30.0), 12.0, Color::rgb(0xFF8800)));
                 });
+            });
+        });
+        check("emoji", g, |c| {
+            bg(c);
+            for (i, size) in [13.0, 20.0, 33.3].into_iter().enumerate() {
+                let at = Point::new(10.4, 10.7 + i as f32 * 40.0);
+                c.draw_text("a 😀 👍🏽 ❤️ 🇷🇸 1️⃣ b", at, size, Color::rgb(0xFFFFFF));
+            }
+            c.draw_text("half 😀🇷🇸", Point::new(10.0, 140.0), 40.0, Color::rgba(0xFFFFFF, 120));
+            c.with_clip(r(0.0, 200.0, 40.0, 20.0), |c| {
+                c.draw_text("😀🇷🇸", Point::new(5.0, 190.0), 40.0, Color::rgb(0xFFFFFF));
             });
         });
         check("arcs", g, |c| {

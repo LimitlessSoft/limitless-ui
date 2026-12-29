@@ -4,6 +4,7 @@
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect};
 use crate::render::canvas::Canvas;
+use crate::render::clusters::clusters;
 use crate::render::text::Text;
 
 /// Added after text cut short.
@@ -47,13 +48,12 @@ pub(crate) fn ring(canvas: &mut Canvas, r: Rect, radius: f32, width: f32, color:
 pub(crate) fn fit_chars(text: &Text, s: &str, font: f32, max: f32) -> usize {
     let mut w = 0.0;
     let mut end = 0;
-    for (i, ch) in s.char_indices() {
-        let mut buf = [0u8; 4];
-        w += text.measure(ch.encode_utf8(&mut buf), font).w;
+    for (i, cluster) in clusters(s) {
+        w += text.measure(cluster, font).w;
         if w > max {
-            return if end == 0 { i + ch.len_utf8() } else { end };
+            return if end == 0 { i + cluster.len() } else { end };
         }
-        end = i + ch.len_utf8();
+        end = i + cluster.len();
     }
     end
 }
@@ -66,13 +66,12 @@ pub(crate) fn ellipsize(text: &Text, s: &str, font: f32, max: f32) -> String {
     let room = (max - text.measure(ELLIPSIS, font).w).max(0.0);
     let mut cut = 0;
     let mut w = 0.0;
-    for (i, ch) in s.char_indices() {
-        let mut buf = [0u8; 4];
-        w += text.measure(ch.encode_utf8(&mut buf), font).w;
+    for (i, cluster) in clusters(s) {
+        w += text.measure(cluster, font).w;
         if w > room {
             break;
         }
-        cut = i + ch.len_utf8();
+        cut = i + cluster.len();
     }
     format!("{}{ELLIPSIS}", s[..cut].trim_end())
 }
@@ -141,5 +140,16 @@ mod tests {
         let cut = ellipsize(&text, s, 16.0, max);
         assert!(cut.ends_with(ELLIPSIS) && text.measure(&cut, 16.0).w <= max);
         assert_eq!(ellipsize(&text, "ab", 16.0, 1000.0), "ab");
+    }
+
+    #[test]
+    fn emoji_are_not_cut_apart() {
+        let text = Text::for_tests();
+        let flag = "🇷🇸";
+        let s = flag.repeat(4);
+        let max = text.measure(flag, 16.0).w * 2.5;
+        assert_eq!(fit_chars(&text, &s, 16.0, max), 2 * flag.len());
+        assert_eq!(fit_chars(&text, &s, 16.0, 1.0), flag.len(), "at least one");
+        assert_eq!(ellipsize(&text, &s, 16.0, max), format!("{flag}{ELLIPSIS}"));
     }
 }
