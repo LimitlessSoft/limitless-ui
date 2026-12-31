@@ -191,6 +191,13 @@ Like WinForms: create a window, create widgets, add them.
   - `Accordion`: sections that open and close (`add_section`), one or many at once; drag items between accordions in the same `drag_group`
 - Sizes: `width`/`height` take `Sizing::Fit` (natural), `Fill` (stretch) or `Fixed(px)`. `Stack` also has
   `content_width`/`content_height` for its children, `content_align`/`main_align` for alignment and `max_width`.
+- `Panel`, `Card` and `Stack` can have a border and a shadow. `border(true)` is a thin line; a `Border` has a width per side, a color and
+  dashes: `border(Border::all(1.0).left(4.0).color(c))`, `border(Border::NONE.bottom(2.0))`, `border(Border::all(2.0).dashed())`. It is drawn
+  inside the edge and takes no room, so add padding to a thick one.
+- `shadow(true)` is the theme's shadow, `shadow(BoxShadow::Floating)` the one under menus and dialogs, and
+  `shadow(Shadow::new(6.0, 20.0, color).spread(2.0))` your own (down, blur, color, as in CSS). Change them everywhere with
+  `override_theme(|t| t.popup_shadow = Shadow::NONE)`; `Theme::shadow` is for cards and panels, `Theme::popup_shadow` for menus, drop-downs,
+  tooltips, dialogs and toasts.
 - A window holds a `Panel` that puts widgets at 0,0. Add a `Stack` to lay them out.
 - `PowerWindow::new("App")`: a window built on a `DockPanel` with menus on the left, right and bottom
   (`add_left_button`, ...), shown as an accordion or an icon strip (`MenuKind`). Tool buttons (`add_left_tool`, ...)
@@ -218,6 +225,8 @@ Like WinForms: create a window, create widgets, add them.
 - `Label::new("text")`: text that can wrap, cut itself short with "…" (`ellipsis`, `max_lines`), be bold, muted,
   underlined or struck through, and be selectable (drag, Ctrl+C). `Label::heading(text, 1..4)` and `Label::link(text)` (`on_click`).
 - `Image` shows RGBA pixels, BMP, PPM/PGM/PAM files, and PNG with the `png` feature. `Drawing::new(w, h, |canvas, area| ..)` is a picture you draw in code, sharp at any scale.
+- `Canvas` draws rectangles, arcs, polygons, areas, text and images, and also `stroke_polyline(&points, closed, Stroke::new(2.0).dashed(6.0, 4.0), color)`
+  (`cap` and `join` pick how ends and corners look), `stroke_dashed_rounded_rect`, `stroke_rounded_rect_sides` and `draw_shadow`.
 - `NavItem::new("Home").icon(..)`: an entry in a sidebar (`selected`, `on_click`, its own `colors`).
 - Overlays: `Tooltip::attach(&w, "text")` (or `attach_widget` for any widget), `Menu` (`open_below`, or `attach` for right-click),
   `Dialog` (modal, `on_result`), and `Toast` notifications (six positions, per-toast scale).
@@ -354,7 +363,7 @@ makes a worktree off `origin/develop` next to this checkout.
 - [ ] Word wrap, blinking caret, system clipboard built in on Linux and Windows
 - [x] Alignment, expand/fill, fixed sizes in `Stack`
 - [x] Images
-- [ ] Borders/strokes, shadows
+- [x] Borders/strokes, shadows
 - [x] Dirty-region redraw (only changed 32x32 tiles are repainted; `LIMITLESS_UI_FULL_REDRAW=1` turns it off)
 - [x] GPU renderer (wgpu: Vulkan, Metal, DX12, OpenGL) behind the same `Canvas` API, picked in `run` (see Rendering)
 - [x] Touch, and Android (see Android)

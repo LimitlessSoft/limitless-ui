@@ -103,6 +103,45 @@ fn canvas(c: &mut Criterion) {
         })
     });
 
+    let line: Vec<Point> = (0..1000)
+        .map(|i| Point::new(10.0 + i as f32 * 1.9, 500.0 + (i as f32 * 0.05).sin() * 300.0 + rng.range(0.0, 20.0)))
+        .collect();
+    g.bench_function("stroke_polyline/1000", |b| {
+        b.iter(|| {
+            let mut canvas = Canvas::new(&mut buf, W, H, 1.0, &text);
+            canvas.stroke_polyline(&line, false, Stroke::new(2.0), Color::rgb(0x3366ff));
+        })
+    });
+
+    let cards: Vec<Rect> = (0..20)
+        .map(|i| {
+            let at = Point::new(40.0 + (i % 5) as f32 * 370.0, 40.0 + (i / 5) as f32 * 260.0);
+            Rect::new(at, Size::new(320.0, 200.0))
+        })
+        .collect();
+    g.throughput(Throughput::Elements(cards.len() as u64));
+    g.bench_function("dashed_border/20", |b| {
+        b.iter(|| {
+            let mut canvas = Canvas::new(&mut buf, W, H, 1.0, &text);
+            for r in &cards {
+                canvas.stroke_dashed_rounded_rect(*r, 8.0, 1.0, Dash::new(4.0, 3.0), Color::rgb(0x3366ff));
+            }
+        })
+    });
+    for (name, shadow) in [
+        ("shadow_card/20", Shadow::new(2.0, 8.0, Color::rgba(0x000000, 90))),
+        ("shadow_popup/20", Shadow::new(6.0, 20.0, Color::rgba(0x000000, 130))),
+    ] {
+        g.bench_function(name, |b| {
+            b.iter(|| {
+                let mut canvas = Canvas::new(&mut buf, W, H, 1.0, &text);
+                for r in &cards {
+                    canvas.draw_shadow(*r, 8.0, shadow);
+                }
+            })
+        });
+    }
+
     g.finish();
 }
 

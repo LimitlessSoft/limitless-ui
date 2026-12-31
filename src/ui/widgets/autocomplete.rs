@@ -678,6 +678,7 @@ impl Widget for List {
         if let Some(i) = input.mouse.and_then(|p| self.item_at(p)) {
             self.0.highlighted.set(i);
         }
+        canvas.draw_shadow(rect, t.radius, t.popup_shadow);
         canvas.fill_rounded_rect(rect, t.radius, t.border);
         canvas.fill_rounded_rect(rect.inset(1.0), t.radius - 1.0, t.surface);
 

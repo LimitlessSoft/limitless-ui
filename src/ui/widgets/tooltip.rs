@@ -491,6 +491,7 @@ impl Widget for TooltipLayer {
             (t.surface, t.border, t.text, t.text_dim)
         };
         let radius = (t.radius - 2.0).max(2.0);
+        canvas.draw_shadow(rect, radius, t.popup_shadow.faded(k));
         canvas.fill_rounded_rect(rect, radius, fade(edge));
         canvas.fill_rounded_rect(rect.inset(1.0), radius - 1.0, fade(fill));
         if let Some((side, along)) = self.0.arrow.get() {

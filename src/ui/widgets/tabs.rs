@@ -1028,8 +1028,7 @@ impl Widget for TabPanel {
                 let len = self.span(tab.header).1;
                 let start = start.clamp(v0, (v0 + vlen - len).max(v0));
                 let r = self.along(strip, start - self.span(strip).0, len);
-                let shadow = Rect::new(Point::new(r.x + 1.0, r.y + 2.0), Size::new(r.w, r.h));
-                canvas.fill_rounded_rect(shadow, t.radius, Color { a: 60, ..Color::rgb(0x000000) });
+                canvas.draw_shadow(r, t.radius, t.shadow);
                 self.paint_tab(canvas, &Input::default(), &tab, r, selected == Some(i), open);
             }
         });

@@ -620,11 +620,7 @@ impl Widget for Dialog {
         // Drop in slightly as it fades in.
         let shift = 8.0 * (1.0 - k);
         panel.y -= shift;
-        canvas.fill_rounded_rect(
-            Rect::new(Point::new(panel.x - 2.0, panel.y + 2.0), Size::new(panel.w + 4.0, panel.h + 4.0)),
-            t.radius + 2.0,
-            Color::rgba(0x000000, 70),
-        );
+        canvas.draw_shadow(panel, t.radius, t.popup_shadow);
         canvas.fill_rounded_rect(panel, t.radius, t.border);
         canvas.fill_rounded_rect(panel.inset(1.0), t.radius - 1.0, t.surface);
         let title = self.0.title.borrow();
