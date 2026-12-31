@@ -1,0 +1,20 @@
+# limitless-ui
+
+> A GUI toolkit for Rust that draws every pixel itself. No GTK, Qt, native widgets or web view. Create a window, create widgets with builder methods, add them, handle events with closures.
+
+- Install: `cargo add limitless-ui`
+- Import everything with `use limitless_ui::prelude::*;`
+- Widgets are handles: `clone()` gives another handle to the same widget. `.name(value)` builds, `.set_name(value)` changes it later.
+- License: source-available, free in open source projects and for small companies; see LICENSE.md.
+
+## Docs
+
+- [Guide](packages/mcp/docs/guide.md): the rules, layout, state, dialogs, threads, own widgets. Read this before writing code.
+- [Everything in one file](llms-full.txt): the guide, the .lui format and the whole public API with its documentation
+- [.lui files](packages/dsl/README.md): interfaces in a text format, reloaded while the app runs
+- [README](README.md): platforms, rendering, themes, the device preview
+- [Demo source](demos/general/): a working example of every widget, one function each
+
+## Tools
+
+- [MCP server](packages/mcp/README.md): look up the API, search examples, check and draw interfaces. `cargo install limitless-ui-mcp`

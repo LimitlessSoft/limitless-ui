@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
-use limitless_ui_mcp::docs::{Example, Item, Method};
+use limitless_ui_mcp::docs::{Example, Item, Library, Method};
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -108,6 +108,8 @@ fn extract(source: &str, module: &str, wanted: &BTreeSet<String>, items: &mut BT
         let doc = doc.trim_end().to_string();
         if indent == 0 && text == "}" {
             of = None;
+        } else if let (0, Some(name)) = (indent, text.strip_prefix("impl Widget for ")) {
+            items.entry(ident(name).to_string()).or_default().widget = true;
         } else if indent == 0 && text.starts_with("impl") && !text.contains(" for ") {
             let mut name = text.trim_start_matches("impl");
             if name.starts_with('<') {
@@ -133,7 +135,7 @@ fn extract(source: &str, module: &str, wanted: &BTreeSet<String>, items: &mut BT
             if kind == "fn" {
                 let decl = signature(&until(text, &mut lines, |s| s.contains('{')));
                 let name = if wanted.contains(&name) { name } else { format!("{module}::{name}") };
-                items.insert(name.clone(), Item { name, kind: "fn".into(), doc, decl, methods: Vec::new() });
+                items.insert(name.clone(), Item { name, kind: "fn".into(), doc, decl, ..Item::default() });
             } else if ["struct", "enum", "trait", "type"].contains(&kind) {
                 let whole = until(text, &mut lines, |s| s.ends_with(';') || s.ends_with("\n}") || s.ends_with("{}"));
                 let item = items.entry(name.clone()).or_default();
@@ -371,4 +373,6 @@ fn the_committed_files_match_the_source() {
     let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("data");
     check(&data.join("api.json"), &json(&api));
     check(&data.join("examples.json"), &json(&examples));
+    let library = Library { api, examples, ..Library::default() };
+    check(&root().join("llms-full.txt"), &library.full());
 }
