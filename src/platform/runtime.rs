@@ -837,13 +837,11 @@ impl ApplicationHandler for Runtime {
                 }
             }
         }
-        // Run due timers, repaint what they may have changed, and sleep
-        // until the next one.
+        // Run due timers, deal with what they did, and sleep until the next
+        // one.
         let (ran, next) = crate::ui::timer::run_due(Instant::now());
-        if ran {
-            for w in self.windows.values() {
-                w.os.request_redraw();
-            }
+        if ran && !el.exiting() {
+            self.after_handlers(el);
         }
         self.bring_to_front();
         // Redraws held back until now.
