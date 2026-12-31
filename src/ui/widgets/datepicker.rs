@@ -7,6 +7,7 @@ use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::caret::Blink;
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
 use crate::ui::widget::{Action, Constraints, Input, Key, Widget, WidgetBase};
@@ -172,6 +173,7 @@ struct Inner {
     editable: Cell<bool>,
     /// The text being typed, while editing.
     edit: RefCell<Option<String>>,
+    blink: Blink,
     /// The typed text could not be read.
     invalid: Cell<bool>,
     on_change: RefCell<Option<ChangeFn>>,
@@ -201,6 +203,7 @@ impl DatePicker {
             clearable: Cell::new(false),
             editable: Cell::new(false),
             edit: RefCell::new(None),
+            blink: Blink::default(),
             invalid: Cell::new(false),
             on_change: RefCell::new(None),
             on_range_change: RefCell::new(None),
@@ -736,7 +739,9 @@ impl Widget for DatePicker {
         let at = Point::new(x, rect.y + (rect.h - h) / 2.0);
         canvas.with_clip(text_area, |canvas| {
             canvas.draw_text(&label, at, t.font_size, color);
-            if edit.is_some() && self.has_focus() {
+            if edit.is_none() || !self.has_focus() {
+                self.0.blink.stop();
+            } else if self.0.blink.shows(label.len(), label.len()) {
                 let caret = Rect::new(Point::new(at.x + w + 1.0, at.y), Size::new(1.5, h));
                 canvas.fill_rect(caret, t.text);
             }

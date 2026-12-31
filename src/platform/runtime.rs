@@ -50,6 +50,8 @@ pub(crate) fn run(main: Window, backends: &[Backend]) -> Result<(), Box<dyn Erro
     };
     #[cfg(target_os = "macos")]
     crate::platform::macos::repeat_held_keys();
+    #[cfg(any(windows, all(unix, not(any(target_os = "android", target_os = "macos", target_os = "ios")))))]
+    crate::platform::clipboard::connect(event_loop.owned_display_handle());
     event_loop.set_control_flow(ControlFlow::Wait);
     let proxy = event_loop.create_proxy();
     // Fails only once the loop has ended, when there is nothing to wake.
@@ -73,6 +75,8 @@ pub(crate) fn run(main: Window, backends: &[Backend]) -> Result<(), Box<dyn Erro
         keyboard: Keyboard::default(),
     };
     let result = event_loop.run_app(&mut rt);
+    #[cfg(any(windows, all(unix, not(any(target_os = "android", target_os = "macos", target_os = "ios")))))]
+    crate::platform::clipboard::disconnect();
     wake::connect(None);
     result?;
     // The process outlives the app's window, but winit allows one event
@@ -314,7 +318,8 @@ struct Runtime {
     chosen: Option<Backend>,
     #[cfg(feature = "gpu")]
     gpu: Option<crate::render::gpu::Gpu>,
-    /// Windows whose redraw waits for the next refresh (vsync), and when.
+    /// Windows whose redraw waits for the next refresh (vsync) or for what
+    /// changes next in them (a caret blinks), and when.
     paced: HashMap<WindowId, Instant>,
     /// GPU windows whose last frame changed nothing, so presented nothing
     /// (and didn't wait for the screen), and when. With vsync on, their
@@ -697,6 +702,10 @@ impl Runtime {
         if crate::ui::animation::take_frame_request() {
             win.os.request_redraw();
         }
+        match crate::ui::animation::take_frame_at() {
+            Some(at) => self.paced.insert(id, at),
+            None => self.paced.remove(&id),
+        };
     }
 }
 
@@ -828,16 +837,14 @@ impl ApplicationHandler for Runtime {
                 }
             }
         }
-        // Run due timers, repaint what they may have changed, and sleep
-        // until the next one.
+        // Run due timers, deal with what they did, and sleep until the next
+        // one.
         let (ran, next) = crate::ui::timer::run_due(Instant::now());
-        if ran {
-            for w in self.windows.values() {
-                w.os.request_redraw();
-            }
+        if ran && !el.exiting() {
+            self.after_handlers(el);
         }
         self.bring_to_front();
-        // Redraws held back by vsync whose refresh has come.
+        // Redraws held back until now.
         let now = Instant::now();
         self.paced.retain(|id, due| {
             if *due > now {

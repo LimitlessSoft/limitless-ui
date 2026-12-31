@@ -14,6 +14,7 @@ use crate::render::canvas::Canvas;
 use crate::render::clusters;
 use crate::render::text::Text;
 use crate::ui::animation::FrameClock;
+use crate::ui::caret::Blink;
 use crate::ui::finger;
 use crate::ui::modifiers::{self, Modifiers};
 use crate::ui::theme;
@@ -838,6 +839,7 @@ pub(super) struct InlineEdit {
     caret: Cell<usize>,
     /// The whole text is selected: typing replaces it.
     all: Cell<bool>,
+    blink: Blink,
 }
 
 impl InlineEdit {
@@ -846,6 +848,7 @@ impl InlineEdit {
         *self.text.borrow_mut() = text.to_string();
         self.caret.set(text.len());
         self.all.set(true);
+        self.blink.stop();
     }
 
     pub fn text(&self) -> String {
@@ -933,7 +936,7 @@ impl InlineEdit {
                 canvas.fill_rect(sel, Color { a: 120, ..t.accent });
             }
             canvas.draw_text(&text, Point::new(inner.x - shift, y), size, t.text);
-            if !self.all.get() {
+            if !self.all.get() && self.blink.shows(self.caret.get(), text.len()) {
                 canvas.fill_rect(rect(inner.x - shift + caret_x, y, 1.5, line_h), t.text);
             }
         });

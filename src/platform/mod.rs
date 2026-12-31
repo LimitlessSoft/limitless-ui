@@ -1,6 +1,8 @@
 #[cfg(target_os = "android")]
 pub mod android;
 pub mod backend;
+#[cfg(any(windows, all(unix, not(any(target_os = "android", target_os = "macos", target_os = "ios")))))]
+pub(crate) mod clipboard;
 #[cfg(target_os = "macos")]
 pub(crate) mod macos;
 pub mod offscreen;
