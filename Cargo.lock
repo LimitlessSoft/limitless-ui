@@ -980,6 +980,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "limitless-dsl"
+version = "0.6.0"
+dependencies = [
+ "limitless-ui",
+ "png",
+]
+
+[[package]]
 name = "limitless-theme-light"
 version = "0.6.0"
 dependencies = [

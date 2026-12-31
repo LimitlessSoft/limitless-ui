@@ -1,0 +1,32 @@
+// Change this file while `cargo run -p limitless-dsl --example login` runs,
+// and save it.
+
+// A text box with its name above it. In `Field #mail`, the box is `mail.box`.
+component Field label hint="" secret=false {
+    Stack vertical spacing=4 {
+        Label $label muted=true
+        TextBox #box placeholder=$hint password=$secret width=300 on_submit=sign_in
+        $children
+    }
+}
+
+Center {
+    Card title="Welcome back" description="Sign in to go on." {
+        Field "Email" #mail hint="you@example.com"
+        Field "Password" #password secret=true {
+            Label link "Forgot it?" on_click=forgot
+        }
+        Stack horizontal {
+            CheckBox "Remember me" #remember checked=true {
+                Tooltip "Stay signed in on this computer." placement=Bottom
+            }
+        }
+        Alert "Something is missing." #problem kind=Error visible=false
+        Button "Sign in" #go variant=Primary with_icon=Check on_click=sign_in
+    }
+}
+
+// Shown by Rust: `ui.get::<Dialog>("reset")`.
+Dialog confirm #reset "Reset your password?" "We will send you a link." on_result=reset
+
+Toast #welcome "You are signed in." kind=Success
