@@ -16,7 +16,8 @@ closures. There is no markup to compile, no state framework and no message loop 
 7. Widgets live on the UI thread; they are not `Send`. Work on other threads reports back through `on_wake`.
 8. There is nothing to call after a change: what handlers and timers change is drawn by itself.
 9. Sizes are logical pixels as `f32`: `.spacing(8.0)`, not `.spacing(8)`.
-10. Leave spacing, colors and fonts to the theme unless the design asks for something else.
+10. Give what has only an icon a name, and fields too: `Button::from_icon(Icon::Close).accessible_name("Close")`. Screen readers say it.
+11. Leave spacing, colors and fonts to the theme unless the design asks for something else.
 
 ## An app
 

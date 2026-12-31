@@ -104,7 +104,8 @@ call       = name "(" { value [ "," ] } ")"
   `Chart { Series line "Sales" [1, 3, None, 4] }`, `ScatterChart { ScatterSeries "a" [[1, 2]] }`,
   `AvatarGroup { Avatar "Ada" }`, `MenuBar { Menu menu="File" { .. } }`, `SplitButton "Save" { Menu { .. } }`.
 
-Every widget also takes `visible`, `tooltip="Text"`, `badge=3` (or a text) and `context_menu`. For more
+Every widget also takes `visible`, `tooltip="Text"`, `badge=3` (or a text), `context_menu`, and for screen readers `accessible_name` and
+`accessible_description`. For more
 than a text, put a `Tooltip` in it: `Button "Go" { Tooltip "Now" placement=Bottom }`.
 
 ### The top of the file

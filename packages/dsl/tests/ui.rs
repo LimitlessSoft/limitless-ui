@@ -219,6 +219,25 @@ fn menus_tooltips_and_overlays_work() {
     assert!(closed.get());
 }
 
+#[test]
+fn screen_readers_get_the_names() {
+    use_test_font();
+    let ui = Ui::parse(
+        "Stack vertical {
+            Button with_icon=Trash accessible_name=\"Delete\" accessible_description=\"Can't be undone\"
+            Slider 0 100 accessible_name=\"Volume\"
+        }",
+    )
+    .unwrap();
+    let window = Window::new("Test");
+    window.add(&ui.root());
+    let tree = AccessTree::of(&window, &Text::load_default().unwrap(), Size::new(300.0, 200.0));
+    let button = tree.find("Delete").expect("the button");
+    assert_eq!(button.node.role, AccessRole::Button);
+    assert_eq!(button.node.description.as_deref(), Some("Can't be undone"));
+    assert_eq!(tree.find("Volume").expect("the slider").node.role, AccessRole::Slider);
+}
+
 /// Set the time of `path` to one that no earlier write had.
 fn write(path: &std::path::Path, source: &str) {
     thread_local!(static WRITES: Cell<u64> = const { Cell::new(0) });

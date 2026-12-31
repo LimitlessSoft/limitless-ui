@@ -40,6 +40,15 @@ pub(crate) fn add_all(r: &mut Registry) {
             }
         },
     );
+    r.common(
+        "accessible_name",
+        "its text, else its tooltip",
+        "What screen readers call it. For what has only an icon, and for fields.",
+        |w, v: String| w.set_accessible_name(&v),
+    );
+    r.common("accessible_description", "", "What screen readers say after the name.", |w, v: String| {
+        w.set_accessible_description(&v)
+    });
     r.common("badge", "", "A small badge at its corner: a number (hidden at 0) or a text.", |w, v: Badge| v.attach(w));
     r.common("context_menu", "", "The menu that opens on a right-click.", |w, v: Menu| v.attach(w));
 }
