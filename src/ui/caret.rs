@@ -48,7 +48,7 @@ impl Blink {
         }
         let phase = (passed.as_millis() / PHASE.as_millis()) as u32;
         animation::request_frame_at(since + PHASE * (phase + 1));
-        phase % 2 == 0
+        phase.is_multiple_of(2)
     }
 
     /// The field has no caret now; it starts out showing the next time.
