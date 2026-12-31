@@ -44,6 +44,9 @@ mod ui;
 mod value;
 mod widgets;
 
+/// The whole format, as documented in the package's README (Markdown).
+pub const FORMAT: &str = include_str!("../README.md");
+
 pub use build::Scope;
 pub use error::{Error, Fault, Problem, Span};
 pub use event::{Arg, Event, Handler};

@@ -516,6 +516,75 @@ impl FromValue for Sizing {
     }
 }
 
+/// The color that may stand after the `n` numbers in `Name(1, 2, #FF8800)`,
+/// and the numbers.
+fn numbers_and_color(
+    value: &Value,
+    name: &str,
+    values: &[Value],
+    n: usize,
+    scope: &mut Scope,
+) -> Result<(Vec<f32>, Option<Color>), Fault> {
+    let (numbers, color) = match values.split_last() {
+        Some((last, rest)) if values.len() == n + 1 => (rest, Some(Color::from_value(last, scope)?)),
+        _ => (value.arguments(name, values, n)?, None),
+    };
+    Ok((numbers.iter().map(|v| f32::from_value(v, scope)).collect::<Result<_, _>>()?, color))
+}
+
+/// `true`, a width, or a line with more to it. `Sides` has the widths of the
+/// left, top, right and bottom.
+impl FromValue for Border {
+    fn ty() -> Type {
+        let values =
+            &["Solid(number, color)", "Dashed(number, color)", "Sides(number, number, number, number, color)"];
+        Type::OneOf(vec![Type::Bool, Type::Number, Type::Enum { name: "Border", values }])
+    }
+
+    fn from_value(value: &Value, scope: &mut Scope) -> Result<Self, Fault> {
+        let (border, color) = match &value.kind {
+            ValueKind::Bool(on) => return Ok(Border::from(*on)),
+            ValueKind::Number(_) => return f32::from_value(value, scope).map(Border::all),
+            ValueKind::Call(n, values) if n == "Solid" || n == "Dashed" => {
+                let (width, color) = numbers_and_color(value, n, values, 1, scope)?;
+                let border = Border::all(width[0]);
+                (if n == "Dashed" { border.dashed() } else { border }, color)
+            }
+            ValueKind::Call(n, values) if n == "Sides" => {
+                let (w, color) = numbers_and_color(value, n, values, 4, scope)?;
+                (Border::NONE.left(w[0]).top(w[1]).right(w[2]).bottom(w[3]), color)
+            }
+            _ => return Err(value.wrong::<Self>()),
+        };
+        Ok(Border { color, ..border })
+    }
+}
+
+/// One of the theme's two, or `Custom` with how far it is to the right and
+/// down, its blur and its color.
+impl FromValue for BoxShadow {
+    fn ty() -> Type {
+        let values = &["None", "Raised", "Floating", "Custom(number, number, number, color)"];
+        Type::OneOf(vec![Type::Bool, Type::Enum { name: "BoxShadow", values }])
+    }
+
+    fn from_value(value: &Value, scope: &mut Scope) -> Result<Self, Fault> {
+        match &value.kind {
+            ValueKind::Bool(on) => Ok(BoxShadow::from(*on)),
+            ValueKind::Name(n) if n == "None" => Ok(BoxShadow::None),
+            ValueKind::Name(n) if n == "Raised" => Ok(BoxShadow::Raised),
+            ValueKind::Name(n) if n == "Floating" => Ok(BoxShadow::Floating),
+            ValueKind::Call(n, values) if n == "Custom" => {
+                let v = value.arguments(n, values, 4)?;
+                let mut number = |i: usize| f32::from_value(&v[i], scope);
+                let (x, y, blur) = (number(0)?, number(1)?, number(2)?);
+                Ok(Shadow::new(y, blur, Color::from_value(&v[3], scope)?).offset(x, y).into())
+            }
+            _ => Err(value.wrong::<Self>()),
+        }
+    }
+}
+
 impl FromValue for GridTrack {
     fn ty() -> Type {
         Type::Enum { name: "GridTrack", values: &["Auto", "Fixed(number)", "Weight(number)"] }

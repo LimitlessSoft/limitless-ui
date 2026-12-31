@@ -89,6 +89,11 @@ fn calls(value: &str) -> Vec<String> {
         "number" | "whole number" => ["1", "0", "7", "1000000"].iter().map(|n| format!("{name}({n})")).collect(),
         "Weekday" => vec![format!("{name}(Sunday)")],
         "text, whole number" => vec![format!("{name}(\"$\", 2)")],
+        "number, color" => vec![format!("{name}(2)"), format!("{name}(0, #FF0000)")],
+        "number, number, number, color" => vec![format!("{name}(1, 2, 8, #00000080)")],
+        "number, number, number, number, color" => {
+            vec![format!("{name}(4, 1, 0, 1)"), format!("{name}(0, 0, 0, 3, #FF0000)")]
+        }
         "color" => vec![format!("{name}(#FF0000)")],
         "color, color" => vec![format!("{name}(#FF0000, #00FF00)")],
         "text, text" | "text, .." => vec![format!("{name}(\"a\", \"b\")")],

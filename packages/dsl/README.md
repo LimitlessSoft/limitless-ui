@@ -73,6 +73,8 @@ call       = name "(" { value [ "," ] } ")"
 | color | `#FF8800`, or with opacity `#FF880080` |
 | enum | the name alone: `variant=Primary`, `dock=Left`, `with_icon=Search` |
 | enum with values | `Fixed(240)`, `currency("$", 2)`, `last_days(7)`, `Between(1, 5)` |
+| border | `true`, a width, `Solid(2)`, `Dashed(2)` or `Sides(left, top, right, bottom)`; a color can follow the numbers: `Dashed(2, #FF8800)` |
+| shadow | `true` or `Raised`, `Floating`, or `Custom(right, down, blur, color)` |
 | size (`Sizing`) | `Fit`, `Fill`, or a number |
 | list | `[1, 2, 3]`; the commas can be left out |
 | nothing | `None`, where Rust takes an `Option` |
