@@ -27,12 +27,12 @@ pub(super) fn add(r: &mut Registry) {
         .named("load_or_placeholder", "A picture from a file, or a gray box if it can't be read.", "file", |(file,): (FilePath,)| Image::load_or_placeholder(file.0))
         .named("placeholder", "A gray box with a picture icon.", "", |()| Image::placeholder())
         .prop("fit", "Contain", "How the picture fills the widget.", Image::fit)
-        .prop("align", "[Center, Center]", "Where the picture sits when it does not exactly fill the widget, or which part shows when cropped.", |w, (horizontal, vertical): (Align, Align)| w.align(horizontal, vertical))
+        .prop("align", "[Center, Center]", "Where the picture sits when it does not exactly fill the widget, or which part shows when cropped. Written `[horizontal, vertical]`.", |w, (horizontal, vertical): (Align, Align)| w.align(horizontal, vertical))
         .prop("width", "Fit", "Widget width.", Image::width)
         .prop("height", "Fit", "Widget height.", Image::height)
         .prop("radius", "0", "Round the corners of what is drawn by `radius` pixels.", Image::radius)
         .flag("circle", "Round fully: a circle when the widget is square, a pill otherwise.", Image::circle)
-        .prop("border", "none", "A `width`-pixel ring of `color` drawn inside the edge of the visible picture, following its rounded corners.", |w, (width, color): (f32, Color)| w.border(width, color))
+        .prop("border", "none", "A `width`-pixel ring of `color` drawn inside the edge of the visible picture, following its rounded corners. Written `[width, color]`.", |w, (width, color): (f32, Color)| w.border(width, color))
         .prop("opacity", "1", "Overall transparency, 0 (invisible) to 1.", Image::opacity)
         .prop("smooth", "true", "Bilinear filtering when scaled; false keeps hard pixel edges, for pixel art.", Image::smooth)
         .prop("grayscale", "false", "Show the picture in shades of gray.", Image::grayscale)
@@ -45,7 +45,7 @@ pub(super) fn add(r: &mut Registry) {
         .prop("shape", "Circle", "Round or square.", Avatar::shape)
         .prop("status", "None", "Whether the person is there, as a dot at the corner.", Avatar::status)
         .prop("color", "from the name", "Background color behind the initials, instead of one from the name.", Avatar::color)
-        .prop("ring", "", "A `width`-pixel ring around the avatar; `None` color uses the window background, which makes overlapping avatars stand apart.", |w, (width, color): (f32, Option<Color>)| w.ring(width, color))
+        .prop("ring", "", "A `width`-pixel ring around the avatar; the color `None` uses the window background, which makes overlapping avatars stand apart. Written `[width, color]`.", |w, (width, color): (f32, Option<Color>)| w.ring(width, color))
         .on("on_click", "What to do when it is clicked.", |w, h| w.on_click(move |w| h.run(w, [])));
     r.widget::<AvatarGroup>("AvatarGroup", "Avatars in a row, overlapping, with a \"+N\" bubble for those past `max`.")
         .new("", |()| AvatarGroup::new())
@@ -97,14 +97,14 @@ pub(super) fn add(r: &mut Registry) {
         .prop("animated", "true", "Shimmer or stay still.", Skeleton::animated);
     r.widget::<EmptyState>("EmptyState", "What to show where a list, table or search has nothing yet: an icon, a title, a short explanation and buttons to get started, centered.")
         .new("title", |(title,): (String,)| EmptyState::new(title))
-        .repeat("action", "Add a button: its text and its handler. The first is filled, the others outlined.", |w, (label, h): (String, Handler)| w.action(label, move |w| h.run(w, [])))
+        .repeat("action", "Add a button: its text and its handler. The first is filled, the others outlined. Written `[text, handler]`.", |w, (label, h): (String, Handler)| w.action(label, move |w| h.run(w, [])))
         .prop("description", "", "Dim text under the title; wraps.", |w, v: String| w.description(v))
         .prop("icon", "Layers", "The icon above the title.", EmptyState::icon)
         .flag("no_icon", "No icon.", EmptyState::no_icon)
         .prop("bordered", "false", "A dashed outline around it.", EmptyState::bordered);
     r.widget::<Alert>("Alert", "A banner inside the layout that tells the user something: an icon, an optional title, and a message that wraps to the width it is given.")
         .new("message", |(message,): (String,)| Alert::new(message))
-        .repeat("action", "Add a button under the message: its text and its handler.", |w, (label, h): (String, Handler)| w.action(label, move |w| h.run(w, [])))
+        .repeat("action", "Add a button under the message: its text and its handler. Written `[text, handler]`.", |w, (label, h): (String, Handler)| w.action(label, move |w| h.run(w, [])))
         .prop("kind", "Info", "Info, success, warning or error.", Alert::kind)
         .prop("title", "", "A line above the message.", |w, v: String| w.title(v))
         .prop("icon", "", "An icon of your own instead of the kind's.", Alert::icon)
@@ -124,7 +124,7 @@ pub(super) fn add(r: &mut Registry) {
         .on("on_navigate", "What to do when an item is clicked. Passes: its index.", |w, h| w.on_navigate(move |w, a| h.run(w, [a.into()])));
     r.widget::<CodeBlock>("CodeBlock", "Read-only, syntax-colored code: optional line numbers, a header with a title, a copy button, and highlighted lines.")
         .new("code", |(code,): (String,)| CodeBlock::new(code))
-        .prop("syntax", "", "Color the code as `syntax` .", CodeBlock::syntax)
+        .prop("syntax", "", "Color the code as this language.", CodeBlock::syntax)
         .prop("title", "", "A header line above the code, e.g. a file name.", |w, v: String| w.title(v))
         .prop("line_numbers", "true", "Show line numbers.", CodeBlock::line_numbers)
         .prop("first_line", "1", "Number of the first line, for an excerpt of a file.", CodeBlock::first_line)
@@ -164,7 +164,7 @@ pub(super) fn add(r: &mut Registry) {
         .prop("buffer", "0", "Show `value` of the way as a lighter fill ahead of the bar, e.g. how much of a video has loaded.", ProgressBar::buffer)
         .prop("label", "None", "Write the value next to or on the bar.", ProgressBar::label)
         .rust_only("format", "takes a function")
-        .on("on_complete", "What to do when `set_value` brings it to 100%.", |w, h| w.on_complete(move |w| h.run(w, [])));
+        .on("on_complete", "What to do when Rust brings it to 100%.", |w, h| w.on_complete(move |w| h.run(w, [])));
     r.widget::<ProgressRing>("ProgressRing", "Shows how far along something is as a ring that fills clockwise from the top: a circular `ProgressBar`.")
         .new("", |()| ProgressRing::new())
         .late("value", "0", "Start at `value` (0..=1) without animating.", ProgressRing::value)

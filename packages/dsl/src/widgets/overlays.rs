@@ -30,7 +30,7 @@ pub(super) fn add(r: &mut Registry) {
         .prop("enabled", "true", "A disabled item is greyed out and cannot be picked.", MenuItem::enabled)
         .prop("danger", "false", "Show it in red, for things like \"Delete\".", MenuItem::danger)
         .prop("checked", "a plain item", "Make it a check item, on or off.", MenuItem::checked)
-        .prop("radio", "", "Make it one of a group of radio items (all with the same `group` in the same menu): picking it turns it on and the others off.", |w, (group, on): (String, bool)| w.radio(group, on));
+        .prop("radio", "", "Make it one of a group of radio items (all with the same `group` in the same menu): picking it turns it on and the others off. Written `[group, on]`.", |w, (group, on): (String, bool)| w.radio(group, on));
     r.overlay::<Dialog>("Dialog", "A modal dialog: a box with a title, your content and a row of buttons, over a dimmed window.")
         .new("title", |(title,): (String,)| Dialog::new(title))
         .named("info", "With an info icon and a text.", "title text", |(title, text): (String, String)| Dialog::info(title, text))
@@ -74,7 +74,7 @@ pub(super) fn add(r: &mut Registry) {
         .prop("title", "", "A heading above the content.", |w, v: String| w.title(v));
     r.overlay::<Toast>("Toast", "A short notification in a corner (bottom-right by default) or at the top/bottom center of the window.")
         .new("text", |(text,): (String,)| Toast::new(text))
-        .prop("action", "", "A button at its right edge: its text and its handler.", |w, (label, h): (String, Handler)| w.action(label, move || h.run_alone([])))
+        .prop("action", "", "A button at its right edge: its text and its handler. Written `[text, handler]`.", |w, (label, h): (String, Handler)| w.action(label, move || h.run_alone([])))
         .prop("on_dismiss", "", "What to do once it has gone.", |w, h: Handler| w.on_dismiss(move || h.run_alone([])))
         .prop("kind", "Info", "Info, success, warning, error or loading.", Toast::kind)
         .prop("duration", "4", "How long it stays before fading out.", Toast::duration)

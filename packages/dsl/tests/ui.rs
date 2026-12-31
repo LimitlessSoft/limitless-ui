@@ -431,6 +431,15 @@ fn draws_a_picture() {
     assert!(error(ui.render_png(20, 20, None)).contains("in a window already"));
 }
 
+#[test]
+fn the_examples_in_the_readme_work() {
+    let readme = std::fs::read_to_string(common::repository().join("packages/dsl/README.md")).unwrap();
+    let blocks = readme.split("```text\n").skip(1).map(|b| b.split("```").next().unwrap());
+    let files: Vec<_> = blocks.filter(|b| b.starts_with("//") || b.starts_with("component ")).collect();
+    assert_eq!(files.len(), 2);
+    files.iter().for_each(|file| drop(Ui::parse(file).unwrap()));
+}
+
 /// Files with something missing, doubled or swapped: an error or a picture,
 /// but no panic.
 #[test]

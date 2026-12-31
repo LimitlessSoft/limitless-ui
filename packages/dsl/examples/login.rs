@@ -32,7 +32,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     ui.watch();
 
-    let window = Window::new("Sign in").size(520, 520);
+    let window = Window::new("Sign in").size(520.0, 520.0);
     window.add(&ui.root());
     run(window, &[])
 }

@@ -247,6 +247,33 @@ run(window, &[Backend::Vulkan, Backend::Gl, Backend::Cpu]) // main window; closi
 `show(window)` opens more windows, `window.close()` closes one.
 Each window goes in its own file as a function returning `Window`.
 
+### Interfaces in a file
+
+`packages/dsl` (`limitless-dsl`) describes an interface in a text file that is loaded while the app runs, and again whenever it
+changes. Same widgets, properties and names as in Rust:
+
+```text
+Stack vertical spacing=8 padding=24 {
+    TextBox #name placeholder="Your name"
+    Button "Sign in" variant=Primary on_click=sign_in
+}
+```
+
+```rust
+let ui = Ui::load("ui/login.lui")?;
+ui.on("sign_in", |ui| {
+    println!("Hello {}", ui.get::<TextBox>("name")?.text()); // the real widget
+    Ok(())
+});
+ui.watch(); // hot reload, for development
+window.add(&ui.root());
+```
+
+It also draws a file to a PNG without a window, and lists every widget and property as data (`schema()`), for tools. The format is in
+[its README](packages/dsl/README.md); `cargo run -p limitless-dsl --example login` shows it.
+
+### Your own containers
+
 To make your own container: embed a `Children`, implement `Container::children()`,
 and return `Some(self)` from `Widget::as_container()`.
 
@@ -325,7 +352,7 @@ git push origin v0.1.0
 
 ### crates.io
 
-The library, the themes and the device preview are published by hand, from the tagged commit:
+The library, the themes, the device preview and the DSL are published by hand, from the tagged commit:
 
 ```sh
 cargo publish --workspace --dry-run   # packages and builds all of them, uploads nothing
@@ -367,7 +394,7 @@ makes a worktree off `origin/develop` next to this checkout.
 - [ ] iOS
 - [ ] Shaping (HarfBuzz/rustybuzz) for complex scripts
 - [ ] Accessibility tree (AccessKit)
-- [ ] The DSL
+- [x] The DSL: interfaces in a text file, with hot reload (see Interfaces in a file)
 - [ ] After first release: an MCP server and AI-facing docs (e.g. `llms.txt`), so people can use AI tools to build with the library
 
 ## License

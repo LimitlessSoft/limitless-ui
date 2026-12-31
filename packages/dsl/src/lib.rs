@@ -52,3 +52,8 @@ pub use registry::{ChildRule, Def, Object, Params, Registry, Role};
 pub use schema::{schema, ArgInfo, ConstructorInfo, PropertyInfo, Schema, WidgetInfo};
 pub use ui::{Outcome, Root, Ui};
 pub use value::{FromValue, Type, Value, ValueKind};
+
+/// The examples in the README.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct Readme;
