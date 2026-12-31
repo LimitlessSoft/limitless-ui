@@ -71,10 +71,7 @@ impl Value {
             ValueKind::Text(t) if matches!(ty, Type::Color) => Some(format!("colors have no quotes: `#{}`", hex(t))),
             _ => None,
         };
-        let known = match ty.enum_values() {
-            Some(values) => Some(format!("one of: {}", values.join(", "))),
-            None => None,
-        };
+        let known = ty.enum_values().map(|values| format!("one of: {}", values.join(", ")));
         Fault::new(self.span, format!("expected {ty}, found {}", self.show())).maybe_help(known).maybe_help(help)
     }
 
@@ -346,6 +343,24 @@ impl FromValue for Few {
 
     fn from_value(value: &Value, _: &mut Scope) -> Result<Self, Fault> {
         value.whole::<Self>(100).map(Few)
+    }
+}
+
+/// The size of something drawn in one piece, such as a letter: a larger one
+/// than `MOST` may not fit in memory.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct UpTo<const MOST: u32>(pub f32);
+
+impl<const MOST: u32> FromValue for UpTo<MOST> {
+    fn ty() -> Type {
+        Type::Number
+    }
+
+    fn from_value(value: &Value, scope: &mut Scope) -> Result<Self, Fault> {
+        match f32::from_value(value, scope)? {
+            n if n > MOST as f32 => Err(Fault::new(value.span, format!("{n} is too large (at most {MOST})"))),
+            n => Ok(UpTo(n)),
+        }
     }
 }
 

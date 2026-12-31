@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime};
 
 use limitless_ui::prelude::*;
 
-use crate::build::{build, Built, Scope};
+use crate::build::{build, Built, Entry, Scope};
 use crate::error::{did_you_mean, Error, Fault, Problem};
 use crate::event::Event;
 use crate::parse::{parse, Node};
@@ -330,6 +330,7 @@ impl Ui {
     /// does with the file.
     pub fn replace_source(&self, source: &str) -> Result<(), Error> {
         let built = self.build(source)?;
+        let focused = self.focused();
         let old = self.mount(built, source);
         let setup: Vec<OnLoad> = self.0.on_load.borrow().clone();
         for f in setup {
@@ -340,7 +341,19 @@ impl Ui {
         self.0.quiet.set(true);
         self.keep_state(&old);
         self.0.quiet.set(false);
+        let built = self.0.built.borrow();
+        if let Some(widget) = focused.and_then(|id| built.entries.get(&id)?.object.widget.clone()) {
+            drop(built);
+            widget.focus();
+        }
         Ok(())
+    }
+
+    /// The id of the widget with the keyboard focus.
+    fn focused(&self) -> Option<String> {
+        let built = self.0.built.borrow();
+        let has_focus = |entry: &Entry| entry.object.widget.as_ref().is_some_and(|w| w.has_focus());
+        built.entries.iter().find(|(_, entry)| has_focus(entry)).map(|(id, _)| id.clone())
     }
 
     /// Give the widgets what the user did in those they replace.
@@ -365,10 +378,6 @@ impl Ui {
             if let Some(keep) = &def.keep {
                 keep(&*before.object.any, &*entry.object.any);
             }
-        }
-        let focused = old.entries.iter().find(|(_, e)| e.object.widget.as_ref().is_some_and(|w| w.has_focus()));
-        if let Some(widget) = focused.and_then(|(id, _)| built.entries.get(id)?.object.widget.clone()) {
-            widget.focus();
         }
     }
 

@@ -66,7 +66,7 @@ pub(crate) fn build(file: &File, registry: &Registry, scope: Scope) -> Result<Bu
     };
     nodes.sort_by_key(order);
 
-    let (mut root, mut first) = (None, None);
+    let (mut root, mut overlays) = (None, Vec::new());
     let mut has_root = false;
     if nodes.is_empty() {
         builder.faults.push(Fault::new(Span::default(), "there is no widget in this file"));
@@ -79,13 +79,15 @@ pub(crate) fn build(file: &File, registry: &Registry, scope: Scope) -> Result<Bu
                     .help("put several in a Stack or another container"),
             );
         }
+        let start = node.name.span.start;
         let object = builder.node(node, None).map(|(object, _)| object);
         if overlay {
-            first = first.or(object);
+            overlays.push((start, object));
         } else {
             root = object;
         }
     }
+    let first = overlays.into_iter().min_by_key(|(start, _)| *start).and_then(|(_, object)| object);
     match builder.faults.is_empty() {
         true => Ok(Built { root, first, entries: builder.entries, handlers: builder.scope.handlers }),
         false => Err(builder.faults),
@@ -442,10 +444,13 @@ impl Builder<'_> {
 fn usage(def: &WidgetDef, constructor: &Constructor) -> String {
     let mut words = vec![def.name.to_string()];
     words.extend((!constructor.name.is_empty()).then(|| constructor.name.to_string()));
-    words.extend(constructor.args.iter().map(|(name, ty, _)| match ty {
-        Type::Text => format!("\"{name}\""),
-        Type::List(_) => format!("[{name}]"),
-        _ => format!("<{name}>"),
+    words.extend(constructor.args.iter().map(|(name, ty, _)| {
+        let ty = if let Type::Optional(ty) = ty { ty } else { ty };
+        match ty {
+            Type::Text | Type::File => format!("\"{name}\""),
+            Type::List(_) => format!("[{name}]"),
+            _ => format!("<{name}>"),
+        }
     }));
     format!("write `{}`", words.join(" "))
 }

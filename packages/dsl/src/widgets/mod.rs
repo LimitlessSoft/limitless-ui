@@ -17,7 +17,7 @@ use crate::build::Scope;
 use crate::error::Fault;
 use crate::event::{Arg, Handler};
 use crate::registry::{Object, Registry, REQUIRED};
-use crate::value::{Cell, Few, FromValue, Type, Value, ValueKind};
+use crate::value::{Cell, Few, FromValue, Type, UpTo, Value, ValueKind};
 
 pub(crate) fn add_all(r: &mut Registry) {
     layout::add(r);
@@ -163,5 +163,25 @@ fn keep_picked(old: &ComboBox, new: &ComboBox) {
     match old.selected_indices() {
         several if several.len() > 1 => new.set_selected_indices(several),
         _ => new.set_selected(old.selected_index()),
+    }
+}
+
+/// Which nodes are open, checked and selected, for those that are still
+/// there under the same parents.
+fn keep_nodes(old: &TreeView, old_ids: Vec<TreeId>, new: &TreeView, new_ids: Vec<TreeId>) {
+    for id in new_ids {
+        let text = new.text(id);
+        let Some(&before) = old_ids.iter().find(|&&b| old.text(b) == text) else { continue };
+        let children = new.children(id);
+        if children.is_empty() {
+            new.set_checked(id, old.is_checked(before));
+        } else {
+            // One without children may be `lazy`: opening it would load them.
+            new.set_expanded(id, old.is_expanded(before));
+            keep_nodes(old, old.children(before), new, children);
+        }
+        if old.selected() == Some(before) && new.visible_ids().contains(&id) {
+            new.select(id);
+        }
     }
 }

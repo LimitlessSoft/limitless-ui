@@ -16,8 +16,9 @@ const MOST: u32 = 8192;
 /// theme if `theme` is `None`.
 ///
 /// Nothing is opened, so it also works on a server. Drawn by the CPU, so with
-/// the same font the picture is the same on every machine. If the file has no
-/// widget at the top but a `Dialog`, `Drawer`, `Menu` or `Toast`, it shows the
+/// the same font the picture is the same on every machine (but for a moving
+/// `Loader`). If the file has no
+/// widget at the top but a `Dialog`, `Drawer`, `Menu`, `Popover` or `Toast`, it shows the
 /// first of those.
 pub fn render_png(source: &str, width: u32, height: u32, theme: Option<Theme>) -> Result<Vec<u8>, Error> {
     let ui = Ui::parse(source)?;
@@ -56,14 +57,15 @@ impl Ui {
         let window = Window::new("Picture").decorations(Decorations::System);
         let root = self.root();
         window.add(&root);
-        if !self.has_root() {
-            self.show_overlay(&window);
-        }
         let mut screen = Offscreen::new(text);
         let mut now = Instant::now();
         let mut pixels = Vec::new();
         // Time for what comes up slowly, such as dialogs and charts.
-        for _ in 0..3 {
+        for i in 0..4 {
+            // Over a window that has its place, for what opens beside a widget.
+            if i == 1 && !self.has_root() {
+                self.show_overlay(&window);
+            }
             screen.advance(now);
             pixels = screen.render(Backend::Cpu, &window, width, height, 1.0, now)?;
             now += Duration::from_millis(500);
@@ -80,6 +82,8 @@ impl Ui {
             drawer.show(window);
         } else if let Some(menu) = overlay.get::<Menu>() {
             menu.open_at(window, Point::new(16.0, 16.0));
+        } else if let Some(popover) = overlay.get::<Popover>() {
+            popover.open(&self.root());
         } else if let Some(toast) = overlay.get::<Toast>() {
             toast.show(window);
         }

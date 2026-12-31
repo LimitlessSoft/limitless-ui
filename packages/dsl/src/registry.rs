@@ -61,6 +61,7 @@ type Set = Rc<dyn Fn(&mut Box<dyn Any>, &Value, &mut Scope) -> Result<(), Fault>
 type SetChild = Rc<dyn Fn(&dyn Any, &Object, &Value, &mut Scope) -> Result<(), Fault>>;
 type SetCommon = Rc<dyn Fn(&dyn Widget, &Value, &mut Scope) -> Result<(), Fault>>;
 type Add = Rc<dyn Fn(&mut Box<dyn Any>, &Object)>;
+type ToWidget = fn(&dyn Any) -> Rc<dyn Widget>;
 type Keep = Rc<dyn Fn(&dyn Any, &dyn Any)>;
 
 #[derive(Clone)]
@@ -109,7 +110,7 @@ pub(crate) struct WidgetDef {
     pub rust_only: Vec<(&'static str, &'static str)>,
     /// Like `PropertyDef::keep`, for what no property says.
     pub keep: Option<Keep>,
-    pub to_widget: Option<fn(&dyn Any) -> Rc<dyn Widget>>,
+    pub to_widget: Option<ToWidget>,
 }
 
 /// The widgets and properties a file can use. `Registry::new` has all of
@@ -200,7 +201,7 @@ impl Registry {
         name: &'static str,
         doc: &'static str,
         role: Role,
-        to_widget: Option<fn(&dyn Any) -> Rc<dyn Widget>>,
+        to_widget: Option<ToWidget>,
     ) -> Def<'_, T> {
         debug_assert!(name.starts_with(char::is_uppercase), "`{name}` must start with a capital");
         let def = WidgetDef {
