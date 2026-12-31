@@ -1,10 +1,12 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use super::chart_kit;
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::AccessNode;
 use crate::ui::theme;
 use crate::ui::widget::{Action, Constraints, Input, Sizing, Widget, WidgetBase};
 
@@ -294,6 +296,17 @@ impl Heatmap {
 impl Widget for Heatmap {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        let format = self.0.format.borrow();
+        let mut lines = Vec::new();
+        for (i, row) in self.0.values.borrow().iter().enumerate() {
+            let name = self.row_name(i);
+            let name = if name.is_empty() { format!("Row {}", i + 1) } else { name };
+            lines.push(chart_kit::access_values(&name, row, &|v| format(v)));
+        }
+        Some(chart_kit::access_chart("Heatmap", lines))
     }
 
     fn layout(&self, _text: &Text, origin: Point, constraints: Constraints) -> Size {

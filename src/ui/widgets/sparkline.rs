@@ -1,10 +1,12 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use super::chart_kit;
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::AccessNode;
 use crate::ui::theme;
 use crate::ui::widget::{Constraints, Input, Sizing, Widget, WidgetBase};
 
@@ -211,6 +213,11 @@ impl Sparkline {
 impl Widget for Sparkline {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        let line = chart_kit::access_values("Trend", &self.0.values.borrow(), &chart_kit::plain);
+        Some(chart_kit::access_chart("Sparkline", vec![line]))
     }
 
     fn layout(&self, _text: &Text, origin: Point, constraints: Constraints) -> Size {

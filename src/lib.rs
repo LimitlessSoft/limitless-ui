@@ -33,6 +33,10 @@ pub mod prelude {
     pub use crate::render::frame::Frame;
     pub use crate::render::stroke::{Dash, LineCap, LineJoin, Shadow, Stroke};
     pub use crate::render::text::Text;
+    pub use crate::ui::access::{
+        AccessAction, AccessChild, AccessItem, AccessLive, AccessNode, AccessRange, AccessRole, AccessScroll,
+        AccessText, AccessTree,
+    };
     pub use crate::ui::animation::{frames_drawn, request_frame};
     pub use crate::ui::caret::set_caret_blink;
     pub use crate::ui::chrome::{Decorations, TitleBar};

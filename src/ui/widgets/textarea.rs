@@ -4,6 +4,7 @@ use std::rc::Rc;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::{AccessAction, AccessNode, AccessRole};
 use crate::ui::syntax::Syntax;
 use crate::ui::widget::{self, Action, Constraints, Cursor, DragFn, Input, Key, TextInput, Widget, WidgetBase};
 use crate::ui::widgets::editor::Editor;
@@ -339,6 +340,18 @@ impl TextArea {
 impl Widget for TextArea {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        Some(self.0.access_node(AccessRole::TextArea))
+    }
+
+    fn access_action(&self, _part: Option<u64>, action: &AccessAction) -> bool {
+        if *action == AccessAction::Click {
+            self.focus();
+            return true;
+        }
+        self.0.access_action(action)
     }
 
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {

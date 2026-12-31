@@ -480,6 +480,384 @@ added here, or named with the reason why not.
 
 Everything in `limitless_ui::prelude`.
 
+## AccessAction
+
+Something a screen reader (or the tool in use instead of a mouse and
+keyboard) wants done.
+
+```rust
+pub enum AccessAction {
+    Click,
+    Focus,
+    Blur,
+    Expand,
+    Collapse,
+    /// One step up.
+    Increment,
+    /// One step down.
+    Decrement,
+    SetNumber(f64),
+    /// Replace the whole text or value.
+    SetText(String),
+    /// Type this over the selected text.
+    InsertText(String),
+    /// Select from `anchor` to `caret` (bytes of `AccessText::text`).
+    Select {
+        anchor: usize,
+        caret: usize,
+    },
+    /// Scroll by this many logical pixels, toward the end if positive.
+    Scroll(Axis, f32),
+    /// Scroll whatever this is in until it shows.
+    ScrollIntoView,
+    /// Open the context menu.
+    ShowMenu,
+}
+```
+
+## AccessChild
+
+What a node has below it: a part of the same widget, or another widget.
+
+```rust
+pub enum AccessChild {
+    Part(AccessNode),
+    Widget(Box<dyn Widget>),
+}
+```
+
+## AccessItem
+
+One node of an `AccessTree`.
+
+```rust
+pub struct AccessItem {
+    /// The same from one tree to the next.
+    pub id: u64,
+    /// `None` for the window itself.
+    pub parent: Option<u64>,
+    /// In reading order.
+    pub children: Vec<u64>,
+    /// Without its `children`, which are items of their own.
+    pub node: AccessNode,
+    pub rect: Rect,
+}
+```
+
+## AccessLive
+
+How a change of a node is read out without the user going there.
+
+```rust
+pub enum AccessLive {
+    /// When the screen reader has finished what it is saying.
+    Polite,
+    /// At once.
+    Assertive,
+}
+```
+
+## AccessNode
+
+What a widget, or a part of one, tells assistive tools about itself. Made
+with `AccessNode::new(role)` and the methods below.
+
+```rust
+pub struct AccessNode {
+    pub role: AccessRole,
+    /// Which part of its widget this is; see `part`.
+    pub key: u64,
+    /// What it is called: a button's text, a field's label.
+    pub name: Option<String>,
+    /// More about it, read out after the rest.
+    pub description: Option<String>,
+    /// What is chosen or entered in it, as text.
+    pub value: Option<String>,
+    /// The hint shown while it is empty.
+    pub placeholder: Option<String>,
+    /// The keys that do the same from anywhere: "Ctrl+S".
+    pub shortcut: Option<String>,
+    /// Where it is in the window; the widget's own rect if `None`.
+    pub rect: Option<Rect>,
+    pub disabled: bool,
+    pub read_only: bool,
+    /// Still loading.
+    pub busy: bool,
+    /// What was entered is not valid.
+    pub invalid: bool,
+    /// Blocks everything behind it.
+    pub modal: bool,
+    /// More than one of the items in it can be selected.
+    pub multiselect: bool,
+    pub checked: Option<CheckState>,
+    pub selected: Option<bool>,
+    pub expanded: Option<bool>,
+    /// The item the keyboard is on inside the focused widget (or an open
+    /// menu).
+    pub active: bool,
+    /// How deep it is in a tree, or how large a heading; from 1.
+    pub level: Option<usize>,
+    /// Which one it is (from 0), of how many.
+    pub position: Option<(usize, usize)>,
+    /// A table's rows and columns, those not in view included.
+    pub table_size: Option<(usize, usize)>,
+    /// Which row and column of the table it is in, from 0.
+    pub cell: Option<(usize, usize)>,
+    /// How a column is sorted.
+    pub sort: Option<SortOrder>,
+    /// Lies on its side or stands up (sliders, dividers, tabs).
+    pub axis: Option<Axis>,
+    pub range: Option<AccessRange>,
+    pub text: Option<AccessText>,
+    pub scroll_x: Option<AccessScroll>,
+    pub scroll_y: Option<AccessScroll>,
+    pub live: Option<AccessLive>,
+    /// Takes `Click`.
+    pub clickable: bool,
+    /// Takes `Increment`, `Decrement` and `SetNumber`.
+    pub adjustable: bool,
+    /// Takes `SetText`, and with a `text` also `InsertText` and `Select`.
+    pub editable: bool,
+    /// Takes `Focus`. Set for every widget that is `focusable`.
+    pub focusable: bool,
+    /// Takes `ShowMenu`. Set for every widget with a context menu.
+    pub has_menu: bool,
+    pub children: Vec<AccessChild>,
+    /// Nothing is in it but its `children`: see `only`.
+    pub only: bool,
+}
+
+impl AccessNode {
+    pub fn new(role: AccessRole) -> Self;
+    /// What it is called. Empty names are ignored.
+    pub fn name(mut self, name: impl Into<String>) -> Self;
+    pub fn description(mut self, text: impl Into<String>) -> Self;
+    pub fn value(mut self, value: impl Into<String>) -> Self;
+    pub fn placeholder(mut self, text: impl Into<String>) -> Self;
+    pub fn shortcut(mut self, keys: impl Into<String>) -> Self;
+    /// Where a part is. The widget itself is where it was laid out.
+    pub fn rect(mut self, rect: Rect) -> Self;
+    pub fn disabled(mut self, on: bool) -> Self;
+    pub fn read_only(mut self, on: bool) -> Self;
+    pub fn busy(mut self, on: bool) -> Self;
+    pub fn invalid(mut self, on: bool) -> Self;
+    pub fn modal(mut self, on: bool) -> Self;
+    pub fn multiselect(mut self, on: bool) -> Self;
+    pub fn checked(mut self, on: bool) -> Self;
+    pub fn check_state(mut self, state: CheckState) -> Self;
+    pub fn selected(mut self, on: bool) -> Self;
+    /// Opens and closes, and is open now or not. Takes `Expand` and
+    /// `Collapse`; clicking it does those too unless you handle them.
+    pub fn expanded(mut self, open: bool) -> Self;
+    pub fn active(mut self, on: bool) -> Self;
+    pub fn level(mut self, level: usize) -> Self;
+    /// It is number `index` (from 0) of `count`.
+    pub fn position(mut self, index: usize, count: usize) -> Self;
+    pub fn table_size(mut self, rows: usize, columns: usize) -> Self;
+    pub fn cell(mut self, row: usize, column: usize) -> Self;
+    pub fn sort(mut self, order: Option<SortOrder>) -> Self;
+    pub fn axis(mut self, axis: Axis) -> Self;
+    pub fn range(mut self, now: f64, min: f64, max: f64) -> Self;
+    /// How far one step of the `range` goes.
+    pub fn step(mut self, step: f64) -> Self;
+    pub fn text(mut self, text: AccessText) -> Self;
+    /// Scrolls up and down: `at` of at most `max` logical pixels.
+    pub fn scroll_y(mut self, at: f32, max: f32) -> Self;
+    /// Scrolls sideways.
+    pub fn scroll_x(mut self, at: f32, max: f32) -> Self;
+    pub fn live(mut self, live: AccessLive) -> Self;
+    /// Can be clicked. Unless `access_action` takes `Click`, the widget gets
+    /// a mouse click in the middle of this node.
+    pub fn clickable(mut self) -> Self;
+    /// Its `range` can be changed: `access_action` takes `Increment`,
+    /// `Decrement` and `SetNumber`.
+    pub fn adjustable(mut self) -> Self;
+    /// The keyboard can get to this part. `Focus` goes to `access_action`
+    /// first, then the widget gets the focus.
+    pub fn focusable(mut self) -> Self;
+    /// Its text or value can be changed: `access_action` takes `SetText`.
+    pub fn editable(mut self) -> Self;
+    /// Add a part of the widget that is not a widget itself: a row, a tab.
+    /// `key` tells it from the widget's other parts, those inside parts
+    /// included, and comes back with its actions. It should stay the same
+    /// while the part does, e.g. when rows are sorted.
+    pub fn part(mut self, key: u64, node: AccessNode) -> Self;
+    /// `part` for loops.
+    pub fn push_part(&mut self, key: u64, mut node: AccessNode);
+    /// Put a widget here. Only needed to choose the order, or for widgets
+    /// not in a container: a container's children that are not mentioned
+    /// follow after everything else.
+    pub fn widget(mut self, widget: &dyn Widget) -> Self;
+    /// `widget` for loops.
+    pub fn push_widget(&mut self, widget: &dyn Widget);
+    /// Leave out the container's children that are not mentioned with
+    /// `widget`: they are laid out, but closed or behind others.
+    pub fn only(mut self) -> Self;
+    /// Whether `action` can be asked of it.
+    pub fn supports(&self, action: &AccessAction) -> bool;
+}
+```
+
+## AccessRange
+
+A number between two others.
+
+```rust
+pub struct AccessRange {
+    pub now: f64,
+    pub min: f64,
+    pub max: f64,
+    /// How far one step goes; 0 if there are none.
+    pub step: f64,
+}
+```
+
+## AccessRole
+
+What a node is. Decides what a screen reader calls it and which keys it
+offers.
+
+```rust
+pub enum AccessRole {
+    /// Things that belong together; read out only if it has a name.
+    #[default]
+    Group,
+    Window,
+    TitleBar,
+    /// Plain text: its name.
+    Label,
+    /// Set its size with `level`.
+    Heading,
+    Link,
+    /// Left out if it has no name.
+    Image,
+    /// A chart or another drawing; the description sums it up.
+    Figure,
+    Code,
+    /// A key or key combination to press.
+    Keyboard,
+    Button,
+    CheckBox,
+    Switch,
+    RadioGroup,
+    RadioButton,
+    Slider,
+    /// A number to type or step through.
+    SpinButton,
+    ProgressBar,
+    /// A measured value, such as a gauge.
+    Meter,
+    TextField,
+    TextArea,
+    PasswordField,
+    ComboBox,
+    /// A combo box one can also type into.
+    EditableComboBox,
+    DateField,
+    TimeField,
+    ColorField,
+    List,
+    ListItem,
+    Table,
+    Row,
+    Cell,
+    ColumnHeader,
+    RowHeader,
+    Tree,
+    TreeItem,
+    TabList,
+    Tab,
+    TabPanel,
+    Toolbar,
+    /// Links to the places one can go in the app.
+    Navigation,
+    Menu,
+    MenuBar,
+    MenuItem,
+    MenuItemCheckBox,
+    MenuItemRadio,
+    Dialog,
+    /// A dialog that asks or warns.
+    AlertDialog,
+    /// Something important that just came up.
+    Alert,
+    /// Something that is good to know.
+    Status,
+    ScrollArea,
+    /// A divider one can drag.
+    Splitter,
+}
+```
+
+## AccessScroll
+
+How far something is scrolled along one axis, in logical pixels.
+
+```rust
+pub struct AccessScroll {
+    pub at: f32,
+    pub max: f32,
+}
+```
+
+## AccessText
+
+Text with a caret in it.
+
+```rust
+pub struct AccessText {
+    /// The text; for passwords, the dots that are shown.
+    pub text: String,
+    /// Where the caret is, in bytes.
+    pub caret: usize,
+    /// The other end of the selection; the same as `caret` without one.
+    pub anchor: usize,
+    /// The rows it is drawn in: their bytes, and where they are in the
+    /// window. Together they cover the whole text. Left empty, each line of
+    /// it is a row somewhere in the node.
+    pub rows: Vec<(Range<usize>, Rect)>,
+}
+```
+
+## AccessTree
+
+Everything in a window, as a screen reader gets it. `AccessTree::of`
+makes one without showing the window, to test widgets with:
+
+```ignore
+let tree = AccessTree::of(&window, &text, Size::new(400.0, 300.0));
+let save = tree.find("Save").unwrap();
+assert_eq!(save.node.role, AccessRole::Button);
+tree.perform(save.id, &AccessAction::Click);
+println!("{tree}"); // an outline of it
+```
+
+```rust
+pub struct AccessTree
+
+impl AccessTree {
+    /// Lay `window` out at `size` (logical pixels) and describe it.
+    pub fn of(window: &Window, text: &Text, size: Size) -> Self;
+    /// The window's node.
+    pub fn root(&self) -> &AccessItem;
+    /// Every node, parents before their children.
+    pub fn items(&self) -> &[AccessItem];
+    pub fn get(&self, id: u64) -> Option<&AccessItem>;
+    /// The node the keyboard is on; the window if nothing has focus.
+    pub fn focus(&self) -> &AccessItem;
+    /// The first node called `name`.
+    pub fn find(&self, name: &str) -> Option<&AccessItem>;
+    /// Every node that is a `role`, in reading order of their parents.
+    pub fn all(&self, role: AccessRole) -> Vec<&AccessItem>;
+    /// The nodes right below `item`.
+    pub fn children<'a>(&'a self, item: &'a AccessItem) -> impl Iterator<Item = &'a AccessItem>;
+    /// Do `action` with node `id`, the way a click or key press would.
+    /// Returns whether it was done: false if it can't be, or if the node is
+    /// gone. Handlers may have run then, which may have changed anything.
+    pub fn perform(&self, id: u64, action: &AccessAction) -> bool;
+}
+```
+
 ## Accordion
 
 A list of sections, each a clickable header that shows or hides its
@@ -9264,6 +9642,39 @@ pub trait Widget: WidgetClone {
 
     /// Whether Tab can move focus to this widget.
     fn focusable(&self) -> bool { .. }
+
+    /// What this widget tells screen readers about itself. `None` if it has
+    /// nothing to say, like a container that only lays out: then its children
+    /// stand in its place.
+    fn access_node(&self) -> Option<AccessNode> { .. }
+
+    /// Do what a screen reader asks of this widget, or of the part of it that
+    /// `access_node` gave the key `part`, as if a click or key had: handlers
+    /// run. Return true if you did. What you leave gets done where possible:
+    /// a click becomes a mouse click in the middle, focus moves here.
+    fn access_action(&self, _part: Option<u64>, _action: &AccessAction) -> bool { .. }
+
+    /// Name this widget for screen readers, where it shows no text that says
+    /// what it is: `Button::from_icon(Icon::Close).accessible_name("Close")`.
+    /// Without one, its tooltip is used.
+    fn accessible_name(self, name: impl Into<String>) -> Self
+    where
+        Self: Sized,
+    { .. }
+
+    /// Say more about this widget to screen readers, read out after its name
+    /// and state. Without one, its tooltip is used.
+    fn accessible_description(self, text: impl Into<String>) -> Self
+    where
+        Self: Sized,
+    { .. }
+
+    /// Change the `accessible_name`; empty goes back to the widget's own.
+    fn set_accessible_name(&self, name: &str) { .. }
+
+    /// Change the `accessible_description`; empty goes back to the widget's
+    /// own.
+    fn set_accessible_description(&self, text: &str) { .. }
 
     /// Containers return `Some(self)`.
     fn as_container(&self) -> Option<&dyn Container> { .. }

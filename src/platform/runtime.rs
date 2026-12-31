@@ -13,13 +13,14 @@ use winit::dpi::{LogicalSize, PhysicalSize};
 #[cfg(target_os = "android")]
 use winit::event::KeyEvent;
 use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key as OsKey, ModifiersState, NamedKey};
 use winit::monitor::MonitorHandle;
 use winit::window::{CursorIcon, ResizeDirection, UserAttentionType, Window as OsWindow, WindowId};
 use zeroize::Zeroize;
 
-use crate::base::geometry::Size;
+use crate::base::geometry::{Point, Rect, Size};
+use crate::platform::accessibility::{self, Access};
 #[cfg(target_os = "android")]
 use crate::platform::android::keyboard::Keyboard;
 use crate::platform::backend::{self, Backend};
@@ -30,7 +31,7 @@ use crate::platform::touch::TrackpadPinch;
 use crate::platform::view::{After, Host, Insets, View};
 use crate::render::frame::{Frame, PxRect};
 use crate::render::text::Text;
-use crate::ui::chrome::{Decorations, Edge};
+use crate::ui::chrome::{ChromeButton, Decorations, Edge};
 use crate::ui::finger;
 use crate::ui::modifiers::mac_keys;
 use crate::ui::widget::Key;
@@ -67,6 +68,7 @@ pub(crate) fn run(main: Window, backends: &[Backend]) -> Result<(), Box<dyn Erro
     })));
     let mut rt = Runtime {
         text,
+        proxy: event_loop.create_proxy(),
         main: Some(main),
         main_id: None,
         windows: HashMap::new(),
@@ -106,6 +108,8 @@ struct WinState {
     /// The OS window is marked as asking for attention.
     asks_attention: bool,
     os: Arc<OsWindow>,
+    /// What screen readers and the like get.
+    access: Access,
     /// Where the pictures go: the CPU path or the GPU.
     output: Output,
     /// Shift/Ctrl/Alt/Super currently held.
@@ -331,6 +335,7 @@ fn insets_now(os: &OsWindow) -> Insets {
 
 struct Runtime {
     text: Text,
+    proxy: EventLoopProxy<()>,
     /// Main window until the event loop starts and opens it.
     main: Option<Window>,
     main_id: Option<WindowId>,
@@ -437,7 +442,8 @@ impl Runtime {
             .with_title(window.title())
             .with_decorations(window.decorations_now().is_system())
             .with_resizable(window.is_resizable())
-            .with_window_icon(window.icon_ref().as_ref().and_then(to_os_icon));
+            .with_window_icon(window.icon_ref().as_ref().and_then(to_os_icon))
+            .with_visible(!accessibility::HIDDEN_FIRST);
         // On iOS it would get that size in a corner of the screen.
         if !cfg!(target_os = "ios") {
             attrs = attrs.with_inner_size(LogicalSize::new((size.w * ui_scale) as f64, (size.h * ui_scale) as f64));
@@ -455,6 +461,9 @@ impl Runtime {
             attrs = attrs.with_scale_factor(screen.scale_factor());
         }
         let os = Arc::new(el.create_window(attrs).expect("failed to create window"));
+        // Before it shows, or a screen reader would find an empty window.
+        let access = Access::new(el, &os, &self.proxy);
+        os.set_visible(true);
         let output = self.output_for(el, &os);
         let id = os.id();
         let os_decorations = window.decorations_now().is_system();
@@ -466,6 +475,7 @@ impl Runtime {
                 os_min_size: min_size,
                 asks_attention: false,
                 os,
+                access,
                 output,
                 modifiers: ModifiersState::empty(),
                 pinch: None,
@@ -580,6 +590,7 @@ impl Runtime {
         for id in closing {
             self.close(el, id);
         }
+        self.windows.values_mut().for_each(|w| w.access.mark_stale());
         self.redraw_all();
     }
 
@@ -719,17 +730,21 @@ impl Runtime {
                 view.chrome_pressed,
             );
         };
+        // Whether this frame differs from the last one.
+        let mut changed = false;
         match &mut win.output {
             Output::None => {}
             Output::Cpu(cpu) => {
                 let damage = cpu.frame.render(width, height, scale, &self.text, paint);
+                changed = !damage.is_empty();
                 crate::ui::animation::end_frame();
                 present(cpu, damage);
             }
             #[cfg(feature = "gpu")]
             Output::Gpu(ws) => {
                 if let Some(gpu) = &mut self.gpu {
-                    if gpu.render(ws, width as u32, height as u32, scale, &self.text, paint) {
+                    changed = gpu.render(ws, width as u32, height as u32, scale, &self.text, paint);
+                    if changed {
                         self.unpresented.remove(&id);
                     } else {
                         self.unpresented.insert(id, Instant::now());
@@ -738,6 +753,11 @@ impl Runtime {
                 crate::ui::animation::end_frame();
             }
         }
+        let bar = || {
+            let buttons = decorations.access_buttons(logical, maximized, win.view.window.is_resizable());
+            buttons.into_iter().map(|(_, button)| button).collect()
+        };
+        win.access.update(&win.view.window, Rect::new(Point::ZERO, logical), scale, changed, bar);
         #[cfg(target_os = "macos")]
         win.sync_input_method();
         // Something is animating: draw again as soon as possible.
@@ -764,6 +784,36 @@ impl Runtime {
             After::Nothing => {}
             After::Handlers => self.after_handlers(el),
             After::Close => self.close(el, id),
+        }
+    }
+
+    /// Do what screen readers and the like ask for.
+    fn assist(&mut self, el: &ActiveEventLoop) {
+        let mut requests = Vec::new();
+        for (id, win) in &mut self.windows {
+            if win.access.wants_frame() {
+                win.os.request_redraw();
+            }
+            requests.extend(win.access.take_requests().into_iter().map(|request| (*id, request)));
+        }
+        for (id, request) in requests {
+            // An earlier one may have closed it.
+            let Some(win) = self.windows.get_mut(&id) else { continue };
+            if let accessibility::Request::TitleButton(i) = request {
+                let decorations = win.view.window.decorations_now();
+                let maximized = Host::is_maximized(&*win.os);
+                let buttons =
+                    decorations.access_buttons(win.os.logical_size(), maximized, win.view.window.is_resizable());
+                match buttons.get(i) {
+                    Some((ChromeButton::Minimize, _)) => win.os.minimize(),
+                    Some((ChromeButton::Maximize, _)) => win.os.toggle_maximized(),
+                    Some((ChromeButton::Close, _)) => self.close(el, id),
+                    None => {}
+                }
+                continue;
+            }
+            request.perform();
+            self.after_handlers(el);
         }
     }
 
@@ -883,6 +933,7 @@ impl ApplicationHandler for Runtime {
             self.apply_vsync();
             self.open_queued(el);
             self.hold(el);
+            self.assist(el);
             if wake::run_woken() {
                 self.after_handlers(el);
             }
@@ -933,6 +984,7 @@ impl ApplicationHandler for Runtime {
         let Some(win) = self.windows.get_mut(&id) else {
             return;
         };
+        win.access.process_event(&win.os, &event);
         match event {
             WindowEvent::CloseRequested => self.close(el, id),
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {

@@ -7,6 +7,7 @@ use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::{AccessNode, AccessRole};
 use crate::ui::animation::FrameClock;
 use crate::ui::animation::{ease_out, request_frame};
 use crate::ui::icons::{self, Icon};
@@ -403,6 +404,11 @@ pub(crate) fn faded(color: Color, amount: f32) -> Color {
 impl Widget for CheckBox {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        let node = AccessNode::new(AccessRole::CheckBox).name(self.text()).description(self.get_description());
+        Some(node.check_state(self.state()).disabled(!self.is_enabled()).clickable())
     }
 
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {

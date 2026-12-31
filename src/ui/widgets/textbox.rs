@@ -7,6 +7,7 @@ use zeroize::Zeroizing;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::{AccessAction, AccessNode, AccessRole};
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
 use crate::ui::widget::{
@@ -421,6 +422,35 @@ impl TextBox {
 impl Widget for TextBox {
     fn base(&self) -> &WidgetBase {
         &self.0.editor.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        // A password stays one while it is shown.
+        let role = if self.0.password.get() { AccessRole::PasswordField } else { AccessRole::TextField };
+        let mut node = self.0.editor.access_node(role).invalid(self.error().is_some());
+        node.description = self.error().or_else(|| Some(self.0.helper.borrow().clone())).filter(|t| !t.is_empty());
+        for (kind, rect) in self.buttons() {
+            if self.button_shown(kind) {
+                let button = AccessNode::new(AccessRole::Button).rect(rect).clickable().disabled(!self.is_enabled());
+                let (key, button) = match kind {
+                    Button::Clear => (0, button.name("Clear")),
+                    Button::Reveal => (1, button.name("Show password").checked(self.is_revealed())),
+                };
+                node.push_part(key, button);
+            }
+        }
+        Some(node)
+    }
+
+    fn access_action(&self, part: Option<u64>, action: &AccessAction) -> bool {
+        match (part, action) {
+            (Some(_), _) => false,
+            (None, AccessAction::Click) => {
+                self.focus();
+                true
+            }
+            (None, action) => self.0.editor.access_action(action),
+        }
     }
 
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {

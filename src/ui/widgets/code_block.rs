@@ -6,6 +6,7 @@ use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::{AccessAction, AccessNode, AccessRole, AccessText};
 use crate::ui::clipboard;
 use crate::ui::finger;
 use crate::ui::icons::{self, Icon};
@@ -451,6 +452,31 @@ impl CodeBlock {
 impl Widget for CodeBlock {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        let (at, max) = (self.0.scroll.get(), self.max_scroll());
+        let mut node = AccessNode::new(AccessRole::Code)
+            .name(self.0.title.borrow().clone())
+            .text(AccessText { text: self.code(), ..AccessText::default() })
+            .scroll_y(at.y, max.y)
+            .scroll_x(at.x, max.x);
+        if let Some(rect) = self.copy_rect() {
+            let name = if self.just_copied() { "Copied" } else { "Copy" };
+            node.push_part(0, AccessNode::new(AccessRole::Button).name(name).rect(rect).clickable());
+        }
+        Some(node)
+    }
+
+    fn access_action(&self, _part: Option<u64>, action: &AccessAction) -> bool {
+        let AccessAction::Scroll(axis, by) = action else { return false };
+        let at = self.0.scroll.get();
+        self.0.scroll.set(match axis {
+            Axis::Horizontal => Point::new(at.x + by, at.y),
+            Axis::Vertical => Point::new(at.x, at.y + by),
+        });
+        self.clamp_scroll();
+        true
     }
 
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {

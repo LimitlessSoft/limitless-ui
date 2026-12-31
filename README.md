@@ -41,8 +41,8 @@ opt-level = 1
 opt-level = 3
 ```
 
-Cargo features: `gpu` and `emoji` (color emoji), both on by default, and `png` (load PNG images; `emoji` includes it). `default-features = false`
-leaves only the CPU renderer and text without color emoji.
+Cargo features: `gpu`, `emoji` (color emoji) and `accessibility` (screen readers), all on by default, and `png` (load PNG images; `emoji`
+includes it). `default-features = false` leaves only the CPU renderer and text without color emoji.
 
 ## What comes from outside vs. what is ours
 
@@ -55,9 +55,11 @@ leaves only the CPU renderer and text without color emoji.
 | Reading emoji fonts (optional) | `ttf-parser`, and `png` for those made of pictures |
 | Wiping passwords from memory | `zeroize` |
 | System clipboard on Linux and Windows | `arboard`, and `smithay-clipboard` on Wayland |
+| Talking to screen readers (optional) | `accesskit`, `accesskit_winit` (AT-SPI, UI Automation, NSAccessibility, UIKit) |
 | Shapes, antialiasing, text placement | **ours**: `src/render/canvas.rs` |
 | Painting emoji | **ours**: `src/render/emoji.rs` |
 | Widgets, layout, hit-testing | **ours**: `src/ui/` |
+| What screen readers are told about each widget | **ours**: `src/ui/access.rs` |
 | Window model (WinForms-style: add widgets, `on_click`) | **ours**: `src/ui/window.rs` |
 | Event loop, window glue | **ours**: `src/platform/runtime.rs` |
 
@@ -315,6 +317,55 @@ It also draws a file to a PNG without a window, and lists every widget and prope
 To make your own container: embed a `Children`, implement `Container::children()`,
 and return `Some(self)` from `Widget::as_container()`.
 
+### Accessibility
+
+Screen readers and other assistive tools get every widget with its role, name, value and state, and can use it: click, type, change a value,
+open, scroll. They hear about what is on screen; lists, tables and trees tell the rows in view and how many there are. Passwords are only
+ever told as dots. Nothing is built until such a tool is running, and then only what changed is sent.
+
+| System | Through |
+|---|---|
+| Linux, BSD | AT-SPI (Orca) |
+| Windows | UI Automation (Narrator, NVDA) |
+| macOS | NSAccessibility (VoiceOver) |
+| iOS | UIKit (VoiceOver) |
+| Android | not yet: AccessKit's adapter needs `GameActivity`, and we use `NativeActivity` |
+
+Only Linux has been tried so far, by driving the demo over AT-SPI; no screen reader has been used on it yet.
+
+- What has only an icon needs a name: `Button::from_icon(Icon::Close).accessible_name("Close")`. Every widget has `accessible_name` and
+  `accessible_description`, and `set_accessible_name` / `set_accessible_description` for later. Without a name, the tooltip is used; with one,
+  the tooltip becomes the description.
+- A `Label` beside a field is not tied to it: name the field too (`Slider::new(0.0, 100.0).accessible_name("Volume")`).
+- `Image` and `Drawing` are left out until they have a name. Charts describe their data; name them after what they show.
+- `Stack`, `Grid` and other layout containers pass their children through; with a name they are told as a group.
+- A widget of your own is not seen until it returns an `AccessNode` from `Widget::access_node`. `access_action` does what is asked of it;
+  clicks and focus work without it:
+
+```rust
+impl Widget for Knob {
+    fn access_node(&self) -> Option<AccessNode> {
+        Some(AccessNode::new(AccessRole::Slider).range(self.value(), 0.0, 10.0).step(1.0).adjustable())
+    }
+
+    fn access_action(&self, _part: Option<u64>, action: &AccessAction) -> bool {
+        match action {
+            AccessAction::Increment => self.set(self.value() + 1.0),
+            AccessAction::Decrement => self.set(self.value() - 1.0),
+            AccessAction::SetNumber(to) => self.set(*to),
+            _ => return false,
+        }
+        true
+    }
+    // base, layout, paint, ...
+}
+```
+
+- Rows, tabs and the like that are drawn by one widget are parts of its node: `node.push_part(key, AccessNode::new(AccessRole::ListItem)..)`.
+  The key comes back as `part` in `access_action`, and must stay with the row when others come and go.
+- In tests, `AccessTree::of(&window, &text, size)` gives what would be told, without a screen: `find("Save")`, `all(AccessRole::Button)`,
+  `perform(id, &AccessAction::Click)`. Print it for an outline.
+
 ## Building with AI tools
 
 - **MCP server** (`packages/mcp`, `limitless-ui-mcp`): Claude Code, Cursor and others look up widgets, methods and examples in it, check
@@ -451,7 +502,8 @@ makes a worktree off `origin/develop` next to this checkout.
 - [x] Device preview: the app on simulated phones and tablets, one or several side by side, and screenshots of all of them
 - [ ] iOS: written, but never run (see iOS)
 - [ ] Shaping (HarfBuzz/rustybuzz) for complex scripts
-- [ ] Accessibility tree (AccessKit)
+- [x] Accessibility tree (AccessKit): Linux, Windows, macOS, iOS (see Accessibility)
+- [ ] Accessibility on Android; trying it with real screen readers
 - [x] The DSL: interfaces in a text file, with hot reload (see Interfaces in a file)
 - [x] An MCP server and AI-facing docs (`llms.txt`), so people can use AI tools to build with the library (see Building with AI tools)
 

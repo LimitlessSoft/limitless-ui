@@ -8,6 +8,7 @@ use super::calendar::run_callback;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::{Arc, Canvas};
 use crate::render::text::Text;
+use crate::ui::access::{AccessAction, AccessNode, AccessRole};
 use crate::ui::theme;
 use crate::ui::widget::{Action, Constraints, Input, Key, Widget, WidgetBase};
 
@@ -444,6 +445,67 @@ impl TimePicker {
 impl Widget for TimePicker {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        let mut node = AccessNode::new(AccessRole::TimeField).value(self.text().unwrap_or_default()).editable();
+        let time = self.0.time.get();
+        let focused = self.has_focus();
+        for (i, (seg, rect)) in self.segments().into_iter().zip(self.0.rects.borrow().iter()).enumerate() {
+            let t = time.unwrap_or_default();
+            let (name, now, min, max) = match seg {
+                Segment::Hour if self.0.twelve_hour.get() => ("Hour", t.hour12(), 1, 12),
+                Segment::Hour => ("Hour", t.hour, 0, 23),
+                Segment::Minute => ("Minute", t.minute, 0, 59),
+                Segment::Second => ("Second", t.second, 0, 59),
+                Segment::Period => ("AM/PM", u32::from(!t.is_am()), 0, 1),
+            };
+            let part = AccessNode::new(AccessRole::SpinButton)
+                .name(name)
+                .value(if time.is_some() { self.segment_text(seg, time) } else { String::new() })
+                .range(f64::from(now), f64::from(min), f64::from(max))
+                .step(if seg == Segment::Minute { f64::from(self.0.minute_step.get()) } else { 1.0 })
+                .rect(*rect)
+                .active(focused && i == self.0.active.get())
+                .adjustable()
+                .clickable();
+            node.push_part(i as u64, part);
+        }
+        Some(node)
+    }
+
+    fn access_action(&self, part: Option<u64>, action: &AccessAction) -> bool {
+        let Some(i) = part.map(|p| p as usize) else {
+            let AccessAction::SetText(text) = action else { return false };
+            let Some(time) = Time::parse(text) else { return false };
+            self.set_time(time);
+            return true;
+        };
+        let Some(seg) = self.segments().get(i).copied() else { return false };
+        match action {
+            AccessAction::Increment => self.step(seg, 1),
+            AccessAction::Decrement => self.step(seg, -1),
+            AccessAction::SetNumber(to) => {
+                let t = self.0.time.get().unwrap_or_default();
+                let to = to.round().clamp(0.0, 59.0) as u32;
+                self.set_time(match seg {
+                    Segment::Hour if self.0.twelve_hour.get() => {
+                        Time { hour: to.min(12) % 12 + if t.is_am() { 0 } else { 12 }, ..t }
+                    }
+                    Segment::Hour => Time { hour: to.min(23), ..t },
+                    Segment::Minute => Time { minute: to, ..t },
+                    Segment::Second => Time { second: to, ..t },
+                    Segment::Period => return self.key(&Key::Text(if to == 0 { "a" } else { "p" }.into())),
+                });
+            }
+            AccessAction::Focus => {
+                self.0.active.set(i);
+                self.0.typed.borrow_mut().clear();
+                self.focus();
+            }
+            _ => return false,
+        }
+        true
     }
 
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {

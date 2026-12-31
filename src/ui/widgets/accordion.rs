@@ -4,6 +4,7 @@ use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
 use crate::base::color::Color;
+use crate::ui::access::{AccessAction, AccessNode, AccessRole};
 use crate::ui::animation::FrameClock;
 
 use crate::base::geometry::{Point, Rect, Size};
@@ -867,6 +868,82 @@ impl Widget for Accordion {
         &self.0.base
     }
 
+    /// Each section: its header, then what is in it.
+    fn access_node(&self) -> Option<AccessNode> {
+        const HEADER: u64 = 1 << 32;
+        const ACTION: u64 = 1 << 33;
+        const MENU: u64 = 1 << 34;
+        let mut node = AccessNode::new(AccessRole::Group);
+        if self.0.collapsible.get() {
+            let menu = AccessNode::new(AccessRole::Button)
+                .name("Menu")
+                .rect(self.0.menu_button.get())
+                .expanded(!self.is_collapsed())
+                .clickable();
+            node.push_part(MENU, menu);
+        }
+        let collapsed = self.is_collapsed();
+        let on = self.has_focus().then(|| self.0.focus_item.get());
+        for (i, content) in self.items().into_iter().enumerate() {
+            let section = self.section(content.as_ref());
+            if section.button.is_some() && !collapsed {
+                node.push_widget(content.as_ref());
+                continue;
+            }
+            let mut header = AccessNode::new(AccessRole::Button)
+                .name(section.title())
+                .description(section.subtitle.clone())
+                .value(section.badge.as_ref().map(Badge::text).unwrap_or_default())
+                .rect(section.header)
+                .disabled(section.disabled)
+                .active(on == Some(i))
+                .clickable();
+            if section.button.is_none() {
+                let popup = self.0.popup.borrow();
+                let popup = popup.as_ref().filter(|p| std::ptr::eq(p.0.content.base(), content.base()));
+                let shown = popup.is_some_and(|p| self.find_window().is_some_and(|w| w.is_popup(p.base())));
+                header = header.expanded(if collapsed { shown } else { section.open });
+            }
+            let id = content.base().access_id();
+            node.push_part(HEADER | id, header);
+            if collapsed {
+                continue;
+            }
+            for (n, action) in section.actions.iter().enumerate() {
+                let name = format!("{:?}, {}", action.icon, section.title());
+                let action = AccessNode::new(AccessRole::Button).name(name).rect(action.rect).clickable();
+                node.push_part((ACTION + n as u64 * (ACTION << 2)) | id, action);
+            }
+            if section.open {
+                node.push_widget(content.as_ref());
+            }
+        }
+        Some(node)
+    }
+
+    fn access_action(&self, part: Option<u64>, action: &AccessAction) -> bool {
+        // A long section's header may be scrolled out of the accordion, out
+        // of a click's reach.
+        let Some(id) = part.filter(|p| p >> 32 == 1).map(|p| p & 0xffff_ffff) else { return false };
+        let Some((i, item)) = self.items().into_iter().enumerate().find(|(_, c)| c.base().access_id() == id) else {
+            return false;
+        };
+        let section = self.section(item.as_ref());
+        match action {
+            AccessAction::Focus if self.focusable() => {
+                self.focus_index(i);
+                self.focus();
+            }
+            AccessAction::Click | AccessAction::Expand | AccessAction::Collapse
+                if !self.is_collapsed() && section.button.is_none() =>
+            {
+                self.toggle(item.as_ref());
+            }
+            _ => return false,
+        }
+        true
+    }
+
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {
         self.0.sections.forget_removed(&self.0.children);
         let titles_fit = self.titles_fit(text);
@@ -1713,6 +1790,10 @@ impl SectionPopup {
 impl Widget for SectionPopup {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        Some(AccessNode::new(AccessRole::Group).name(self.title()).widget(self.0.content.as_ref()))
     }
 
     /// `origin` and `constraints.max` are the window's content area; the

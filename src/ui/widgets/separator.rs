@@ -5,6 +5,7 @@ use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::{AccessNode, AccessRole};
 use crate::ui::theme;
 use crate::ui::widget::{Align, Constraints, Input, Widget, WidgetBase};
 use crate::ui::widgets::Axis;
@@ -209,6 +210,11 @@ impl Separator {
 impl Widget for Separator {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    /// A plain line says nothing.
+    fn access_node(&self) -> Option<AccessNode> {
+        Some(AccessNode::new(AccessRole::Label).name(self.get_label()))
     }
 
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {

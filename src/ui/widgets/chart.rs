@@ -2,10 +2,12 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use super::chart_kit;
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::AccessNode;
 use crate::ui::animation::FrameClock;
 use crate::ui::animation::{ease_out, request_frame};
 use crate::ui::finger;
@@ -1538,6 +1540,47 @@ impl Chart {
 impl Widget for Chart {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        let series = self.0.series.borrow();
+        let kind_of = |s: &Series| match s.data {
+            Data::Line(_) => "Line chart",
+            Data::Bars(_) | Data::Stacked(_) => "Bar chart",
+            Data::Area(_) | Data::StackedArea(_) => "Area chart",
+            Data::Candles(_) => "Candlestick chart",
+        };
+        let kind = series.first().map_or("Chart", kind_of);
+        let kind = if series.iter().all(|s| kind_of(s) == kind) { kind } else { "Chart" };
+        let mut lines = Vec::new();
+        let count = self.count();
+        if !self.0.labels.borrow().is_empty() && count > 1 {
+            lines.push(format!("{count} points, {} to {}", self.label(0), self.label(count - 1)));
+        }
+        for s in series.iter().filter(|s| self.is_series_visible(&s.name)) {
+            let own = self.axis_format(s.right);
+            let write = |v: f32| own.as_ref().map_or_else(|| plain(v), |f| f(v));
+            lines.push(match &s.data {
+                Data::Candles(all) => {
+                    let ends: Vec<f32> = all.iter().map(|c| c.close).collect();
+                    chart_kit::access_values(&s.name, &ends, &write)
+                }
+                data => chart_kit::access_values(&s.name, data.values().unwrap_or_default(), &write),
+            });
+        }
+        for note in self.0.references.borrow().iter() {
+            if let Reference::Note { index, text, .. } = note {
+                lines.push(format!("{}: {text}", self.label(*index)));
+            }
+        }
+        let mut node = chart_kit::access_chart(kind, lines);
+        if self.0.legend_toggles.get() {
+            for (rect, name) in self.0.legend_hits.borrow().iter() {
+                let i = series.iter().position(|s| s.name == *name).unwrap_or(series.len());
+                node.push_part(i as u64, chart_kit::access_toggle(name, self.is_series_visible(name), *rect));
+            }
+        }
+        Some(node)
     }
 
     fn layout(&self, _text: &Text, origin: Point, constraints: Constraints) -> Size {

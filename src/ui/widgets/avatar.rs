@@ -7,6 +7,7 @@ use crate::render::bitmap::Bitmap;
 use crate::render::canvas::{Canvas, ImageStyle};
 use crate::render::clusters;
 use crate::render::text::Text;
+use crate::ui::access::{AccessNode, AccessRole};
 use crate::ui::theme;
 use crate::ui::widget::{Action, Align, Constraints, Input, Widget, WidgetBase};
 use crate::ui::widgets::display_kit;
@@ -53,6 +54,17 @@ impl AvatarStatus {
             AvatarStatus::Offline => Some(Color::rgb(0x8B8F99)),
         }
     }
+}
+
+/// The node of an avatar.
+fn access(avatar: &Avatar) -> AccessNode {
+    let click = avatar.0.on_click.borrow().is_some();
+    let status = avatar.get_status();
+    let mut node = AccessNode::new(if click { AccessRole::Button } else { AccessRole::Image })
+        .name(avatar.name())
+        .description(if status == AvatarStatus::None { String::new() } else { format!("{status:?}") });
+    node.clickable = click;
+    node
 }
 
 /// The initials for `name`: the first letters of its first and last
@@ -264,6 +276,10 @@ impl Widget for Avatar {
         &self.0.base
     }
 
+    fn access_node(&self) -> Option<AccessNode> {
+        Some(access(self))
+    }
+
     fn layout(&self, _text: &Text, origin: Point, constraints: Constraints) -> Size {
         let s = self.0.size.get();
         let size = constraints.constrain(Size::new(s, s));
@@ -382,6 +398,25 @@ impl AvatarGroup {
 impl Widget for AvatarGroup {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        let (r, s) = (self.rect(), self.0.size.get());
+        let step = (s - self.0.overlap.get()).max(1.0);
+        let place = |i: usize| Rect::new(Point::new(r.x + step * i as f32, r.y), Size::new(s, s));
+        let (shown, more) = self.split();
+        let mut node = AccessNode::new(AccessRole::Group);
+        for (i, avatar) in self.0.avatars.borrow().iter().take(shown).enumerate() {
+            let mut part = access(avatar);
+            // In a group they take no clicks.
+            (part.role, part.clickable) = (AccessRole::Image, false);
+            node.push_part(i as u64, part.rect(place(i)));
+        }
+        if more > 0 {
+            let part = AccessNode::new(AccessRole::Label).name(format!("{more} more")).rect(place(shown));
+            node.push_part(1 << 32, part);
+        }
+        Some(node)
     }
 
     fn layout(&self, _text: &Text, origin: Point, constraints: Constraints) -> Size {

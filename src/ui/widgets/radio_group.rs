@@ -7,6 +7,7 @@ use super::checkbox::{description_font, faded, DESCRIPTION_GAP};
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::{AccessNode, AccessRole};
 use crate::ui::animation::FrameClock;
 use crate::ui::animation::{ease_out, request_frame};
 use crate::ui::theme;
@@ -386,6 +387,26 @@ impl RadioGroup {
 impl Widget for RadioGroup {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        let mut node = AccessNode::new(AccessRole::RadioGroup).disabled(!self.is_enabled()).axis(self.0.axis);
+        let (options, more) = (self.0.options.borrow(), self.0.descriptions.borrow());
+        let on = self.selected_index();
+        for (i, (option, placed)) in options.iter().zip(self.0.rects.borrow().iter()).enumerate() {
+            let part = AccessNode::new(AccessRole::RadioButton)
+                .name(option)
+                .description(more.get(i).cloned().unwrap_or_default())
+                .rect(placed.rect)
+                .position(i, options.len())
+                .checked(on == Some(i))
+                .disabled(!self.is_enabled() || !self.is_option_enabled(i))
+                .active(on == Some(i))
+                .focusable()
+                .clickable();
+            node.push_part(i as u64, part);
+        }
+        Some(node)
     }
 
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {

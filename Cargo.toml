@@ -25,6 +25,13 @@ ab_glyph_rasterizer = { version = "0.1", optional = true }
 wgpu = { version = "31", optional = true, default-features = false, features = ["vulkan", "metal", "dx12", "gles", "wgsl", "std"] }
 pollster = { version = "0.4", optional = true }  # waits for wgpu's async setup calls
 
+# Accessibility (feature `accessibility`): one API over AT-SPI, UI Automation,
+# NSAccessibility and UIKit, and the glue to winit. Not on Android, where it
+# works only in activities other than the one we use.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+accesskit = { version = "0.25", optional = true }
+accesskit_winit = { version = "0.34", optional = true }
+
 # Android starts apps through an activity; `jni` asks it what winit doesn't
 # (which edges of the screen the system bars cover).
 [target.'cfg(target_os = "android")'.dependencies]
@@ -61,7 +68,10 @@ objc2-core-graphics = { version = "0.3", default-features = false, features = ["
 objc2-core-text = { version = "0.3", default-features = false, features = ["std", "CTFont", "CTFontDescriptor", "CTLine", "CTRun", "CTStringAttributes", "objc2-core-graphics"] }
 
 [features]
-default = ["gpu", "emoji"]
+default = ["gpu", "emoji", "accessibility"]
+# Tell screen readers and other assistive tools what is in the windows
+# (AccessKit). Does nothing on Android.
+accessibility = ["dep:accesskit", "dep:accesskit_winit"]
 # The GPU renderer (wgpu). Without it every window uses the CPU renderer.
 gpu = ["dep:wgpu", "dep:pollster"]
 # Color emoji in all text, from the system's emoji font.
@@ -74,6 +84,8 @@ png = ["dep:png"]
 # Themes used by the demo.
 limitless-theme-light = { path = "packages/theme-light" }
 limitless-themes = { path = "packages/themes" }
+# Checks what we tell assistive tools, the way their platform adapters do.
+accesskit_consumer = "0.39"
 # Benchmarks in benches/ (cargo bench).
 criterion = { version = "0.5", default-features = false, features = ["cargo_bench_support"] }
 

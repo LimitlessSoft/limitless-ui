@@ -7,6 +7,7 @@ use super::checkbox::{description_font, DESCRIPTION_GAP};
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::{AccessNode, AccessRole};
 use crate::ui::animation::FrameClock;
 use crate::ui::animation::{ease_out, request_frame};
 use crate::ui::icons::{self, Icon};
@@ -276,6 +277,16 @@ impl Switch {
 impl Widget for Switch {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        let sides = self.0.sides.borrow();
+        let side = if self.is_on() { &sides.1 } else { &sides.0 };
+        let node = AccessNode::new(AccessRole::Switch)
+            .name(self.text())
+            .description(self.get_description())
+            .value(if let Some(SwitchSide::Text(text)) = side { text } else { "" });
+        Some(node.checked(self.is_on()).disabled(!self.is_enabled()).clickable())
     }
 
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {

@@ -4,6 +4,7 @@ use std::rc::Rc;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::{AccessAction, AccessNode, AccessRole};
 use crate::ui::container::{Children, Container};
 use crate::ui::theme;
 use crate::ui::widget::{
@@ -230,9 +231,47 @@ impl Splitter {
     }
 }
 
+/// How far a screen reader moves the divider at a time.
+const ACCESS_STEP: f64 = 20.0;
+
 impl Widget for Splitter {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        let mut node = AccessNode::new(AccessRole::Group).only();
+        let (first, _) = self.0.panes.get();
+        let handle = AccessNode::new(AccessRole::Splitter)
+            .axis(if self.0.axis == Axis::Horizontal { Axis::Vertical } else { Axis::Horizontal })
+            .range(self.first_pane_size().into(), 0.0, self.0.room.get().max(self.first_pane_size()).into())
+            .step(ACCESS_STEP)
+            .rect(self.0.handle.get())
+            .adjustable();
+        let mut handle = Some(handle);
+        for (pane, rect) in self.shown() {
+            if rect != first {
+                handle.take().into_iter().for_each(|h| node.push_part(0, h));
+            }
+            node.push_widget(pane.as_ref());
+        }
+        handle.into_iter().for_each(|h| node.push_part(0, h));
+        Some(node)
+    }
+
+    fn access_action(&self, _part: Option<u64>, action: &AccessAction) -> bool {
+        let now = f64::from(self.first_pane_size());
+        let to = match action {
+            AccessAction::Increment => now + ACCESS_STEP,
+            AccessAction::Decrement => now - ACCESS_STEP,
+            AccessAction::SetNumber(to) => *to,
+            _ => return false,
+        };
+        self.expand();
+        self.set_first_size(to as f32);
+        self.0.first.set(self.first_for(self.0.room.get()));
+        self.changed();
+        true
     }
 
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {

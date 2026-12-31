@@ -5,6 +5,7 @@ use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::{AccessNode, AccessRole};
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
 use crate::ui::widget::{Action, Constraints, Input, Key, Widget, WidgetBase};
@@ -142,6 +143,22 @@ impl EmptyState {
 impl Widget for EmptyState {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        let mut node = AccessNode::new(AccessRole::Group)
+            .name(self.0.title.borrow().clone())
+            .description(self.0.description.borrow().clone());
+        for (i, button) in self.0.buttons.borrow().iter().enumerate() {
+            let part = AccessNode::new(AccessRole::Button)
+                .name(&button.label)
+                .rect(button.rect.get())
+                .active(i == 0)
+                .focusable()
+                .clickable();
+            node.push_part(i as u64, part);
+        }
+        Some(node)
     }
 
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {

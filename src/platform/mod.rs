@@ -1,3 +1,5 @@
+#[cfg_attr(not(all(feature = "accessibility", not(target_os = "android"))), path = "no_accessibility.rs")]
+pub(crate) mod accessibility;
 #[cfg(target_os = "android")]
 pub mod android;
 pub mod backend;

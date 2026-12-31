@@ -5,6 +5,7 @@ use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::{AccessNode, AccessRole};
 use crate::ui::container::{ChildData, Children, Container};
 use crate::ui::style::{Border, BoxShadow};
 use crate::ui::theme;
@@ -231,6 +232,12 @@ impl Widget for Card {
         &self.0.base
     }
 
+    fn access_node(&self) -> Option<AccessNode> {
+        let (title, more) = (self.0.title.borrow(), self.0.description.borrow());
+        let node = AccessNode::new(AccessRole::Group).name(&*title).description(&*more);
+        (!title.is_empty() || !more.is_empty()).then_some(node)
+    }
+
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {
         let t = theme::current();
         let max = constraints.max;
@@ -451,6 +458,11 @@ impl GroupBox {
 impl Widget for GroupBox {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        let title = self.0.title.borrow();
+        (!title.is_empty()).then(|| AccessNode::new(AccessRole::Group).name(&*title))
     }
 
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {

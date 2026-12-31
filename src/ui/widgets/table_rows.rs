@@ -119,6 +119,19 @@ impl Default for RowFeatures {
     }
 }
 
+/// For screen readers.
+impl Table {
+    /// Where the footer is, if there is one.
+    pub(super) fn access_footer_rect(&self) -> Option<Rect> {
+        self.has_footer().then(|| self.rf().footer_rect.get())
+    }
+
+    /// The buttons of the row at `r`, whether the pointer is on it or not.
+    pub(super) fn access_actions(&self, r: Rect) -> Vec<(Icon, Rect)> {
+        self.rf().actions.borrow().iter().copied().zip(self.action_rects(r)).collect()
+    }
+}
+
 impl Table {
     fn rf(&self) -> &RowFeatures {
         &self.0.row_features

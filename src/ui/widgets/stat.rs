@@ -5,6 +5,7 @@ use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::{AccessNode, AccessRole};
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
 use crate::ui::widget::{Constraints, Input, Widget, WidgetBase};
@@ -182,6 +183,18 @@ impl Stat {
 impl Widget for Stat {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        let change = match self.0.delta.get() {
+            Some(d) if d > 0.0 => format!("up {}", self.delta_label()),
+            Some(d) if d < 0.0 => format!("down {}", self.delta_label()),
+            _ => self.delta_label(),
+        };
+        let caption = self.0.caption.borrow().clone();
+        let all = [self.0.title.borrow().clone(), self.value(), change, caption];
+        let all: Vec<String> = all.into_iter().filter(|t| !t.is_empty()).collect();
+        Some(AccessNode::new(AccessRole::Label).name(all.join(", ")))
     }
 
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {
