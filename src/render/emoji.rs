@@ -40,6 +40,10 @@ const FONTS: &[&str] = &[
 /// Pictures kept, in bytes, before they are dropped and made again on demand.
 const PICTURES_LIMIT: usize = 16 << 20;
 
+/// The number of the font CoreText draws for us, in place of one in `fonts`.
+#[cfg(target_os = "ios")]
+const CORE_TEXT: usize = usize::MAX;
+
 /// A glyph of one of the emoji fonts.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Emoji {
@@ -99,6 +103,9 @@ pub(crate) struct EmojiFonts {
     pictures: RefCell<Pictures>,
     /// How many bytes they take.
     held: Cell<usize>,
+    /// Those `fonts` don't have come from CoreText.
+    #[cfg(target_os = "ios")]
+    core_text: bool,
 }
 
 impl EmojiFonts {
@@ -106,10 +113,16 @@ impl EmojiFonts {
     pub(crate) fn system() -> Self {
         let paths = match std::env::var("LIMITLESS_UI_EMOJI_FONT") {
             Ok(path) => vec![path],
+            Err(_) if cfg!(target_os = "ios") => Vec::new(),
             Err(_) => FONTS.iter().map(|p| p.to_string()).collect(),
         };
         let fonts = paths.into_iter().map(|path| Font { path, data: OnceCell::new() }).collect();
-        EmojiFonts { fonts, ..Self::default() }
+        EmojiFonts {
+            fonts,
+            #[cfg(target_os = "ios")]
+            core_text: true,
+            ..Self::default()
+        }
     }
 
     #[cfg(test)]
@@ -120,12 +133,18 @@ impl EmojiFonts {
 
     /// The glyph for `cluster` (see `clusters`), if a font has it.
     pub(crate) fn find(&self, cluster: &str) -> Option<Emoji> {
-        self.fonts.iter().enumerate().find_map(|(font, f)| {
+        let found = self.fonts.iter().enumerate().find_map(|(font, f)| {
             let face = f.face()?;
             let glyph = one_glyph(&face, cluster)?;
             let advance = f32::from(face.glyph_hor_advance(glyph)?) / f32::from(face.units_per_em());
             Some(Emoji { font, glyph, advance })
-        })
+        });
+        #[cfg(target_os = "ios")]
+        if found.is_none() && self.core_text {
+            let (glyph, advance) = crate::platform::ios::fonts::emoji::find(cluster)?;
+            return Some(Emoji { font: CORE_TEXT, glyph: GlyphId(glyph), advance });
+        }
+        found
     }
 
     /// `emoji` where the font size is `px` pixels.
@@ -134,7 +153,14 @@ impl EmojiFonts {
         if let Some(known) = self.pictures.borrow().get(&key) {
             return known.clone();
         }
-        let picture = self.fonts[emoji.font].face().and_then(|face| draw(&face, emoji.glyph, px)).map(Rc::new);
+        let picture = match self.fonts.get(emoji.font) {
+            Some(font) => font.face().and_then(|face| draw(&face, emoji.glyph, px)),
+            #[cfg(target_os = "ios")]
+            None => crate::platform::ios::fonts::emoji::draw(emoji.glyph.0, px),
+            #[cfg(not(target_os = "ios"))]
+            None => None,
+        };
+        let picture = picture.map(Rc::new);
         let mut pictures = self.pictures.borrow_mut();
         let size = picture.as_ref().map_or(0, |p| p.bitmap.pixels().len());
         if self.held.get() + size > PICTURES_LIMIT {
@@ -186,6 +212,15 @@ fn join(face: &Face, glyphs: &mut Vec<GlyphId>) {
             }
             at += 1;
         }
+    }
+}
+
+/// Turn RGBA colors multiplied by their opacity back into plain ones.
+#[cfg(any(test, target_os = "ios"))]
+pub(crate) fn unmultiply(pixels: &mut [u8]) {
+    for p in pixels.as_chunks_mut::<4>().0 {
+        let a = u32::from(p[3]).max(1);
+        (0..3).for_each(|i| p[i] = ((u32::from(p[i]) * 255 + a / 2) / a).min(255) as u8);
     }
 }
 
@@ -306,6 +341,13 @@ mod tests {
             assert_eq!(text.measure(s, 20.0).w, e.advance * 20.0, "{s}");
         }
         assert_ne!(emoji(&text, "👍"), emoji(&text, "👍🏽"), "skin tones differ");
+    }
+
+    #[test]
+    fn colors_come_back_from_being_multiplied() {
+        let mut pixels = [100, 0, 255, 255, 50, 0, 128, 128, 0, 0, 0, 0];
+        unmultiply(&mut pixels);
+        assert_eq!(pixels, [100, 0, 255, 255, 100, 0, 255, 128, 0, 0, 0, 0]);
     }
 
     #[test]

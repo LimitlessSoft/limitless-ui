@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use softbuffer::{Context, Surface};
 use winit::application::ApplicationHandler;
-use winit::dpi::LogicalSize;
+use winit::dpi::{LogicalSize, PhysicalSize};
 #[cfg(target_os = "android")]
 use winit::event::KeyEvent;
 use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent};
@@ -23,6 +23,8 @@ use crate::base::geometry::Size;
 #[cfg(target_os = "android")]
 use crate::platform::android::keyboard::Keyboard;
 use crate::platform::backend::{self, Backend};
+#[cfg(target_os = "ios")]
+use crate::platform::ios::{self, keyboard::Keyboard};
 use crate::platform::simulator;
 use crate::platform::touch::TrackpadPinch;
 use crate::platform::view::{After, Host, Insets, View};
@@ -50,6 +52,11 @@ pub(crate) fn run(main: Window, backends: &[Backend]) -> Result<(), Box<dyn Erro
     };
     #[cfg(target_os = "macos")]
     crate::platform::macos::repeat_held_keys();
+    #[cfg(target_os = "ios")]
+    {
+        ios::init();
+        Keyboard::wake_with(event_loop.create_proxy());
+    }
     event_loop.set_control_flow(ControlFlow::Wait);
     let proxy = event_loop.create_proxy();
     // Fails only once the loop has ended, when there is nothing to wake.
@@ -69,7 +76,7 @@ pub(crate) fn run(main: Window, backends: &[Backend]) -> Result<(), Box<dyn Erro
         #[cfg(feature = "gpu")]
         unpresented: HashMap::new(),
         suspended: false,
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", target_os = "ios"))]
         keyboard: Keyboard::default(),
     };
     let result = event_loop.run_app(&mut rt);
@@ -111,6 +118,9 @@ struct WinState {
     /// methods.
     #[cfg(target_os = "macos")]
     typing_at: Option<crate::base::geometry::Rect>,
+    /// What the status bar was last made readable on.
+    #[cfg(target_os = "ios")]
+    status_bar_on: Option<crate::base::color::Color>,
 }
 
 impl WinState {
@@ -130,7 +140,7 @@ impl WinState {
     #[cfg(target_os = "macos")]
     fn sync_input_method(&mut self) {
         use crate::ui::widget::TextKind;
-        use winit::dpi::{PhysicalPosition, PhysicalSize};
+        use winit::dpi::PhysicalPosition;
 
         let area = self.view.window.typing_in().and_then(|w| w.text_input()).and_then(|mut input| {
             input.text.zeroize(); // may be a password
@@ -224,6 +234,16 @@ const ZOOM_STEP: f32 = 30.0;
 /// `show()` open as pages in it, one over the other.
 const ONE_WINDOW: bool = cfg!(any(target_os = "android", target_os = "ios"));
 
+/// The size of the picture `os` shows, in physical pixels. Not `inner_size`:
+/// on iOS that leaves out the edges the system covers.
+pub(crate) fn window_size(os: &OsWindow) -> PhysicalSize<u32> {
+    if cfg!(target_os = "ios") {
+        os.outer_size()
+    } else {
+        os.inner_size()
+    }
+}
+
 impl Host for OsWindow {
     /// The OS (HiDPI) factor times the UI scale.
     fn scale(&self) -> f32 {
@@ -233,7 +253,7 @@ impl Host for OsWindow {
     }
 
     fn logical_size(&self) -> Size {
-        let size = self.inner_size();
+        let size = window_size(self);
         let s = Host::scale(self);
         Size::new(size.width as f32 / s, size.height as f32 / s)
     }
@@ -294,11 +314,14 @@ fn os_min_size(window: &Window, monitor: impl FnOnce() -> Option<MonitorHandle>)
     Some(size)
 }
 
-/// How much of the screen the system covers now.
-fn insets_now() -> Insets {
+/// How much of `os` the system covers now.
+fn insets_now(os: &OsWindow) -> Insets {
+    let _ = os;
     #[cfg(target_os = "android")]
     return crate::platform::android::insets();
-    #[cfg(not(target_os = "android"))]
+    #[cfg(target_os = "ios")]
+    return ios::insets(os);
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     Insets::default()
 }
 
@@ -323,7 +346,7 @@ struct Runtime {
     unpresented: HashMap<WindowId, Instant>,
     /// In the background, with no surfaces to draw into (Android).
     suspended: bool,
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_os = "ios"))]
     keyboard: Keyboard,
 }
 
@@ -409,14 +432,22 @@ impl Runtime {
             .with_title(window.title())
             .with_decorations(window.decorations_now().is_system())
             .with_resizable(window.is_resizable())
-            .with_window_icon(window.icon_ref().as_ref().and_then(to_os_icon))
-            .with_inner_size(LogicalSize::new((size.w * ui_scale) as f64, (size.h * ui_scale) as f64));
+            .with_window_icon(window.icon_ref().as_ref().and_then(to_os_icon));
+        // On iOS it would get that size in a corner of the screen.
+        if !cfg!(target_os = "ios") {
+            attrs = attrs.with_inner_size(LogicalSize::new((size.w * ui_scale) as f64, (size.h * ui_scale) as f64));
+        }
         attrs.min_inner_size = min_size.map(Into::into);
         #[cfg(target_os = "linux")]
         if let Some(id) = crate::ui::window::app_id() {
             // Sets it for X11 too.
             use winit::platform::wayland::WindowAttributesExtWayland;
             attrs = attrs.with_name(id.clone(), id);
+        }
+        #[cfg(target_os = "ios")]
+        if let Some(screen) = el.primary_monitor() {
+            use winit::platform::ios::WindowAttributesExtIOS;
+            attrs = attrs.with_scale_factor(screen.scale_factor());
         }
         let os = Arc::new(el.create_window(attrs).expect("failed to create window"));
         let output = self.output_for(el, &os);
@@ -437,6 +468,8 @@ impl Runtime {
                 ctrl_click: false,
                 #[cfg(target_os = "macos")]
                 typing_at: None,
+                #[cfg(target_os = "ios")]
+                status_bar_on: None,
             },
         );
         id
@@ -515,6 +548,10 @@ impl Runtime {
         #[cfg(feature = "gpu")]
         self.unpresented.remove(&id);
         if Some(id) == self.main_id || self.windows.is_empty() {
+            // iOS knows no other way for an app to end.
+            if cfg!(target_os = "ios") {
+                std::process::exit(0);
+            }
             el.exit();
         }
     }
@@ -569,10 +606,15 @@ impl Runtime {
     }
 
     fn redraw(&mut self, id: WindowId) {
+        // iOS ends apps that use the GPU there. `resumed` draws again.
+        #[cfg(target_os = "ios")]
+        if ios::in_background() {
+            return;
+        }
         let Some(win) = self.windows.get_mut(&id) else {
             return;
         };
-        let size = win.os.inner_size();
+        let size = window_size(&win.os);
         let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else {
             return;
         };
@@ -655,7 +697,7 @@ impl Runtime {
         let logical = win.os.logical_size();
         let maximized = Host::is_maximized(&*win.os);
         let decorations = win.view.window.decorations_now();
-        win.view.lay_out(&self.text, decorations.content_rect(logical, maximized), insets_now(), scale);
+        win.view.lay_out(&self.text, decorations.content_rect(logical, maximized), insets_now(&win.os), scale);
 
         let (width, height) = (size.width as usize, size.height as usize);
         let view = &win.view;
@@ -695,7 +737,12 @@ impl Runtime {
         win.sync_input_method();
         // Something is animating: draw again as soon as possible.
         if crate::ui::animation::take_frame_request() {
-            win.os.request_redraw();
+            // iOS ignores requests made while it is drawing.
+            if cfg!(target_os = "ios") {
+                self.paced.insert(id, Instant::now());
+            } else {
+                win.os.request_redraw();
+            }
         }
     }
 }
@@ -738,12 +785,16 @@ impl Runtime {
 
     /// Keep the on-screen keyboard in step with the focused widget. `tapped`:
     /// a tap just ended.
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_os = "ios"))]
     fn sync_keyboard(&mut self, tapped: bool) {
         let Some(win) = self.main_id.and_then(|id| self.windows.get_mut(&id)) else {
             return;
         };
-        if self.keyboard.sync(&win.view.window, tapped) {
+        #[cfg(target_os = "android")]
+        let changed = self.keyboard.sync(&win.view.window, tapped);
+        #[cfg(target_os = "ios")]
+        let changed = self.keyboard.sync(&win.os, &win.view.window, tapped);
+        if changed {
             win.view.show_field = true;
             win.os.request_redraw();
         }
@@ -756,6 +807,13 @@ impl ApplicationHandler for Runtime {
             let id = self.create_window(el, main);
             self.main_id = Some(id);
             self.open_queued(el);
+        }
+        #[cfg(target_os = "ios")]
+        {
+            for w in self.windows.values() {
+                ios::show_in_scene(&w.os);
+            }
+            self.redraw_all();
         }
         // Back from the background: the windows need new surfaces.
         self.suspended = false;
@@ -793,7 +851,7 @@ impl ApplicationHandler for Runtime {
     }
 
     /// The on-screen keyboard did something.
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_os = "ios"))]
     fn user_event(&mut self, el: &ActiveEventLoop, _: ()) {
         while let Some(key) = self.keyboard.next_key() {
             let Some(win) = self.main_id.and_then(|id| self.windows.get_mut(&id)) else {
@@ -818,13 +876,20 @@ impl ApplicationHandler for Runtime {
             if wake::run_woken() {
                 self.after_handlers(el);
             }
-            #[cfg(target_os = "android")]
+            #[cfg(any(target_os = "android", target_os = "ios"))]
             self.sync_keyboard(false);
             // The system bars or the keyboard came, went or moved.
-            #[cfg(target_os = "android")]
+            #[cfg(any(target_os = "android", target_os = "ios"))]
             for w in self.windows.values() {
-                if w.view.insets != insets_now() {
+                if w.view.insets != insets_now(&w.os) {
                     w.os.request_redraw();
+                }
+            }
+            #[cfg(target_os = "ios")]
+            for w in self.windows.values_mut() {
+                let background = theme::current().background;
+                if w.status_bar_on.replace(background) != Some(background) {
+                    ios::status_bar_on(&w.os, background);
                 }
             }
         }
@@ -1030,13 +1095,22 @@ impl ApplicationHandler for Runtime {
                 let after = win.view.touch(&*win.os, touch.id, touch.phase, px);
                 let tapped = win.view.take_tapped();
                 self.after(el, id, after);
-                #[cfg(target_os = "android")]
+                #[cfg(any(target_os = "android", target_os = "ios"))]
                 if tapped {
                     self.sync_keyboard(true);
                 }
                 let _ = tapped;
             }
-            WindowEvent::RedrawRequested => self.redraw(id),
+            WindowEvent::RedrawRequested => {
+                self.redraw(id);
+                // iOS draws after `about_to_wait`, which has to see to the
+                // next frame and timers started since: go around once more.
+                // Not in the background, where that would never end.
+                #[cfg(target_os = "ios")]
+                if !ios::in_background() {
+                    el.set_control_flow(ControlFlow::WaitUntil(Instant::now()));
+                }
+            }
             _ => {}
         }
     }

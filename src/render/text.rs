@@ -52,6 +52,7 @@ pub struct Text {
 }
 
 /// Tried in order when `LIMITLESS_UI_FONT` is not set.
+#[cfg(not(target_os = "ios"))]
 const FONT_CANDIDATES: &[&str] = &[
     // Linux
     "/usr/share/fonts/noto/NotoSans-Regular.ttf",
@@ -106,18 +107,30 @@ impl Text {
         Self { emoji, ..self }
     }
 
-    /// Load `$LIMITLESS_UI_FONT`, or the first system font found. Emoji come
+    /// Load `$LIMITLESS_UI_FONT`, or the first system font found (on iOS,
+    /// before that one, the app's own `limitless-ui-font.ttf`). Emoji come
     /// from `$LIMITLESS_UI_EMOJI_FONT` or the system's emoji fonts.
     pub fn load_default() -> Result<Self, String> {
         let env = std::env::var("LIMITLESS_UI_FONT").ok();
-        let paths = env.iter().map(String::as_str).chain(FONT_CANDIDATES.iter().copied());
-        for path in paths {
-            if let Ok(bytes) = std::fs::read(path) {
-                let text = Self::from_bytes(bytes)?;
-                #[cfg(feature = "emoji")]
-                let text = text.with_emoji(EmojiFonts::system());
-                return Ok(text);
-            }
+        #[cfg(not(target_os = "ios"))]
+        let candidates = env.iter().map(String::as_str).chain(FONT_CANDIDATES.iter().copied());
+        #[cfg(not(target_os = "ios"))]
+        let mut files = candidates.filter_map(|path| std::fs::read(path).ok());
+        #[cfg(target_os = "ios")]
+        let mut files = {
+            let bundled = std::env::current_exe().ok().map(|exe| exe.with_file_name("limitless-ui-font.ttf"));
+            let own = env.map(Into::into).into_iter().chain(bundled).filter_map(|path| std::fs::read(path).ok());
+            // Some system fonts keep their outlines in a way only Apple knows.
+            let usable = |font: &Vec<u8>| {
+                Self::from_bytes(font.clone()).is_ok_and(|text| !text.glyph('A', 20.0).coverage.is_empty())
+            };
+            own.chain(crate::platform::ios::fonts::text_fonts().filter(usable))
+        };
+        if let Some(bytes) = files.next() {
+            let text = Self::from_bytes(bytes)?;
+            #[cfg(feature = "emoji")]
+            let text = text.with_emoji(EmojiFonts::system());
+            return Ok(text);
         }
         Err("no usable font found; set LIMITLESS_UI_FONT=/path/to/font.ttf".into())
     }

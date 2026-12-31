@@ -19,6 +19,10 @@ const RECENT: Duration = Duration::from_millis(100);
 const SLOWEST: f32 = 30.0;
 /// How quickly let-go scrolling slows down: by e every 1/`FRICTION` seconds.
 const FRICTION: f32 = 2.5;
+/// How far in (logical pixels) a swipe that goes back starts at most, and how
+/// far it must go.
+pub(crate) const BACK_EDGE: f32 = 24.0;
+const BACK_DISTANCE: f32 = 60.0;
 
 /// How much two fingers must move apart or together, relative to where they
 /// came down, to be pinching rather than resting.
@@ -35,6 +39,8 @@ pub(crate) enum Mode {
     Scroll(Axis),
     /// Acts as the mouse with its button held.
     Drag,
+    /// Swiping in from the left edge, to go back.
+    Back,
     /// Nothing more to do until it is lifted.
     Done,
 }
@@ -60,6 +66,8 @@ pub(crate) enum Lift {
     Fling(Axis, f32),
     /// The end of a drag.
     Drop,
+    /// Go back a page.
+    Back,
 }
 
 /// One finger, from touching the screen until it is lifted.
@@ -101,7 +109,7 @@ impl Touch {
             }
             Mode::Scroll(axis) => Move::Scroll(axis, along(axis, at) - along(axis, from)),
             Mode::Drag => Move::Drag,
-            Mode::Done => Move::Nothing,
+            Mode::Back | Mode::Done => Move::Nothing,
         }
     }
 
@@ -110,6 +118,8 @@ impl Touch {
             Mode::Waiting if self.taps => Lift::Tap,
             Mode::Waiting | Mode::Done => Lift::Nothing,
             Mode::Drag => Lift::Drop,
+            Mode::Back if self.last.x - self.start.x >= BACK_DISTANCE => Lift::Back,
+            Mode::Back => Lift::Nothing,
             Mode::Scroll(axis) => {
                 let mut recent = self.trail.iter().filter(|(t, _)| now.duration_since(*t) <= RECENT);
                 let Some((since, from)) = recent.next() else { return Lift::Nothing };

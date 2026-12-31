@@ -9,7 +9,7 @@ repository = "https://github.com/LimitlessSoft/limitless-ui"
 
 # Themes, icon sets and the device preview ship as separate packages in packages/.
 [workspace]
-members = [".", "packages/*", "demos/android"]
+members = [".", "packages/*", "demos/android", "demos/ios"]
 
 [dependencies]
 winit = "0.30"      # window + input only, no drawing
@@ -38,6 +38,17 @@ memmap2 = { version = "0.9", optional = true }
 objc2 = "0.5"
 objc2-app-kit = { version = "0.2", default-features = false, features = ["std", "NSPasteboard", "NSResponder", "NSView", "NSWindow"] }
 objc2-foundation = { version = "0.2", default-features = false, features = ["std", "NSArray", "NSDictionary", "NSEnumerator", "NSObject", "NSString", "NSUserDefaults", "NSValue"] }
+
+# iOS: scenes, the keyboard and the clipboard, with the versions winit uses.
+# CoreText hands out the system's fonts; it comes with the ones wgpu and
+# softbuffer use.
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2 = "0.5"
+objc2-foundation = { version = "0.2", default-features = false, features = ["std", "NSArray", "NSDictionary", "NSEnumerator", "NSGeometry", "NSNotification", "NSObject", "NSRange", "NSSet", "NSString", "NSValue"] }
+objc2-ui-kit = { version = "0.2", default-features = false, features = ["std", "UIApplication", "UIBarButtonItem", "UIBarItem", "UIGeometry", "UIImage", "UIPasteboard", "UIResponder", "UIScene", "UIScreen", "UIScrollView", "UITextInputTraits", "UITextView", "UIToolbar", "UIView", "UIWindow", "UIWindowScene"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFAttributedString", "CFCGTypes", "CFData", "CFDictionary", "CFString"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGBitmapContext", "CGColorSpace", "CGContext", "CGImage"] }
+objc2-core-text = { version = "0.3", default-features = false, features = ["std", "CTFont", "CTFontDescriptor", "CTLine", "CTRun", "CTStringAttributes", "objc2-core-graphics"] }
 
 [features]
 default = ["gpu", "emoji"]
