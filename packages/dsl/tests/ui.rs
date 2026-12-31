@@ -224,7 +224,7 @@ fn screen_readers_get_the_names() {
     use_test_font();
     let ui = Ui::parse(
         "Stack vertical {
-            Button with_icon=Trash accessible_name=\"Delete\" accessible_description=\"Can't be undone\"
+            Button with_icon=Close accessible_name=\"Delete\" accessible_description=\"Can't be undone\"
             Slider 0 100 accessible_name=\"Volume\"
         }",
     )
