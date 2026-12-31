@@ -115,7 +115,7 @@ impl Access {
             self.sent = HashMap::new();
             return false;
         }
-        self.tree.is_none() && self.shared.wants_all.load(Ordering::Acquire)
+        self.shared.wants_all.load(Ordering::Acquire)
     }
 
     /// After a frame: tell the tools what changed. `changed`: the picture
@@ -128,7 +128,8 @@ impl Access {
         changed: bool,
         bar: impl FnOnce() -> Vec<TitleButton>,
     ) {
-        if !self.shared.active.load(Ordering::Acquire) || !(changed || self.stale || self.tree.is_none()) {
+        let new = changed || self.stale || self.shared.wants_all.load(Ordering::Acquire);
+        if !new || !self.shared.active.load(Ordering::Acquire) {
             return;
         }
         self.stale = false;

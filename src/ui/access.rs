@@ -190,6 +190,7 @@ pub enum AccessAction {
 }
 
 /// What a node has below it: a part of the same widget, or another widget.
+#[allow(clippy::large_enum_variant)] // nearly all are parts
 pub enum AccessChild {
     Part(AccessNode),
     Widget(Box<dyn Widget>),
@@ -718,6 +719,7 @@ impl AccessTree {
     }
 
     /// Which of the title bar's buttons node `id` is.
+    #[cfg_attr(not(all(feature = "accessibility", not(target_os = "android"))), allow(dead_code))]
     pub(crate) fn title_button(&self, id: u64) -> Option<usize> {
         let item = self.get(id).filter(|i| i.widget == TITLE_BAR)?;
         item.part.map(|key| key as usize)

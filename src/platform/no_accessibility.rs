@@ -14,9 +14,10 @@ pub(crate) struct Access;
 
 pub(crate) const HIDDEN_FIRST: bool = false;
 
+#[allow(dead_code)] // never made here
 pub(crate) enum Request {
-    #[allow(dead_code)] // never made here
     TitleButton(usize),
+    Do,
 }
 
 impl Request {
