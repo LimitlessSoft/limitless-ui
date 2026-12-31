@@ -33,6 +33,7 @@ pub mod prelude {
     pub use crate::render::frame::Frame;
     pub use crate::render::text::Text;
     pub use crate::ui::animation::{frames_drawn, request_frame};
+    pub use crate::ui::caret::set_caret_blink;
     pub use crate::ui::chrome::{Decorations, TitleBar};
     pub use crate::ui::clipboard;
     pub use crate::ui::container::{ChildData, Children, Container};

@@ -17,6 +17,7 @@ use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::clusters::{self, clusters};
 use crate::render::text::Text;
+use crate::ui::caret::Blink;
 use crate::ui::clipboard;
 use crate::ui::finger;
 use crate::ui::icons::{self, Icon};
@@ -203,6 +204,7 @@ pub(crate) struct Editor {
     /// Bring the caret into view on the next layout (it moved, or the text
     /// changed). Off after that, so the wheel can scroll away from it.
     follow_caret: Cell<bool>,
+    blink: Blink,
     /// The text's full size, from the last layout.
     content: Cell<Size>,
     /// Colored ranges of the text, from `syntax`.
@@ -265,6 +267,7 @@ impl Editor {
             caret_at: Cell::new(Point::ZERO),
             scroll: Cell::new(Point::ZERO),
             follow_caret: Cell::new(true),
+            blink: Blink::default(),
             content: Cell::new(Size::default()),
             spans: RefCell::new(Vec::new()),
         }
@@ -1701,7 +1704,9 @@ impl Editor {
                 }
                 self.paint_line(canvas, layout, line, at);
             }
-            if focused && !self.read_only.get() {
+            if !focused || self.read_only.get() {
+                self.blink.stop();
+            } else if self.blink.shows(self.caret.get(), content.len()) {
                 let c = self.caret_at.get();
                 let caret =
                     Rect::new(Point::new(x0 + c.x, view.y + c.y - scroll.y), Size::new(CARET_WIDTH, line_height));

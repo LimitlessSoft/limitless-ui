@@ -54,6 +54,7 @@ leaves only the CPU renderer and text without color emoji.
 | Glyph bitmaps | `ab_glyph` |
 | Reading emoji fonts (optional) | `ttf-parser`, and `png` for those made of pictures |
 | Wiping passwords from memory | `zeroize` |
+| System clipboard on Linux and Windows | `arboard`, and `smithay-clipboard` on Wayland |
 | Shapes, antialiasing, text placement | **ours**: `src/render/canvas.rs` |
 | Painting emoji | **ours**: `src/render/emoji.rs` |
 | Widgets, layout, hit-testing | **ours**: `src/ui/` |
@@ -197,7 +198,7 @@ Like WinForms: create a window, create widgets, add them.
   toggle resizable side panels; `dock()` gives the panel for toolbars and status bars.
 - Every widget has `parent()` (the container it is in) and `window()`.
 - `TextBox` (one line) and `TextArea` (many lines) take keyboard input once clicked; `on_change` runs after each edit.
-- Editing in both: selection (Shift+keys, drag, double/triple click), clipboard (`Ctrl+C/X/V`, `Cmd` on macOS; via `clipboard`, the system's on macOS and Android, elsewhere in-app unless you `clipboard::set_provider` a system one), undo/redo, word moves. `TextArea` adds line numbers, current-line highlight, auto-indent, bracket closing, block indent, moving/duplicating lines (`Alt+Up/Down`), read-only, `max_length`, find/replace and `go_to_line`.
+- Editing in both: selection (Shift+keys, drag, double/triple click), clipboard (`Ctrl+C/X/V`, `Cmd` on macOS; via `clipboard`, the system's unless you `clipboard::set_provider` another), undo/redo, word moves. The caret blinks until some seconds after the last change; `set_caret_blink(false)` keeps it on. `TextArea` adds line numbers, current-line highlight, auto-indent, bracket closing, block indent, moving/duplicating lines (`Alt+Up/Down`), `word_wrap`, read-only, `max_length`, find/replace and `go_to_line`.
 - `TextArea::syntax(Syntax::rust())` colors code. Presets: Rust, C, C#, JavaScript, Python; `Syntax::new("Lua").keywords(..).line_comment("--")` for any other language. Colors come from `Theme::syntax`.
 - `CodeBlock::new(code).syntax(Syntax::rust()).title("main.rs").highlight_lines(&[3]).max_rows(12)`: read-only code with line numbers; scrolls with the wheel (Shift for sideways). `on_copy` adds a copy button that hands you the code.
 - `set_theme(theme)` swaps the whole look. `override_theme(|t| t.radius = 0.0)` changes part of it
@@ -350,8 +351,8 @@ makes a worktree off `origin/develop` next to this checkout.
 ## Roadmap
 
 - [x] Keyboard input, focus, `TextBox` / `TextArea`
-- [x] Text selection, clipboard (the system's on macOS and Android, elsewhere in-app and pluggable), undo/redo
-- [ ] Word wrap, blinking caret, system clipboard built in on Linux and Windows
+- [x] Text selection, clipboard (the system's), undo/redo
+- [x] Word wrap, blinking caret, system clipboard built in on Linux and Windows
 - [x] Alignment, expand/fill, fixed sizes in `Stack`
 - [x] Images
 - [ ] Borders/strokes, shadows

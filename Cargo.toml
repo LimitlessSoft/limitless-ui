@@ -39,6 +39,16 @@ objc2 = "0.5"
 objc2-app-kit = { version = "0.2", default-features = false, features = ["std", "NSPasteboard", "NSResponder", "NSView", "NSWindow"] }
 objc2-foundation = { version = "0.2", default-features = false, features = ["std", "NSArray", "NSDictionary", "NSEnumerator", "NSObject", "NSString", "NSUserDefaults", "NSValue"] }
 
+# The clipboard, which winit leaves to others. On Wayland it has to go through
+# the window's own connection: `smithay-clipboard`, in the version that shares
+# winit's `smithay-client-toolkit`.
+[target.'cfg(all(unix, not(any(target_os = "android", target_os = "macos", target_os = "ios"))))'.dependencies]
+arboard = { version = "3", default-features = false }
+smithay-clipboard = "0.7.2, <0.7.3"
+
+[target.'cfg(windows)'.dependencies]
+arboard = { version = "3", default-features = false }
+
 [features]
 default = ["gpu", "emoji"]
 # The GPU renderer (wgpu). Without it every window uses the CPU renderer.

@@ -49,7 +49,7 @@ use crate::ui::widgets::editor::Editor;
 /// With the mouse: click to place the caret, drag or Shift+click to select,
 /// double-click for a word, triple-click for a line.
 ///
-/// Copy and paste use `clipboard`, which by default stays within the app.
+/// Copy and paste use `clipboard`, which is the system's unless you set another.
 ///
 /// Cloning gives another handle to the same area, not a copy.
 #[derive(Clone)]

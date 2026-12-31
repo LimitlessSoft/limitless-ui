@@ -6,6 +6,7 @@ use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::caret::Blink;
 use crate::ui::finger;
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
@@ -94,6 +95,7 @@ struct Inner {
     searchable: Cell<bool>,
     /// What has been typed to filter the open list.
     query: RefCell<String>,
+    blink: Blink,
     /// Several items can be checked.
     multi: Cell<bool>,
     /// The checked items, in item order (`multi`).
@@ -132,6 +134,7 @@ impl ComboBox {
             groups: RefCell::new(Vec::new()),
             searchable: Cell::new(false),
             query: RefCell::new(String::new()),
+            blink: Blink::default(),
             multi: Cell::new(false),
             checked: RefCell::new(Vec::new()),
             clearable: Cell::new(false),
@@ -614,6 +617,9 @@ impl ComboBox {
         let text_area = self.text_area();
         let query = self.0.query.borrow().clone();
         self.0.chip_hits.borrow_mut().clear();
+        if !open {
+            self.0.blink.stop();
+        }
         if open && self.0.searchable.get() {
             // The search text, with a caret after it.
             let font = t.font_size;
@@ -625,7 +631,9 @@ impl ComboBox {
                 canvas.draw_text(&shown, Point::new(text_area.x, y), font, color);
                 let caret_x = if query.is_empty() { 0.0 } else { canvas.text().measure(&query, font).w };
                 let caret = Rect::new(Point::new(text_area.x + caret_x, y), Size::new(1.5, line));
-                canvas.fill_rect(caret, t.text);
+                if self.0.blink.shows(query.len(), query.len()) {
+                    canvas.fill_rect(caret, t.text);
+                }
             });
         } else if self.0.multi.get() && !self.0.checked.borrow().is_empty() {
             canvas.with_clip(text_area, |canvas| self.paint_chips(canvas, text_area));

@@ -1,4 +1,5 @@
 pub mod animation;
+pub mod caret;
 pub mod chrome;
 pub mod clipboard;
 pub mod container;
