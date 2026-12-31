@@ -15,8 +15,11 @@ struct Client {
 
 impl Client {
     fn start() -> Self {
-        let mut server = Command::new(env!("CARGO_BIN_EXE_limitless-ui-mcp"))
-            .env("LIMITLESS_UI_FONT", concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fonts/DejaVuSans.ttf"))
+        // At run time, as CI runs the tests elsewhere than it built them.
+        let package = std::env::var("CARGO_MANIFEST_DIR").expect("run by cargo");
+        let program = std::env::var("CARGO_BIN_EXE_limitless-ui-mcp");
+        let mut server = Command::new(program.unwrap_or(env!("CARGO_BIN_EXE_limitless-ui-mcp").into()))
+            .env("LIMITLESS_UI_FONT", format!("{package}/../../tests/fonts/DejaVuSans.ttf"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()

@@ -315,6 +315,26 @@ It also draws a file to a PNG without a window, and lists every widget and prope
 To make your own container: embed a `Children`, implement `Container::children()`,
 and return `Some(self)` from `Widget::as_container()`.
 
+## Building with AI tools
+
+- **MCP server** (`packages/mcp`, `limitless-ui-mcp`): Claude Code, Cursor and others look up widgets, methods and examples in it, check
+  `.lui` files and get a picture of them. See [its README](packages/mcp/README.md).
+
+  ```sh
+  cargo install limitless-ui-mcp
+  claude mcp add limitless-ui -- limitless-ui-mcp
+  ```
+
+- **[llms.txt](llms.txt)**: where to find what, for tools that read files. **[llms-full.txt](llms-full.txt)** has it all: the
+  [guide](packages/mcp/docs/guide.md), the `.lui` format and the public API.
+
+The API reference and the examples are generated from the source. After a change to the public API, its documentation or a demo, write
+them again, or a test fails:
+
+```sh
+UPDATE_AI_DOCS=1 cargo test -p limitless-ui-mcp --test generated
+```
+
 ## CI
 
 CI runs on our own **ci-runners** host machines (self-hosted runners), not GitHub-hosted runners.
@@ -390,7 +410,7 @@ git push origin v0.1.0
 
 ### crates.io
 
-The library, the themes, the device preview and the DSL are published by hand, from the tagged commit:
+The library, the themes, the device preview, the DSL and the MCP server are published by hand, from the tagged commit:
 
 ```sh
 cargo publish --workspace --dry-run   # packages and builds all of them, uploads nothing
@@ -433,7 +453,7 @@ makes a worktree off `origin/develop` next to this checkout.
 - [ ] Shaping (HarfBuzz/rustybuzz) for complex scripts
 - [ ] Accessibility tree (AccessKit)
 - [x] The DSL: interfaces in a text file, with hot reload (see Interfaces in a file)
-- [ ] After first release: an MCP server and AI-facing docs (e.g. `llms.txt`), so people can use AI tools to build with the library
+- [x] An MCP server and AI-facing docs (`llms.txt`), so people can use AI tools to build with the library (see Building with AI tools)
 
 ## License
 

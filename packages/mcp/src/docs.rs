@@ -169,13 +169,14 @@ impl Library {
             for ArgInfo { name, ty, optional, .. } in &c.values {
                 let _ = write!(line, " <{name}: {ty}{}>", if *optional { ", optional" } else { "" });
             }
-            let _ = writeln!(out, "- `{line}`: {}", c.doc);
+            let _ = writeln!(out, "- `{line}`{}{}", if c.doc.is_empty() { "" } else { ": " }, c.doc);
         }
         let children = match &widget.children {
             ChildRule::Nothing => "nothing".to_string(),
             ChildRule::Widgets => "widgets".to_string(),
             ChildRule::OneWidget => "one widget".to_string(),
             ChildRule::Parts(names) => names.join(", "),
+            _ => "see the documentation".to_string(),
         };
         let _ = writeln!(out, "\nIn its braces: {children}.");
         if widget.role == Role::Overlay {
@@ -186,10 +187,11 @@ impl Library {
         properties(&mut out, "Properties every widget has", &self.schema.common);
         let enums = self.schema.enums();
         let all = || widget.properties.iter().chain(&widget.child_properties).chain(&self.schema.common);
-        let types: Vec<String> =
-            all().map(|p| &p.ty).chain(widget.constructors.iter().flat_map(|c| c.values.iter().map(|v| &v.ty)))
-                .map(ToString::to_string)
-                .collect();
+        let types: Vec<String> = all()
+            .map(|p| &p.ty)
+            .chain(widget.constructors.iter().flat_map(|c| c.values.iter().map(|v| &v.ty)))
+            .map(ToString::to_string)
+            .collect();
         let used: Vec<_> = enums.iter().filter(|(name, _)| types.iter().any(|t| mentions(t, name))).collect();
         if !used.is_empty() {
             out.push_str("\nValues:\n\n");
@@ -247,12 +249,12 @@ impl Library {
         }
         let mut found: Vec<(usize, String)> = Vec::new();
         // Words in the name count most.
-        let mut consider = |name: &str, rest: &str, line: &dyn Fn() -> String| {
+        let mut consider = |name: &str, rest: &str, weight: usize, line: &dyn Fn() -> String| {
             let (name, rest) = (name.to_lowercase(), rest.to_lowercase());
             let mut score = 0;
             for word in &words {
                 score += match () {
-                    _ if name == *word => 20,
+                    _ if name == *word => 20 * weight,
                     _ if name.contains(word) => 8,
                     _ if rest.contains(word) => 1,
                     _ => return,
@@ -261,19 +263,24 @@ impl Library {
             found.push((score, line()));
         };
         for item in &self.api {
-            consider(&item.name, &item.doc, &|| format!("{} ({}): {}", item.name, item.kind, first_sentence(&item.doc)));
+            // Things come before methods called the same.
+            consider(&item.name, &item.doc, 2, &|| {
+                format!("{} ({}): {}", item.name, item.kind, first_sentence(&item.doc))
+            });
             if item.kind == "enum" {
-                consider("", &format!("{} {}", item.name, item.decl), &|| format!("{} (enum): its values", item.name));
+                consider("", &format!("{} {}", item.name, item.decl), 1, &|| {
+                    format!("{} (enum): its values", item.name)
+                });
             }
             for m in &item.methods {
                 // The type's name too, as in "table sort".
-                consider(m.name(), &format!("{} {}", item.name, m.doc), &|| {
+                consider(m.name(), &format!("{} {}", item.name, m.doc), 1, &|| {
                     format!("{}: {}  -- {}", item.name, m.sig, first_sentence(&m.doc))
                 });
             }
         }
         for e in &self.examples {
-            consider(&e.title(), &e.code, &|| format!("example: {}", e.title()));
+            consider(&e.title(), &e.code, 1, &|| format!("example: {}", e.title()));
         }
         if found.is_empty() {
             return format!("Nothing has all of \"{query}\". Try fewer or other words, or `list_widgets`.");

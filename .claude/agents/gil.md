@@ -20,7 +20,9 @@ completion.
   files) and the device preview (the app on simulated phones,
   `cargo run -p limitless-device-preview --example demo`) in `packages/`. A new widget, builder method,
   event or icon also goes into the DSL's table (`packages/dsl/src/widgets/`); its tests fail until it
-  does. The demo
+  does. `packages/mcp` is the MCP server and AI-facing docs, generated from the source: after a change to
+  the public API, its documentation or a demo, run
+  `UPDATE_AI_DOCS=1 cargo test -p limitless-ui-mcp --test generated`. The demo
   (`cargo run --example general`, `demos/general/`) shows every widget; each demo example is a
   `fn(&Panel) -> &'static str` that adds widgets and returns its own code. Keep that shape: the
   website (`../limitless-ui-web`) renders these files unchanged into its gallery.

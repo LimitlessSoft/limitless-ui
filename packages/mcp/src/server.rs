@@ -5,7 +5,7 @@ use std::sync::Arc;
 use base64::Engine;
 use limitless_ui::prelude::Theme;
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerInfo};
+use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
 use rmcp::{schemars, tool, tool_handler, tool_router, ErrorData, ServerHandler};
 use serde::Deserialize;
 
@@ -204,9 +204,8 @@ impl Server {
             Ok(theme) => theme,
             Err(e) => return Ok(answer(Err(e))),
         };
-        let draw = move || {
-            limitless_dsl::render_png(&input.source, width, height, Some(theme())).map_err(|e| e.to_string())
-        };
+        let draw =
+            move || limitless_dsl::render_png(&input.source, width, height, Some(theme())).map_err(|e| e.to_string());
         Ok(match on_own_thread(draw).await.and_then(|r| r) {
             Ok(png) => {
                 let data = base64::engine::general_purpose::STANDARD.encode(png);
@@ -225,8 +224,8 @@ impl Default for Server {
 
 #[tool_handler]
 impl ServerHandler for Server {
-    fn get_info(&self) -> ServerInfo {
-        ServerInfo::new(ServerCapabilities::builder().enable_tools().build())
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("limitless-ui", env!("CARGO_PKG_VERSION")))
             .with_instructions(INSTRUCTIONS)
     }

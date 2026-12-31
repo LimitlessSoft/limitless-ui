@@ -12,8 +12,13 @@ use std::path::{Path, PathBuf};
 
 use limitless_ui_mcp::docs::{Example, Item, Library, Method};
 
+/// At run time, as CI runs the tests elsewhere than it built them.
+fn package() -> PathBuf {
+    std::env::var_os("CARGO_MANIFEST_DIR").expect("run by cargo").into()
+}
+
 fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    package().join("../..")
 }
 
 fn read(path: impl AsRef<Path>) -> String {
@@ -137,7 +142,14 @@ fn extract(source: &str, module: &str, wanted: &BTreeSet<String>, items: &mut BT
                 let name = if wanted.contains(&name) { name } else { format!("{module}::{name}") };
                 items.insert(name.clone(), Item { name, kind: "fn".into(), doc, decl, ..Item::default() });
             } else if ["struct", "enum", "trait", "type"].contains(&kind) {
-                let whole = until(text, &mut lines, |s| s.ends_with(';') || s.ends_with("\n}") || s.ends_with("{}"));
+                let ends = |s: &str| {
+                    if s.contains('{') {
+                        s.ends_with("\n}") || (s.ends_with("{}") && !s.contains('\n'))
+                    } else {
+                        s.ends_with(';')
+                    }
+                };
+                let whole = until(text, &mut lines, ends);
                 let item = items.entry(name.clone()).or_default();
                 (item.name, item.kind, item.doc) = (name, kind.into(), doc);
                 item.decl = declaration(kind, &whole);
@@ -147,7 +159,7 @@ fn extract(source: &str, module: &str, wanted: &BTreeSet<String>, items: &mut BT
 }
 
 /// What to show of a type's declaration: not a struct's private fields, nor
-/// the bodies of a trait's methods.
+/// the bodies of a trait's methods (`{ .. }`: it has one).
 fn declaration(kind: &str, whole: &str) -> String {
     match kind {
         "struct" if !whole.contains("\n    pub ") => signature(whole.split('(').next().unwrap()),
@@ -174,10 +186,11 @@ fn declaration(kind: &str, whole: &str) -> String {
                 if in_body {
                     in_body = line != "    }";
                 } else if let (true, Some(head)) = (i > 0, line.strip_suffix(" {")) {
-                    let _ = writeln!(out, "{head};");
+                    let _ = writeln!(out, "{head} {{ .. }}");
                     in_body = true;
                 } else {
-                    let _ = writeln!(out, "{}", line.strip_suffix(" {}").map_or(line.into(), |l| format!("{l};")));
+                    let _ =
+                        writeln!(out, "{}", line.strip_suffix(" {}").map_or(line.into(), |l| format!("{l} {{ .. }}")));
                 }
             }
             out.trim_end().to_string()
@@ -370,7 +383,7 @@ fn the_committed_files_match_the_source() {
     assert!(button.methods.iter().any(|m| m.sig.starts_with("pub fn on_click(")), "{button:?}");
     assert!(examples.len() > 200, "only {} examples", examples.len());
 
-    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("data");
+    let data = package().join("data");
     check(&data.join("api.json"), &json(&api));
     check(&data.join("examples.json"), &json(&examples));
     let library = Library { api, examples, ..Library::default() };
