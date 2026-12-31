@@ -391,6 +391,12 @@ mod tests {
     }
 
     #[test]
+    fn the_guide_names_this_version() {
+        let (major, minor) = (env!("CARGO_PKG_VERSION_MAJOR"), env!("CARGO_PKG_VERSION_MINOR"));
+        assert!(GUIDE.contains(&format!("limitless-ui = \"{major}.{minor}\"")), "change it in docs/guide.md");
+    }
+
+    #[test]
     fn the_first_sentence() {
         assert_eq!(first_sentence("A field, e.g. for\nnames. More.\n\nEven more."), "A field, e.g. for names.");
         assert_eq!(first_sentence("One line"), "One line");
