@@ -15,6 +15,8 @@
 
 use std::collections::HashMap;
 
+use crate::render::text::GlyphRef;
+
 /// Size of the glyph atlas texture (square, one byte per pixel).
 pub(crate) const ATLAS: u32 = 2048;
 
@@ -84,8 +86,8 @@ pub(crate) struct Upload {
 #[derive(Default)]
 pub struct DisplayList {
     pub(crate) cmds: Vec<Cmd>,
-    /// Glyphs in the atlas, by character and pixel size (`None`: empty glyph).
-    pub(crate) glyphs: HashMap<(char, u32), Option<Slot>>,
+    /// Glyphs in the atlas, by pixel size (`None`: empty glyph).
+    pub(crate) glyphs: HashMap<(GlyphRef, u32), Option<Slot>>,
     /// Atlas shelf packing: where the current shelf is and how tall.
     shelf: (u32, u32, u32),
     /// Glyph coverage to copy into the atlas before drawing: slot, bytes.

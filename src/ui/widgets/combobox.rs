@@ -5,6 +5,8 @@ use std::rc::{Rc, Weak};
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
+use crate::render::clusters;
+use crate::render::line::Beside;
 use crate::render::text::Text;
 use crate::ui::finger;
 use crate::ui::icons::{self, Icon};
@@ -623,7 +625,7 @@ impl ComboBox {
                 let (shown, color) =
                     if query.is_empty() { ("Search...".to_string(), t.text_dim) } else { (query.clone(), t.text) };
                 canvas.draw_text(&shown, Point::new(text_area.x, y), font, color);
-                let caret_x = if query.is_empty() { 0.0 } else { canvas.text().measure(&query, font).w };
+                let caret_x = canvas.text().stops(&query, None, font).x_of(query.len(), Beside::Previous);
                 let caret = Rect::new(Point::new(text_area.x + caret_x, y), Size::new(1.5, line));
                 canvas.fill_rect(caret, t.text);
             });
@@ -684,7 +686,7 @@ impl ComboBox {
                 list.filter_changed();
             }
             Key::Backspace if searchable => {
-                self.0.query.borrow_mut().pop();
+                clusters::pop(&mut self.0.query.borrow_mut());
                 list.filter_changed();
             }
             Key::Edit(edit) if searchable => {

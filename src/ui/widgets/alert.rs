@@ -562,7 +562,7 @@ impl Widget for Alert {
                         canvas.draw_text(&wrapped[cut..b], Point::new(x, y), font, fg);
                     }
                 } else {
-                    canvas.draw_text(&wrapped[a..b], Point::new(x, y), font, fg);
+                    canvas.draw_text(&display_kit::wrapped_line(&wrapped, (a, b)), Point::new(x, y), font, fg);
                 }
                 y += line_h;
             }

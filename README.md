@@ -41,8 +41,9 @@ opt-level = 1
 opt-level = 3
 ```
 
-Cargo features: `gpu` and `emoji` (color emoji), both on by default, and `png` (load PNG images; `emoji` includes it). `default-features = false`
-leaves only the CPU renderer and text without color emoji.
+Cargo features: `gpu`, `emoji` (color emoji) and `shaping` (Arabic, Hebrew, Hindi, Thai and other scripts; see Text), all on by default, and
+`png` (load PNG images; `emoji` includes it). `default-features = false` leaves only the CPU renderer and text without color emoji, drawn
+character by character in the one font.
 
 ## What comes from outside vs. what is ours
 
@@ -53,8 +54,12 @@ leaves only the CPU renderer and text without color emoji.
 | GPU access (optional) | `wgpu` (Vulkan, Metal, DX12, OpenGL; never draws on its own) |
 | Glyph bitmaps | `ab_glyph` |
 | Reading emoji fonts (optional) | `ttf-parser`, and `png` for those made of pictures |
+| Joining and placing letters of complex scripts (optional) | `rustybuzz` (HarfBuzz in Rust) |
+| Text direction, scripts, character boundaries (optional) | `unicode-bidi`, `unicode-script`, `unicode-segmentation` |
+| Opening big system fonts without reading them whole (optional) | `memmap2` |
 | Wiping passwords from memory | `zeroize` |
 | Shapes, antialiasing, text placement | **ours**: `src/render/canvas.rs` |
+| Lines in several scripts and directions, caret and selection in them, finding fonts | **ours**: `src/render/shape.rs`, `line.rs`, `fallback.rs` |
 | Painting emoji | **ours**: `src/render/emoji.rs` |
 | Widgets, layout, hit-testing | **ours**: `src/ui/` |
 | Window model (WinForms-style: add widgets, `on_click`) | **ours**: `src/ui/window.rs` |
@@ -76,6 +81,10 @@ LIMITLESS_UI_FONT=/path/to/font.ttf cargo run --example general
 
 Emoji come from the system's emoji font: Noto Color Emoji on Linux, Segoe UI Emoji on Windows, Apple Color Emoji on macOS, and what the
 phone has on Android. `LIMITLESS_UI_EMOJI_FONT` names another one.
+
+Scripts the font lacks come from the system's fonts for them, found when such text first shows up (Noto on Linux and Android, what comes with
+Windows, macOS and iOS). On Linux the Noto fonts for the scripts you need must be installed. `LIMITLESS_UI_FALLBACK_FONTS` lists other font
+files to try first, separated as in `PATH`.
 
 ## macOS
 
@@ -176,6 +185,23 @@ run(window, &[Backend::Vulkan, Backend::Metal, Backend::Dx12, Backend::Gl, Backe
 - Backends that fail are reported on stderr with the reason, then the next one is tried.
 
 Both renderers draw the same picture: `src/render/gpu/` has a test comparing them pixel by pixel, and `cargo run --release --example general -- --gpu-audit` compares every demo page.
+
+## Text
+
+With the feature `shaping`, any text in any widget can be in scripts whose letters join, combine or change places, and in several at once:
+
+- Text goes from left to right or from right to left as its first letter does, each paragraph for itself. Numbers and words of the other
+  direction in it are put in their place. An invisible mark at the start (`\u{200f}`, `\u{200e}`) sets the direction.
+- `Label`, `TextBox` and `TextArea` put right-to-left lines on the right. `Align::Start` means where reading starts; `Align::End` is always the
+  right. Other widgets and the layout around are not mirrored.
+- `CodeBlock`, and a `TextArea` with a `syntax`, always go from left to right.
+- The caret, Backspace, selections and line breaks keep a letter together with its marks, and conjuncts whole. Left and Right move the caret
+  as seen on screen; Home, End, and Shift to select, go by the order of the text, so a selection can show in several parts.
+- Latin, Greek and Cyrillic text without combining marks is not shaped: it has no kerning or ligatures, and is as fast and as wide as without
+  the feature.
+- Lines break at spaces, or inside words that don't fit. There are no dictionaries, so Thai, Khmer and the like, and Chinese and Japanese,
+  break only where a line is full.
+- Which form Chinese characters take follows the kana or hangul around them, else the language in `LANG`, else simplified Chinese.
 
 ## Model
 
@@ -365,7 +391,7 @@ makes a worktree off `origin/develop` next to this checkout.
 - [ ] Input methods: show what is being composed (macOS), and support them on Linux and Windows
 - [x] Device preview: the app on simulated phones and tablets, one or several side by side, and screenshots of all of them
 - [ ] iOS
-- [ ] Shaping (HarfBuzz/rustybuzz) for complex scripts
+- [x] Shaping (rustybuzz) for complex scripts, right-to-left text and fonts for other scripts (see Text; only tried on Linux)
 - [ ] Accessibility tree (AccessKit)
 - [ ] The DSL
 - [ ] After first release: an MCP server and AI-facing docs (e.g. `llms.txt`), so people can use AI tools to build with the library

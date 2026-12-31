@@ -156,7 +156,7 @@ impl Widget for EmptyState {
         } else {
             display_kit::wrap_ranges(text, &description, body_font, text_max)
                 .into_iter()
-                .map(|(a, b)| description[a..b].to_string())
+                .map(|line| display_kit::wrapped_line(&description, line).into_owned())
                 .collect()
         };
         let body_w = lines.iter().map(|l| text.measure(l, body_font).w).fold(0.0, f32::max);

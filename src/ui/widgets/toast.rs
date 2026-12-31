@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::f32::consts::TAU;
 use std::rc::Rc;
@@ -6,13 +7,14 @@ use std::time::{Duration, Instant};
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
-use crate::render::text::Text;
+use crate::render::text::{is_rtl, Text};
 use crate::ui::animation::FrameClock;
 use crate::ui::animation::{ease_out, request_frame};
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
 use crate::ui::timer::after;
 use crate::ui::widget::{Constraints, Input, Widget, WidgetBase};
+use crate::ui::widgets::display_kit;
 use crate::ui::window::Window;
 
 /// How long a toast stays up by default.
@@ -809,10 +811,12 @@ fn union(a: Rect, b: Rect) -> Rect {
 }
 
 /// Break `s` into lines no wider than `max` (a word longer than that gets a
-/// line of its own). `\n` always breaks.
+/// line of its own). `\n` always breaks. Lines read in the direction of the
+/// paragraph they are from.
 pub(crate) fn wrap(text: &Text, s: &str, font: f32, max: f32) -> Vec<String> {
     let mut lines = Vec::new();
     for para in s.split('\n') {
+        let first = lines.len();
         let mut line = String::new();
         for word in para.split(' ') {
             let candidate = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
@@ -823,6 +827,12 @@ pub(crate) fn wrap(text: &Text, s: &str, font: f32, max: f32) -> Vec<String> {
             }
         }
         lines.push(line);
+        let rtl = is_rtl(para);
+        for line in &mut lines[first..] {
+            if let Cow::Owned(marked) = display_kit::directed(line, rtl) {
+                *line = marked;
+            }
+        }
     }
     lines
 }

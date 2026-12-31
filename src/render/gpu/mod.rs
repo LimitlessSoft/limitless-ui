@@ -930,6 +930,20 @@ mod tests {
                 c.draw_text("😀🇷🇸", Point::new(5.0, 190.0), 40.0, Color::rgb(0xFFFFFF));
             });
         });
+        // Other scripts: letters that join, stack and go from right to left,
+        // from three fonts.
+        #[cfg(feature = "shaping")]
+        check("shaped text", g, |c| {
+            bg(c);
+            for (i, size) in [13.0, 20.0, 33.3].into_iter().enumerate() {
+                let y = 5.7 + i as f32 * 45.0;
+                c.draw_text("ab السلام (عليكم) 12", Point::new(10.4, y), size, Color::rgb(0xFFFFFF));
+                c.draw_text("नमस्ते क्षि ที่นี้ e\u{301}", Point::new(10.4, y + 20.0), size, Color::rgba(0xFFCC00, 200));
+            }
+            let colors = [(3..11, Color::rgb(0xFF0000)), (13..20, Color::rgb(0x00FF00))];
+            let at = Point::new(10.0, 170.0);
+            c.draw_line("ab السلام 12 سلام", Some(true), at, 30.0, Color::rgb(0xFFFFFF), &colors);
+        });
         check("arcs", g, |c| {
             bg(c);
             c.fill_circle(Point::new(40.0, 40.0), 25.0, Color::rgb(0xFF0000));
