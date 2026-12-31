@@ -536,8 +536,7 @@ fn numbers_and_color(
 /// left, top, right and bottom.
 impl FromValue for Border {
     fn ty() -> Type {
-        let values =
-            &["Solid(number, color)", "Dashed(number, color)", "Sides(number, number, number, number, color)"];
+        let values = &["Solid(number, color)", "Dashed(number, color)", "Sides(number, number, number, number, color)"];
         Type::OneOf(vec![Type::Bool, Type::Number, Type::Enum { name: "Border", values }])
     }
 
