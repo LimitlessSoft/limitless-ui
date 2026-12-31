@@ -102,13 +102,15 @@ async fn on_own_thread<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static
     }
 }
 
+type MakeTheme = fn() -> Theme;
+
 /// The names of all themes, and what makes them.
-fn themes() -> Vec<(String, fn() -> Theme)> {
-    let own: [(&str, fn() -> Theme); 2] = [("dark", Theme::dark), ("light", limitless_theme_light::theme)];
+fn themes() -> Vec<(String, MakeTheme)> {
+    let own: [(&str, MakeTheme); 2] = [("dark", Theme::dark), ("light", limitless_theme_light::theme)];
     own.into_iter().chain(limitless_themes::ALL.iter().copied()).map(|(name, f)| (name.to_lowercase(), f)).collect()
 }
 
-fn theme(name: Option<&str>) -> Result<fn() -> Theme, String> {
+fn theme(name: Option<&str>) -> Result<MakeTheme, String> {
     let name = name.unwrap_or("dark").to_lowercase();
     let themes = themes();
     let found = themes.iter().find(|(n, _)| *n == name).map(|(_, f)| *f);
