@@ -5,10 +5,12 @@ use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::{AccessNode, AccessRole};
 use crate::ui::container::{ChildData, Children, Container};
+use crate::ui::style::{Border, BoxShadow};
 use crate::ui::theme;
 use crate::ui::widget::{Action, Constraints, Input, Sizing, Widget, WidgetBase};
-use crate::ui::widgets::panel::{paint_shadow, stroke_rounded_rect};
+use crate::ui::widgets::panel::stroke_rounded_rect;
 
 /// Default room inside a card's edges.
 const CARD_PADDING: f32 = 16.0;
@@ -57,11 +59,11 @@ struct CardInner {
     width: Cell<Sizing>,
     height: Cell<Sizing>,
     background: Cell<Option<Color>>,
-    border: Cell<bool>,
+    border: Cell<Border>,
     /// `None`: the theme's.
     border_color: Cell<Option<Color>>,
     radius: Cell<Option<f32>>,
-    shadow: Cell<bool>,
+    shadow: Cell<BoxShadow>,
     fill_body: Cell<bool>,
     /// From the last layout: where the header text goes, and the line
     /// above the footer (if any).
@@ -89,10 +91,10 @@ impl Card {
             width: Cell::new(Sizing::Fit),
             height: Cell::new(Sizing::Fit),
             background: Cell::new(None),
-            border: Cell::new(true),
+            border: Cell::new(true.into()),
             border_color: Cell::new(None),
             radius: Cell::new(None),
-            shadow: Cell::new(true),
+            shadow: Cell::new(true.into()),
             fill_body: Cell::new(false),
             title_at: Cell::new(Point::ZERO),
             description_at: Cell::new(Point::ZERO),
@@ -148,9 +150,10 @@ impl Card {
         self
     }
 
-    /// Draw a 1px border (default true).
-    pub fn border(self, on: bool) -> Self {
-        self.0.border.set(on);
+    /// Draw a border (default true): a thin line, or a `Border` with its
+    /// own widths, color and dashes.
+    pub fn border(self, border: impl Into<Border>) -> Self {
+        self.0.border.set(border.into());
         self
     }
 
@@ -167,9 +170,10 @@ impl Card {
         self
     }
 
-    /// Draw a soft shadow under the card (default true).
-    pub fn shadow(self, on: bool) -> Self {
-        self.0.shadow.set(on);
+    /// Draw a soft shadow around the card (default true): the theme's, or a
+    /// `Shadow` of your own.
+    pub fn shadow(self, shadow: impl Into<BoxShadow>) -> Self {
+        self.0.shadow.set(shadow.into());
         self
     }
 
@@ -226,6 +230,12 @@ fn own_size(sizing: Sizing, content: f32, available: f32) -> f32 {
 impl Widget for Card {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        let (title, more) = (self.0.title.borrow(), self.0.description.borrow());
+        let node = AccessNode::new(AccessRole::Group).name(&*title).description(&*more);
+        (!title.is_empty() || !more.is_empty()).then_some(node)
     }
 
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {
@@ -328,9 +338,7 @@ impl Widget for Card {
         let r = self.rect();
         let radius = self.0.radius.get().unwrap_or(t.radius.max(4.0));
         let border = self.0.border_color.get().unwrap_or(t.border);
-        if self.0.shadow.get() {
-            paint_shadow(canvas, r, radius);
-        }
+        canvas.draw_shadow(r, radius, self.0.shadow.get().resolve());
         canvas.fill_rounded_rect(r, radius, self.0.background.get().unwrap_or(t.surface));
         canvas.with_clip(r, |canvas| {
             let title = self.0.title.borrow();
@@ -346,9 +354,7 @@ impl Widget for Card {
             }
             self.0.children.paint(canvas, input);
         });
-        if self.0.border.get() {
-            stroke_rounded_rect(canvas, r, radius, 1.0, border);
-        }
+        self.0.border.get().paint(canvas, r, radius, border);
     }
 
     fn click(&self, press: Point, release: Point, out: &mut Vec<Action>) {
@@ -452,6 +458,11 @@ impl GroupBox {
 impl Widget for GroupBox {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        let title = self.0.title.borrow();
+        (!title.is_empty()).then(|| AccessNode::new(AccessRole::Group).name(&*title))
     }
 
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {

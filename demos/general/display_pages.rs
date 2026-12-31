@@ -16,6 +16,7 @@ pub const LABELS: &[Variant] = &[
     ("Wrapping", label_wrapping),
     ("Links & selection", label_links),
     ("Emoji", label_emoji),
+    ("Scripts", label_scripts),
 ];
 
 fn label_styles(panel: &Panel) -> &'static str {
@@ -68,6 +69,37 @@ let field = TextBox::new();
 field.set_text("Type some more 😀❤️");
 list.add(&field);
 panel.add_at(&list, 16.0, 16.0);"#
+}
+
+fn label_scripts(panel: &Panel) -> &'static str {
+    let column = Stack::vertical().spacing(12.0).width(Sizing::Fixed(340.0)).content_width(Sizing::Fill);
+    // Letters join, stack and change places, in fonts found for each script.
+    let hellos =
+        ["Здраво свете", "नमस्ते दुनिया", "হ্যালো বিশ্ব", "வணக்கம் உலகம்", "สวัสดีชาวโลก", "你好，世界", "こんにちは世界"];
+    for hello in hellos {
+        column.add(&Label::new(hello));
+    }
+    // From right to left: starts on the right, numbers and Latin in it don't.
+    column.add(&Label::new("مرحبا بالعالم (limitless-ui 2026)").selectable(true));
+    column.add(&Label::new("שלום עולם").size(24.0));
+    let field = TextArea::new().rows(3).width(340.0).word_wrap(true);
+    field.set_text("Both ways: مرحبا بالعالم, use the arrows.\nשלום עולם 123");
+    column.add(&field);
+    panel.add_at(&column, 16.0, 16.0);
+
+    r#"let column = Stack::vertical().spacing(12.0).width(Sizing::Fixed(340.0)).content_width(Sizing::Fill);
+// Letters join, stack and change places, in fonts found for each script.
+let hellos = ["Здраво свете", "नमस्ते दुनिया", "হ্যালো বিশ্ব", "வணக்கம் உலகம்", "สวัสดีชาวโลก", "你好，世界", "こんにちは世界"];
+for hello in hellos {
+    column.add(&Label::new(hello));
+}
+// From right to left: starts on the right, numbers and Latin in it don't.
+column.add(&Label::new("مرحبا بالعالم (limitless-ui 2026)").selectable(true));
+column.add(&Label::new("שלום עולם").size(24.0));
+let field = TextArea::new().rows(3).width(340.0).word_wrap(true);
+field.set_text("Both ways: مرحبا بالعالم, use the arrows.\nשלום עולם 123");
+column.add(&field);
+panel.add_at(&column, 16.0, 16.0);"#
 }
 
 const LOREM: &str = "Labels can wrap to the width they are given, breaking at spaces. \
@@ -1108,8 +1140,78 @@ fn simple_label(panel: &Panel) -> &'static str {
 panel.add(&label);"#
 }
 
-pub const IMAGES: &[Variant] =
-    &[("Image", image), ("Avatars", avatars), ("Placeholder & effects", image_effects), ("Drawing", drawing)];
+pub const IMAGES: &[Variant] = &[
+    ("Image", image),
+    ("Avatars", avatars),
+    ("Placeholder & effects", image_effects),
+    ("Drawing", drawing),
+    ("Lines & dashes", lines),
+];
+
+fn lines(panel: &Panel) -> &'static str {
+    let lines = Drawing::new(360.0, 230.0, |canvas, area| {
+        let (blue, gray) = (theme::current().accent, theme::current().text_dim);
+        let at = |x: f32, y: f32| Point::new(area.x + x, area.y + y);
+        // Dashes, dots, and dashes with round ends.
+        for (i, stroke) in [
+            Stroke::new(2.0).dashed(8.0, 5.0),
+            Stroke::new(4.0).cap(LineCap::Round).dashed(0.0, 9.0),
+            Stroke::new(4.0).cap(LineCap::Round).dashed(10.0, 9.0),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let y = 10.0 + i as f32 * 16.0;
+            canvas.stroke_polyline(&[at(10.0, y), at(350.0, y)], false, stroke, gray);
+        }
+        // Corners: sharp, round and cut off.
+        for (i, join) in [LineJoin::Miter, LineJoin::Round, LineJoin::Bevel].into_iter().enumerate() {
+            let x = 20.0 + i as f32 * 115.0;
+            let zigzag = [at(x, 130.0), at(x + 30.0, 70.0), at(x + 60.0, 130.0), at(x + 90.0, 90.0)];
+            canvas.stroke_polyline(&zigzag, false, Stroke::new(12.0).join(join), blue);
+        }
+        // A closed outline, a dashed box, and the shadow of a box.
+        let star = [at(60.0, 150.0), at(90.0, 215.0), at(20.0, 175.0), at(100.0, 175.0), at(30.0, 215.0)];
+        canvas.stroke_polyline(&star, true, Stroke::new(3.0), Color { a: 140, ..blue });
+        let drop = Rect::new(at(135.0, 155.0), Size::new(90.0, 60.0));
+        canvas.stroke_dashed_rounded_rect(drop, 10.0, 2.0, Dash::new(6.0, 4.0), gray);
+        let raised = Rect::new(at(255.0, 155.0), Size::new(80.0, 50.0));
+        canvas.draw_shadow(raised, 10.0, theme::current().popup_shadow);
+        canvas.fill_rounded_rect(raised, 10.0, theme::current().surface);
+    });
+    panel.add_at(&lines, 16.0, 16.0);
+
+    r#"let lines = Drawing::new(360.0, 230.0, |canvas, area| {
+    let (blue, gray) = (theme::current().accent, theme::current().text_dim);
+    let at = |x: f32, y: f32| Point::new(area.x + x, area.y + y);
+    // Dashes, dots, and dashes with round ends.
+    for (i, stroke) in [
+        Stroke::new(2.0).dashed(8.0, 5.0),
+        Stroke::new(4.0).cap(LineCap::Round).dashed(0.0, 9.0),
+        Stroke::new(4.0).cap(LineCap::Round).dashed(10.0, 9.0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let y = 10.0 + i as f32 * 16.0;
+        canvas.stroke_polyline(&[at(10.0, y), at(350.0, y)], false, stroke, gray);
+    }
+    // Corners: sharp, round and cut off.
+    for (i, join) in [LineJoin::Miter, LineJoin::Round, LineJoin::Bevel].into_iter().enumerate() {
+        let x = 20.0 + i as f32 * 115.0;
+        let zigzag = [at(x, 130.0), at(x + 30.0, 70.0), at(x + 60.0, 130.0), at(x + 90.0, 90.0)];
+        canvas.stroke_polyline(&zigzag, false, Stroke::new(12.0).join(join), blue);
+    }
+    // A closed outline, a dashed box, and the shadow of a box.
+    let star = [at(60.0, 150.0), at(90.0, 215.0), at(20.0, 175.0), at(100.0, 175.0), at(30.0, 215.0)];
+    canvas.stroke_polyline(&star, true, Stroke::new(3.0), Color { a: 140, ..blue });
+    let drop = Rect::new(at(135.0, 155.0), Size::new(90.0, 60.0));
+    canvas.stroke_dashed_rounded_rect(drop, 10.0, 2.0, Dash::new(6.0, 4.0), gray);
+    let raised = Rect::new(at(255.0, 155.0), Size::new(80.0, 50.0));
+    canvas.draw_shadow(raised, 10.0, theme::current().popup_shadow);
+    canvas.fill_rounded_rect(raised, 10.0, theme::current().surface);
+});"#
+}
 
 fn drawing(panel: &Panel) -> &'static str {
     let light = Drawing::new(48.0, 120.0, |canvas, area| {

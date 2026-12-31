@@ -4,8 +4,9 @@ use std::rc::Rc;
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
-use crate::render::clusters::clusters;
-use crate::render::text::Text;
+use crate::render::line::Stops;
+use crate::render::text::{self, Text};
+use crate::ui::access::{AccessNode, AccessRole};
 use crate::ui::clipboard;
 use crate::ui::theme;
 use crate::ui::widget::{self, Action, Align, Constraints, Cursor, DragFn, Input, Key, Widget, WidgetBase};
@@ -27,9 +28,11 @@ struct Line {
     end: usize,
     shown: String,
     width: f32,
-    /// For selectable labels: each character's start byte and x offset,
-    /// then the line's end.
-    stops: Vec<(usize, f32)>,
+    /// It reads from right to left, as its paragraph does.
+    rtl: bool,
+    /// For selectable labels: where each character is, by its byte in
+    /// `shown`.
+    stops: Stops,
 }
 
 /// A piece of text.
@@ -178,7 +181,8 @@ impl Label {
     }
 
     /// Where lines sit when the label is wider than its text (e.g. with
-    /// `Sizing::Fill`, or the shorter lines of wrapped text).
+    /// `Sizing::Fill`, or the shorter lines of wrapped text). `Align::Start`
+    /// is where reading starts: on the right for right-to-left text.
     pub fn align(self, align: Align) -> Self {
         self.0.align.set(align);
         self
@@ -301,7 +305,7 @@ impl Label {
     /// Where line `i` starts horizontally.
     fn line_x(&self, line: &Line) -> f32 {
         let r = self.rect();
-        r.x + self.0.align.get().offset(r.w, line.width)
+        r.x + self.0.align.get().for_text(line.rtl).offset(r.w, line.width)
     }
 
     /// The byte in the text nearest to `p` (selectable labels only).
@@ -314,19 +318,25 @@ impl Label {
         let row = (((p.y - r.y) / self.line_box().max(1.0)).floor().max(0.0) as usize).min(lines.len() - 1);
         let line = &lines[row];
         let x = p.x - self.line_x(line);
-        let mut best = (line.start, f32::INFINITY);
-        for &(byte, at) in &line.stops {
-            if (at - x).abs() < best.1 {
-                best = (byte, (at - x).abs());
-            }
-        }
-        best.0
+        line.start + line.stops.at(x, true).map_or(0, |(at, _)| at)
     }
 }
 
 impl Widget for Label {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        let mut node = AccessNode::new(AccessRole::Label).name(self.text());
+        if self.0.link.get() {
+            node = node.clickable().description(if self.is_visited() { "Visited" } else { "" });
+            node.role = AccessRole::Link;
+        } else if self.0.on_click.borrow().is_some() {
+            node = node.clickable();
+            node.role = AccessRole::Button;
+        }
+        Some(node)
     }
 
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {
@@ -379,16 +389,14 @@ impl Widget for Label {
                 };
                 let visible = shown.strip_suffix(ELLIPSIS).unwrap_or(&shown).len().min(own.len());
                 let width = text.measure(&shown, font).w + bold;
-                let mut stops = Vec::new();
+                let paragraph = s[..start].rfind('\n').map_or(0, |i| i + 1);
+                let rtl = text::is_rtl(&s[paragraph..end]);
+                let mut stops = Stops::default();
                 if self.0.selectable.get() {
-                    let mut x = 0.0;
-                    for (i, cluster) in clusters(&own[..visible]) {
-                        stops.push((start + i, x));
-                        x += text.measure(cluster, font).w;
-                    }
-                    stops.push((start + visible, x));
+                    stops = text.stops(&shown, Some(rtl), font);
+                    stops.truncate(visible);
                 }
-                Line { start, end: start + visible, shown, width, stops }
+                Line { start, end: start + visible, shown, width, rtl, stops }
             })
             .collect();
         let line_h = text.line_height(font);
@@ -414,7 +422,6 @@ impl Widget for Label {
         let stroke = (font * LINE_SCALE).max(1.0);
         let selection = self.selection_range();
         let lines = self.0.lines.borrow();
-        let text = self.0.text.borrow();
         // Cut off sideways only when squeezed narrower than the text (with
         // a little room for the faux-bold shift); never cut descenders.
         let clip = Rect::new(Point::new(r.x - 1.0, r.y - 4.0), Size::new(r.w + 2.0, r.h + 8.0));
@@ -425,13 +432,13 @@ impl Widget for Label {
                 if let Some((a, b)) = selection {
                     let (a, b) = (a.max(line.start), b.min(line.end));
                     if a < b {
-                        let before = canvas.text().measure(&text[line.start..a], font).w;
-                        let w = canvas.text().measure(&text[a..b], font).w;
-                        let band = Rect::new(Point::new(x + before, y), Size::new(w, line_h));
-                        canvas.fill_rect(band, Color { a: SELECTION_ALPHA, ..t.accent });
+                        for (left, right) in line.stops.bands(a - line.start..b - line.start) {
+                            let band = Rect::new(Point::new(x + left, y), Size::new(right - left, line_h));
+                            canvas.fill_rect(band, Color { a: SELECTION_ALPHA, ..t.accent });
+                        }
                     }
                 }
-                display_kit::draw_text(canvas, &line.shown, Point::new(x, y), font, color, bold);
+                display_kit::draw_line(canvas, &line.shown, Some(line.rtl), Point::new(x, y), font, color, bold);
                 if underline {
                     let base = y + canvas.text().ascent(font) + stroke;
                     let bar = Rect::new(Point::new(x, base), Size::new(line.width, stroke));
@@ -573,5 +580,24 @@ mod tests {
         assert_eq!(hits.get(), 1);
         assert!(link.is_visited());
         assert!(!Label::new("x").focusable());
+    }
+
+    #[cfg(feature = "shaping")]
+    #[test]
+    fn right_to_left_lines_stand_on_the_right() {
+        let text = Text::for_tests();
+        let label = Label::new("abc\nسلام abc سلام سلام").wrap(true).selectable(true);
+        let size = label.layout(&text, Point::ZERO, Constraints::loose(Size::new(100.0, 1000.0)));
+        label.layout(&text, Point::ZERO, Constraints::tight(Size::new(200.0, size.h)));
+        let lines = label.0.lines.borrow();
+        assert!(lines.iter().map(|l| l.rtl).eq([false, true]) || lines.len() > 2);
+        let r = Rect::new(Point::ZERO, Size::new(200.0, size.h));
+        let x = |line: &Line| r.x + label.0.align.get().for_text(line.rtl).offset(r.w, line.width);
+        assert_eq!(x(&lines[0]), 0.0);
+        assert!(lines[1..].iter().all(|l| l.rtl && (x(l) + l.width - 200.0).abs() < 0.01));
+        // Every letter can be selected, and the lines hold all of the text.
+        drop(lines);
+        label.select_all();
+        assert_eq!(label.selected_text(), "abc\nسلام abc سلام سلام");
     }
 }

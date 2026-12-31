@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::{AccessNode, AccessRole};
 use crate::ui::animation::FrameClock;
 use crate::ui::animation::{ease_out, request_frame};
 use crate::ui::container::{Children, Container};
@@ -201,6 +202,22 @@ impl Expander {
 impl Widget for Expander {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        let header = AccessNode::new(AccessRole::Button)
+            .name(self.title())
+            .rect(self.0.header.get())
+            .expanded(self.is_expanded())
+            .active(true)
+            .focusable()
+            .clickable();
+        // Closed, the content is laid out all the same.
+        let mut node = AccessNode::new(AccessRole::Group).part(0, header).only();
+        if let Some(content) = self.content().filter(|_| self.is_expanded()) {
+            node.push_widget(content.as_ref());
+        }
+        Some(node)
     }
 
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {

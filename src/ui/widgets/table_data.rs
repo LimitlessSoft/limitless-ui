@@ -15,6 +15,8 @@ use std::collections::{HashMap, HashSet};
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect};
 use crate::render::canvas::Canvas;
+use crate::render::clusters;
+use crate::render::line::Beside;
 use crate::ui::icons::{self, Icon};
 use crate::ui::modifiers;
 use crate::ui::theme;
@@ -690,7 +692,8 @@ impl State {
                         canvas.draw_text(text, Point::new(inner.x, y), t.font_size, t.text);
                     }
                     if editing == Some(c) {
-                        let x = inner.x + canvas.text().measure(text, t.font_size).w;
+                        let stops = canvas.text().stops(text, None, t.font_size);
+                        let x = inner.x + stops.x_of(text.len(), Beside::Previous);
                         canvas.fill_rect(rect(x, y, 1.0, line_h), t.text);
                     }
                 });
@@ -733,6 +736,46 @@ fn chevron(canvas: &mut Canvas, x: f32, r: Rect, open: bool, color: Color) {
 enum Target {
     Row(usize),
     Group(String),
+}
+
+/// For screen readers.
+impl State {
+    /// Whether what is under a row (its tree children, or else its details)
+    /// shows; `None` if there is nothing under it.
+    pub(super) fn access_open(&self, row: usize) -> Option<bool> {
+        if self.tree_on() && self.has_children(row) {
+            return Some(self.expanded.borrow().contains(&row));
+        }
+        let details = self.details.borrow().is_some() && self.detail_text(row).is_some();
+        details.then(|| self.details_open.borrow().contains(&row))
+    }
+
+    pub(super) fn access_details(&self, row: usize) -> String {
+        self.detail_text(row).unwrap_or_default()
+    }
+
+    pub(super) fn access_filters(&self) -> Option<(Rect, Option<usize>)> {
+        self.filter_row.get().then(|| (self.filter_rect.get(), self.filter_focus.get()))
+    }
+}
+
+/// For screen readers.
+impl Table {
+    pub(super) fn access_group(&self, g: usize) -> (String, bool) {
+        let state = self.parts().state;
+        let value = state.groups.borrow().get(g).map(|g| g.value.clone()).unwrap_or_default();
+        (state.group_label(g), self.is_group_expanded(&value))
+    }
+
+    /// Open or close what is under `row`, as its chevron does.
+    pub(super) fn access_expand(&self, row: usize, open: bool) {
+        let state = self.parts().state;
+        if state.tree_on() && state.has_children(row) {
+            self.toggle(Target::Row(row), |t| t.set_row_expanded(row, open));
+        } else {
+            self.toggle(Target::Row(row), |t| t.set_details_open(row, open));
+        }
+    }
 }
 
 /// Typed columns, filtering, grouping, tree rows, detail rows, data
@@ -1321,7 +1364,7 @@ impl Table {
                     edit.apply_to(field);
                     true
                 }
-                Key::Backspace => field.pop().is_some(),
+                Key::Backspace => clusters::pop(field),
                 Key::Delete => !std::mem::take(field).is_empty(),
                 Key::Left => {
                     s.filter_focus.set(Some(col.saturating_sub(1)));

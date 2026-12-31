@@ -31,8 +31,14 @@ pub mod prelude {
     pub use crate::render::bitmap::Bitmap;
     pub use crate::render::canvas::{Arc, Canvas, ImageStyle, Paint, Stops};
     pub use crate::render::frame::Frame;
+    pub use crate::render::stroke::{Dash, LineCap, LineJoin, Shadow, Stroke};
     pub use crate::render::text::Text;
+    pub use crate::ui::access::{
+        AccessAction, AccessChild, AccessItem, AccessLive, AccessNode, AccessRange, AccessRole, AccessScroll,
+        AccessText, AccessTree,
+    };
     pub use crate::ui::animation::{frames_drawn, request_frame};
+    pub use crate::ui::caret::set_caret_blink;
     pub use crate::ui::chrome::{Decorations, TitleBar};
     pub use crate::ui::clipboard;
     pub use crate::ui::container::{ChildData, Children, Container};
@@ -40,6 +46,7 @@ pub mod prelude {
     pub use crate::ui::modifiers::{self, Modifiers};
     pub use crate::ui::power_window::{MenuKind, PowerWindow};
     pub use crate::ui::scale::{self, set_scale};
+    pub use crate::ui::style::{Border, BorderStyle, BoxShadow};
     pub use crate::ui::syntax::{Syntax, SyntaxColors, TokenKind};
     pub use crate::ui::theme::{
         self, clear_overrides, override_theme, remove_override, set_theme, OverrideId, Theme, WindowStyle,

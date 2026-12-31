@@ -333,7 +333,7 @@ impl Gpu {
     }
 
     fn configure(&mut self, surface: wgpu::Surface<'static>, window: Arc<OsWindow>) -> Result<WindowSurface, String> {
-        let size = window.inner_size();
+        let size = crate::platform::runtime::window_size(&window);
         let mut config = surface
             .get_default_config(&self.adapter, size.width.max(1), size.height.max(1))
             .ok_or("this GPU can't draw into the window")?;
@@ -820,6 +820,7 @@ mod tests {
     use crate::render::bitmap::Bitmap;
     use crate::render::canvas::{Arc as Ring, ImageStyle, Paint, Stops};
     use crate::render::list::kind;
+    use crate::render::stroke::{Dash, LineCap, LineJoin, Shadow, Stroke};
 
     const W: u32 = 320;
     const H: u32 = 240;
@@ -930,6 +931,20 @@ mod tests {
                 c.draw_text("😀🇷🇸", Point::new(5.0, 190.0), 40.0, Color::rgb(0xFFFFFF));
             });
         });
+        // Other scripts: letters that join, stack and go from right to left,
+        // from three fonts.
+        #[cfg(feature = "shaping")]
+        check("shaped text", g, |c| {
+            bg(c);
+            for (i, size) in [13.0, 20.0, 33.3].into_iter().enumerate() {
+                let y = 5.7 + i as f32 * 45.0;
+                c.draw_text("ab السلام (عليكم) 12", Point::new(10.4, y), size, Color::rgb(0xFFFFFF));
+                c.draw_text("नमस्ते क्षि ที่นี้ e\u{301}", Point::new(10.4, y + 20.0), size, Color::rgba(0xFFCC00, 200));
+            }
+            let colors = [(3..11, Color::rgb(0xFF0000)), (13..20, Color::rgb(0x00FF00))];
+            let at = Point::new(10.0, 170.0);
+            c.draw_line("ab السلام 12 سلام", Some(true), at, 30.0, Color::rgb(0xFFFFFF), &colors);
+        });
         check("arcs", g, |c| {
             bg(c);
             c.fill_circle(Point::new(40.0, 40.0), 25.0, Color::rgb(0xFF0000));
@@ -958,6 +973,90 @@ mod tests {
                 Point::new(300.0, 120.0),
                 Point::new(180.0, 150.0),
                 Color::rgb(0xFF00FF),
+            );
+        });
+        check_native("shadows", g, |c| {
+            c.clear(Color::rgb(0xE8ECF0));
+            let black = |a| Color::rgba(0x000000, a);
+            // Without the boxes on top, so the cut-out edge is compared too.
+            c.draw_shadow(r(30.0, 20.0, 90.0, 50.0), 8.0, Shadow::new(6.0, 20.0, black(200)));
+            c.draw_shadow(r(150.3, 20.6, 60.0, 50.0), 0.0, Shadow::new(2.0, 8.0, black(255)).spread(3.0));
+            c.draw_shadow(r(240.0, 20.0, 50.0, 50.0), 25.0, Shadow::new(0.0, 0.0, black(255)).offset(5.0, 7.0));
+            // Smaller than its blur, smaller than its box, far away.
+            c.draw_shadow(r(40.0, 110.0, 60.0, 6.0), 3.0, Shadow::new(4.0, 30.0, black(255)));
+            c.draw_shadow(r(130.0, 110.0, 70.0, 40.0), 12.0, Shadow::new(10.0, 6.0, black(180)).spread(-8.0));
+            c.draw_shadow(r(230.0, 100.0, 30.0, 30.0), 6.0, Shadow::new(0.0, 12.0, black(255)).offset(40.0, 45.0));
+            c.with_clip(r(20.0, 170.0, 100.0, 40.0), |c| {
+                c.with_opacity(0.6, |c| {
+                    c.draw_shadow(r(40.0, 185.0, 100.0, 60.0), 10.0, Shadow::new(0.0, 24.0, Color::rgb(0x3366FF)))
+                });
+            });
+        });
+        check_native("sides", g, |c| {
+            bg(c);
+            let white = Color::rgb(0xFFFFFF);
+            c.stroke_rounded_rect_sides(r(10.0, 10.0, 90.0, 60.0), 12.0, [6.0, 1.0, 1.0, 1.0], white);
+            c.stroke_rounded_rect_sides(r(110.3, 10.7, 90.0, 60.0), 14.0, [0.0, 0.0, 0.0, 3.0], white);
+            c.stroke_rounded_rect_sides(
+                r(210.0, 10.0, 90.0, 60.0),
+                0.0,
+                [2.0, 8.0, 0.0, 4.0],
+                Color::rgba(0xFF8800, 150),
+            );
+            c.stroke_rounded_rect_sides(r(10.0, 90.0, 90.0, 60.0), 30.0, [3.0, 10.0, 20.0, 40.0], white);
+            let fade = Paint::linear(Point::new(110.0, 0.0), Point::new(300.0, 0.0), white, Color::rgb(0xFF0000));
+            c.stroke_rounded_rect_sides(r(110.0, 90.0, 190.0, 60.0), 20.0, [10.0, 2.0, 10.0, 5.0], fade);
+        });
+        check_native("polylines", g, |c| {
+            bg(c);
+            let p = |x, y| Point::new(x, y);
+            let half = Color::rgba(0xFFFFFF, 130);
+            for (i, join) in [LineJoin::Miter, LineJoin::Round, LineJoin::Bevel].into_iter().enumerate() {
+                let x = 15.0 + i as f32 * 100.0;
+                let zigzag = [p(x, 60.0), p(x + 25.3, 15.0), p(x + 40.0, 60.6), p(x + 80.0, 55.0), p(x + 70.0, 90.0)];
+                c.stroke_polyline(&zigzag, false, Stroke::new(9.0).join(join), half);
+            }
+            // Very sharp, turning back, and crossing itself.
+            c.stroke_polyline(&[p(15.0, 110.0), p(90.0, 114.0), p(15.0, 118.0)], false, Stroke::new(6.0), half);
+            c.stroke_polyline(&[p(110.0, 110.0), p(180.0, 110.0), p(140.0, 110.0)], false, Stroke::new(6.0), half);
+            let star = [p(60.0, 130.0), p(90.0, 215.0), p(20.0, 160.0), p(100.0, 160.0), p(30.0, 215.0)];
+            c.stroke_polyline(&star, true, Stroke::new(5.0), half);
+            for (i, cap) in [LineCap::Butt, LineCap::Round, LineCap::Square].into_iter().enumerate() {
+                let y = 140.0 + i as f32 * 20.0;
+                c.stroke_polyline(&[p(130.0, y), p(200.0, y + 7.0)], false, Stroke::new(8.0).cap(cap), half);
+                c.stroke_polyline(&[p(220.0, y)], false, Stroke::new(8.0).cap(cap), half);
+            }
+            let wave: Vec<Point> =
+                (0..200).map(|i| p(10.0 + i as f32 * 1.5, 220.0 + (i as f32 * 0.2).sin() * 12.0)).collect();
+            let fade = Paint::linear(p(10.0, 0.0), p(310.0, 0.0), Color::rgb(0xFF8800), Color::rgb(0x00AAFF));
+            c.stroke_polyline(&wave, false, Stroke::new(2.0).join(LineJoin::Round), fade);
+        });
+        check_native("dashes", g, |c| {
+            bg(c);
+            let p = |x, y| Point::new(x, y);
+            let white = Color::rgb(0xFFFFFF);
+            c.stroke_polyline(&[p(10.0, 10.5), p(310.0, 10.5)], false, Stroke::new(1.0).dashed(5.0, 3.0), white);
+            c.stroke_polyline(&[p(10.0, 20.0), p(310.0, 60.0)], false, Stroke::new(3.0).dashed(9.0, 5.0), white);
+            let dots = Stroke::new(5.0).cap(LineCap::Round).dashed(0.0, 9.0);
+            c.stroke_polyline(&[p(10.0, 40.0), p(150.0, 70.0), p(300.0, 70.0)], false, dots, white);
+            let bent = [p(20.0, 90.0), p(80.0, 90.0), p(80.0, 130.0), p(20.0, 130.0)];
+            c.stroke_polyline(&bent, true, Stroke::new(4.0).dash(Dash::new(12.0, 6.0).offset(5.0)), white);
+            c.stroke_dashed_rounded_rect(r(110.0, 90.0, 90.0, 50.0), 14.0, 2.0, Dash::new(6.0, 4.0), white);
+            c.stroke_dashed_rounded_rect(r(220.0, 90.0, 80.0, 50.0), 0.0, 3.0, Dash::new(8.0, 5.0), white);
+            c.stroke_dashed_rounded_rect(
+                r(20.4, 160.3, 120.0, 60.0),
+                30.0,
+                6.0,
+                Dash::new(10.0, 7.0).offset(-4.0),
+                Color::rgba(0xFF8800, 140),
+            );
+            c.stroke_dashed_sides(
+                r(160.0, 160.0, 120.0, 60.0),
+                12.0,
+                3.0,
+                Dash::new(7.0, 5.0),
+                [true, false, false, true],
+                white.into(),
             );
         });
         check("thin triangles", g, |c| {
@@ -1270,6 +1369,9 @@ mod partial {
             Color::rgba(0x33CC88, 90),
         );
         c.fill_rounded_rect(Rect::new(Point::new(marker, 395.0), Size::new(60.3, 20.6)), 5.0, fade);
+        let card = Rect::new(Point::new(marker + 80.0, 390.0), Size::new(70.0, 30.0));
+        c.draw_shadow(card, 6.0, Shadow::new(6.0, 20.0, Color::rgba(0x000000, 120)));
+        c.stroke_dashed_rounded_rect(card, 6.0, 2.0, Dash::new(5.0, 4.0), Color::rgb(0x3366FF));
     }
 
     #[test]

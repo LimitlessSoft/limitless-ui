@@ -392,7 +392,73 @@ holder.add(&files);"#
 
 // ---------------------------------------------------------------- Panel
 
-const PANELS: &[Variant] = &[("Boxes", panel_boxes)];
+const PANELS: &[Variant] = &[("Boxes", panel_boxes), ("Borders", borders), ("Shadows", shadows)];
+
+fn borders(panel: &Panel) -> &'static str {
+    let blue = theme::current().accent;
+    let row = Flow::new().spacing(16.0);
+    for (name, border) in [
+        ("Thin", Border::from(true)),
+        ("Thick", Border::all(3.0)),
+        ("Dashed", Border::all(2.0).dashed().color(blue)),
+        ("Own dashes", Border::all(1.0).dash(Dash::new(12.0, 4.0))),
+        ("Below", Border::NONE.bottom(2.0).color(blue)),
+        ("Left accent", Border::all(1.0).left(5.0).color(blue)),
+    ] {
+        let card = Card::new().border(border).shadow(false).width(Sizing::Fixed(150.0));
+        card.add(&Label::new(name));
+        row.add(&card);
+    }
+    let holder = Stack::vertical().width(Sizing::Fill).content_width(Sizing::Fill).padding(16.0);
+    holder.add(&row);
+    panel.add(&holder);
+
+    r#"let blue = theme::current().accent;
+let row = Flow::new().spacing(16.0);
+for (name, border) in [
+    ("Thin", Border::from(true)),
+    ("Thick", Border::all(3.0)),
+    ("Dashed", Border::all(2.0).dashed().color(blue)),
+    ("Own dashes", Border::all(1.0).dash(Dash::new(12.0, 4.0))),
+    ("Below", Border::NONE.bottom(2.0).color(blue)),
+    ("Left accent", Border::all(1.0).left(5.0).color(blue)),
+] {
+    let card = Card::new().border(border).shadow(false).width(Sizing::Fixed(150.0));
+    card.add(&Label::new(name));
+    row.add(&card);
+}"#
+}
+
+fn shadows(panel: &Panel) -> &'static str {
+    let row = Flow::new().spacing(32.0).line_spacing(32.0);
+    for (name, shadow) in [
+        ("Raised", BoxShadow::Raised),
+        ("Floating", BoxShadow::Floating),
+        ("Soft and far", Shadow::new(16.0, 40.0, Color::rgba(0x000000, 160)).into()),
+        ("Hard", Shadow::new(0.0, 0.0, theme::current().accent).offset(6.0, 6.0).into()),
+        ("Glow", Shadow::new(0.0, 18.0, theme::current().accent).spread(1.0).into()),
+    ] {
+        let card = Card::new().shadow(shadow).width(Sizing::Fixed(150.0));
+        card.add(&Label::new(name));
+        row.add(&card);
+    }
+    let holder = Stack::vertical().width(Sizing::Fill).content_width(Sizing::Fill).padding(32.0);
+    holder.add(&row);
+    panel.add(&holder);
+
+    r#"let row = Flow::new().spacing(32.0).line_spacing(32.0);
+for (name, shadow) in [
+    ("Raised", BoxShadow::Raised),
+    ("Floating", BoxShadow::Floating),
+    ("Soft and far", Shadow::new(16.0, 40.0, Color::rgba(0x000000, 160)).into()),
+    ("Hard", Shadow::new(0.0, 0.0, theme::current().accent).offset(6.0, 6.0).into()),
+    ("Glow", Shadow::new(0.0, 18.0, theme::current().accent).spread(1.0).into()),
+] {
+    let card = Card::new().shadow(shadow).width(Sizing::Fixed(150.0));
+    card.add(&Label::new(name));
+    row.add(&card);
+}"#
+}
 
 fn panel_boxes(panel: &Panel) -> &'static str {
     let row = Stack::horizontal().spacing(24.0);

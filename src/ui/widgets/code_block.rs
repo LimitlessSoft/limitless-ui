@@ -6,6 +6,7 @@ use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::{AccessAction, AccessNode, AccessRole, AccessText};
 use crate::ui::clipboard;
 use crate::ui::finger;
 use crate::ui::icons::{self, Icon};
@@ -425,32 +426,44 @@ impl CodeBlock {
         let t = theme::current();
         let code = self.0.code.borrow();
         let spans = self.0.spans.borrow();
-        let mut x = at.x;
-        let mut draw = |canvas: &mut Canvas, from: usize, to: usize, color: Color| {
-            if from < to {
-                let s = &code[from..to];
-                canvas.draw_text(s, Point::new(x, at.y), t.font_size, color);
-                x += canvas.text().measure(s, t.font_size).w;
-            }
-        };
-        let mut pos = start;
         let first = spans.partition_point(|(r, _)| r.end <= start);
-        for (range, kind) in &spans[first..] {
-            if range.start >= end {
-                break;
-            }
-            let (a, b) = (range.start.max(start), range.end.min(end));
-            draw(canvas, pos, a, t.text);
-            draw(canvas, a, b, t.syntax.color(*kind));
-            pos = b;
-        }
-        draw(canvas, pos, end, t.text);
+        let own = spans[first..].iter().take_while(|(range, _)| range.start < end);
+        let colors: Vec<_> = own
+            .map(|(range, kind)| (range.start.max(start) - start..range.end.min(end) - start, t.syntax.color(*kind)))
+            .collect();
+        // Code reads from left to right, also with comments that don't.
+        canvas.draw_line(&code[start..end], Some(false), at, t.font_size, t.text, &colors);
     }
 }
 
 impl Widget for CodeBlock {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        let (at, max) = (self.0.scroll.get(), self.max_scroll());
+        let mut node = AccessNode::new(AccessRole::Code)
+            .name(self.0.title.borrow().clone())
+            .text(AccessText { text: self.code(), ..AccessText::default() })
+            .scroll_y(at.y, max.y)
+            .scroll_x(at.x, max.x);
+        if let Some(rect) = self.copy_rect() {
+            let name = if self.just_copied() { "Copied" } else { "Copy" };
+            node.push_part(0, AccessNode::new(AccessRole::Button).name(name).rect(rect).clickable());
+        }
+        Some(node)
+    }
+
+    fn access_action(&self, _part: Option<u64>, action: &AccessAction) -> bool {
+        let AccessAction::Scroll(axis, by) = action else { return false };
+        let at = self.0.scroll.get();
+        self.0.scroll.set(match axis {
+            Axis::Horizontal => Point::new(at.x + by, at.y),
+            Axis::Vertical => Point::new(at.x, at.y + by),
+        });
+        self.clamp_scroll();
+        true
     }
 
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {

@@ -5,13 +5,14 @@ use std::rc::Rc;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::{AccessAction, AccessNode, AccessRole, AccessText};
 use crate::ui::modifiers;
 use crate::ui::theme;
 use crate::ui::widget::{Action, Constraints, Cursor, DragFn, Input, Key, Sizing, TextInput, Widget, WidgetBase};
 use crate::ui::widgets::editor::Editor;
 use crate::ui::widgets::rows::{self, rect, Rows, SelectionMode, BORDER, PAD_X, PAD_Y};
 use crate::ui::widgets::table_cells::CellState;
-use crate::ui::widgets::table_columns::ColumnState;
+use crate::ui::widgets::table_columns::{ColumnState, Span};
 use crate::ui::widgets::table_data::{self, Line};
 use crate::ui::widgets::table_format::FormatState;
 use crate::ui::widgets::table_rows::RowFeatures;
@@ -629,9 +630,237 @@ pub(super) fn compare(a: &str, b: &str) -> Ordering {
     }
 }
 
+/// What kind of part a table's key is of. Below that: the data row (or the
+/// group) in 32 bits, and the column in 16.
+const HEADER: u64 = 1 << 56;
+const FOOTER: u64 = 2 << 56;
+const LINE: u64 = 3 << 56;
+const GROUP: u64 = 4 << 56;
+const DETAIL: u64 = 5 << 56;
+const CELL: u64 = 6 << 56;
+const ACTION: u64 = 7 << 56;
+const FILTER: u64 = 8 << 56;
+const EDITOR: u64 = 9 << 56;
+
+fn part_key(kind: u64, row: usize, col: usize) -> u64 {
+    kind | (row as u64 & 0xffff_ffff) << 16 | (col as u64 & 0xffff)
+}
+
+/// For screen readers.
+impl Table {
+    fn access_header(&self, spans: &[Span]) -> AccessNode {
+        let header = self.0.header.get();
+        let mut node = AccessNode::new(AccessRole::Row).rect(header).cell(0, 0);
+        let columns = self.0.columns.borrow();
+        let keys = self.sort_keys();
+        for (at, span) in spans.iter().enumerate() {
+            let mut cell = AccessNode::new(AccessRole::ColumnHeader)
+                .name(&columns[span.col].title)
+                .rect(rect(span.x, header.y, span.w, header.h))
+                .cell(0, at)
+                .sort(keys.iter().find(|(col, _)| *col == span.col).map(|(_, order)| *order));
+            cell.clickable = self.0.sortable.get();
+            node.push_part(part_key(HEADER, 1, span.col), cell);
+        }
+        node
+    }
+
+    fn access_footer(&self, row: usize, spans: &[Span]) -> AccessNode {
+        let area = self.access_footer_rect().unwrap_or_default();
+        let mut node = AccessNode::new(AccessRole::Row).name("Totals").rect(area).cell(row, 0);
+        for (at, span) in spans.iter().enumerate() {
+            if let Some(text) = self.footer_text(span.col) {
+                let cell = AccessNode::new(AccessRole::Cell).name(text).cell(row, at);
+                node.push_part(part_key(FOOTER, 1, span.col), cell.rect(rect(span.x, area.y, span.w, area.h)));
+            }
+        }
+        node
+    }
+
+    /// The fields under the titles; `on`: the one being typed in.
+    fn access_filter_row(&self, area: Rect, on: Option<usize>, spans: &[Span]) -> AccessNode {
+        let mut node = AccessNode::new(AccessRole::Group).name("Filters").rect(area);
+        let columns = self.0.columns.borrow();
+        for span in spans {
+            let text = self.column_filter(span.col);
+            let field = AccessNode::new(AccessRole::TextField)
+                .name(format!("Filter {}", columns[span.col].title))
+                .rect(rect(span.x, area.y, span.w, area.h))
+                .text(AccessText { caret: text.len(), anchor: text.len(), text, rows: Vec::new() })
+                .active(on == Some(span.col))
+                .focusable()
+                .clickable()
+                .editable();
+            node.push_part(part_key(FILTER, 1, span.col), field);
+        }
+        node
+    }
+
+    /// The node of display position `pos`, and its key.
+    fn access_line(&self, pos: usize, spans: &[Span]) -> (u64, AccessNode) {
+        let rows = &self.0.rows;
+        let (r, sel) = (rows.row_rect(pos), rows.sel());
+        let current = sel.cursor() == Some(pos);
+        let ds = &self.0.data_state;
+        let node = AccessNode::new(AccessRole::Row).rect(r).cell(pos + 1, 0).focusable();
+        let (row, depth) = match ds.line(pos, &self.0.order.borrow()) {
+            Line::Row { row, depth } => (row, depth),
+            Line::Group(g) => {
+                let (name, open) = self.access_group(g);
+                return (part_key(GROUP, g, 0), node.name(name).expanded(open).active(current).clickable());
+            }
+            Line::Detail { row, slot, slots } => {
+                let text = ds.access_details(row);
+                let node = node.rect(rect(r.x, r.y - slot as f32 * r.h, r.w, r.h * slots as f32));
+                return (part_key(DETAIL, row, 0), node.name(text).active(current));
+            }
+        };
+        let by_cell = self.cell_mode();
+        let mut node = node.active(current && !by_cell).clickable();
+        if !by_cell {
+            node = node.selected(sel.contains(pos));
+        }
+        if let Some(open) = ds.access_open(row) {
+            node = node.expanded(open).level(depth + 1);
+        }
+        let (cells, on) = if by_cell { (self.selected_cells(), self.current_cell()) } else { (Vec::new(), None) };
+        for (at, span) in spans.iter().enumerate() {
+            let Some(text) = self.display_text(row, span.col) else { continue };
+            let mut cell = AccessNode::new(AccessRole::Cell)
+                .name(text)
+                .rect(rect(span.x, r.y, span.w, r.h))
+                .cell(pos + 1, at)
+                .active(on == Some((row, span.col)))
+                .clickable();
+            cell.editable = self.can_edit(span.col);
+            if by_cell {
+                cell = cell.selected(cells.contains(&(row, span.col))).focusable();
+            }
+            if self.0.editing.get() == Some((row, span.col)) {
+                let editor = self.0.editor.access_node(AccessRole::TextField).active(true);
+                cell.push_part(part_key(EDITOR, 0, 0), editor.rect(cell.rect.unwrap_or(r)).focusable());
+                node.active = false;
+            }
+            node.push_part(part_key(CELL, row, span.col), cell);
+        }
+        for (i, (icon, at)) in self.access_actions(r).into_iter().enumerate() {
+            let button = AccessNode::new(AccessRole::Button).name(format!("{icon:?}")).rect(at).clickable();
+            node.push_part(part_key(ACTION, row, i), button);
+        }
+        (part_key(LINE, row, 0), node)
+    }
+
+    fn access_do(&self, key: u64, action: &AccessAction) -> bool {
+        let (kind, row, col) = (key & 0xff << 56, (key >> 16 & 0xffff_ffff) as usize, (key & 0xffff) as usize);
+        let order = self.0.order.borrow().clone();
+        let ds = &self.0.data_state;
+        let pos = match kind {
+            EDITOR => return self.0.editor.access_action(action),
+            FILTER => {
+                match action {
+                    AccessAction::SetText(text) => self.set_column_filter(col, text.clone()),
+                    AccessAction::Click | AccessAction::Focus => {
+                        self.focus();
+                        self.commit_edit();
+                        self.focus_filter(Some(col));
+                    }
+                    _ => return false,
+                }
+                return true;
+            }
+            LINE | CELL | ACTION => self.pos_of_row(row),
+            GROUP => (0..order.len()).find(|&p| matches!(ds.line(p, &order), Line::Group(g) if g == row)),
+            DETAIL => (0..order.len()).find(|&p| matches!(ds.line(p, &order), Line::Detail { row: r, .. } if r == row)),
+            _ => return false,
+        };
+        let Some(pos) = pos else { return false };
+        let col = (kind == CELL).then_some(col);
+        match (action, col) {
+            (AccessAction::ScrollIntoView, _) => self.0.rows.reveal(pos),
+            (AccessAction::SetText(text), Some(col)) => {
+                self.commit_edit();
+                return self.edit_cells([(row, col, text.clone())]) > 0;
+            }
+            (AccessAction::Click, _) if kind == ACTION => {
+                self.focus();
+                self.commit_edit();
+                self.fire_row_action(pos, (key & 0xffff) as usize);
+            }
+            (AccessAction::Expand | AccessAction::Collapse, _) if kind == LINE => {
+                self.commit_edit();
+                self.access_expand(row, *action == AccessAction::Expand);
+            }
+            // Opens and closes it.
+            (AccessAction::Click | AccessAction::Expand | AccessAction::Collapse, _) if kind == GROUP => {
+                self.focus();
+                self.commit_edit();
+                self.press_data(pos, self.0.rows.row_rect(pos).origin());
+            }
+            (AccessAction::Click, _) => {
+                self.focus();
+                self.commit_edit();
+                self.0.rows.reveal(pos);
+                self.press_row(pos, col);
+            }
+            (AccessAction::Focus, Some(col)) if self.cell_mode() => {
+                self.focus();
+                self.commit_edit();
+                self.set_current_cell(row, col);
+            }
+            (AccessAction::Focus, _) => {
+                self.focus();
+                self.commit_edit();
+                if self.0.rows.go_to(pos) == Some(true) {
+                    self.fire_select();
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+}
+
 impl Widget for Table {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    /// The rows in view and what is in them. See `access_line`.
+    fn access_node(&self) -> Option<AccessNode> {
+        let rows = &self.0.rows;
+        let lines = self.0.order.borrow().len();
+        let spans = self.spans();
+        let footer = self.access_footer_rect().is_some();
+        let mut node = rows
+            .access_rows(AccessNode::new(AccessRole::Table))
+            .table_size(lines + 1 + usize::from(footer), spans.len())
+            .busy(self.is_loading());
+        node.push_part(HEADER, self.access_header(&spans));
+        if let Some((area, on)) = self.0.data_state.access_filters() {
+            node.push_part(FILTER, self.access_filter_row(area, on, &spans));
+        }
+        let mut last = None;
+        if !self.is_loading() {
+            for pos in rows.access_range() {
+                let (key, line) = self.access_line(pos, &spans);
+                // Detail text takes several positions.
+                if last != Some(key) {
+                    node.push_part(key, line);
+                }
+                last = Some(key);
+            }
+        }
+        if footer {
+            node.push_part(FOOTER, self.access_footer(lines + 1, &spans));
+        }
+        Some(node)
+    }
+
+    fn access_action(&self, part: Option<u64>, action: &AccessAction) -> bool {
+        match part {
+            Some(key) => self.access_do(key, action),
+            None => self.0.rows.access_scroll(action),
+        }
     }
 
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {

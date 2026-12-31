@@ -5,6 +5,7 @@ use super::button::{paint_look, stroke_rounded_rect, ButtonVariant, ControlSize,
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::{AccessNode, AccessRole};
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
 use crate::ui::widget::{Action, Constraints, Input, Key, Widget, WidgetBase};
@@ -215,6 +216,27 @@ impl SplitButton {
 impl Widget for SplitButton {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        let (main, arrow) = self.parts();
+        let off = !self.is_enabled();
+        let icon = self.0.icon.get().map(|icon| format!("{icon:?}")).unwrap_or_default();
+        let text = self.text();
+        let button = AccessNode::new(AccessRole::Button)
+            .name(if text.is_empty() { icon } else { text })
+            .rect(main)
+            .disabled(off)
+            .active(true)
+            .focusable()
+            .clickable();
+        let more = AccessNode::new(AccessRole::Button)
+            .name("More")
+            .rect(arrow)
+            .disabled(off)
+            .expanded(self.0.menu.borrow().as_ref().is_some_and(Menu::is_open))
+            .clickable();
+        Some(AccessNode::new(AccessRole::Group).disabled(off).part(0, button).part(1, more))
     }
 
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {

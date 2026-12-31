@@ -6,6 +6,7 @@ use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::{AccessLive, AccessNode, AccessRole};
 use crate::ui::animation::request_frame;
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
@@ -426,6 +427,26 @@ impl Widget for Alert {
         &self.0.base
     }
 
+    fn access_node(&self) -> Option<AccessNode> {
+        let kind = self.get_kind();
+        let urgent = matches!(kind, AlertKind::Warning | AlertKind::Error);
+        let title = self.0.title.borrow().clone();
+        let (name, more) = if title.is_empty() { (self.message(), String::new()) } else { (title, self.message()) };
+        let mut node = AccessNode::new(if urgent { AccessRole::Alert } else { AccessRole::Status })
+            .name(name)
+            .description(more)
+            .value(format!("{kind:?}"))
+            .live(if urgent { AccessLive::Assertive } else { AccessLive::Polite });
+        for (i, action) in self.0.actions.borrow().iter().enumerate() {
+            let button = AccessNode::new(AccessRole::Button).name(&action.label).rect(action.rect.get()).clickable();
+            node.push_part(i as u64 + 1, button);
+        }
+        if let Some(rect) = self.close_rect() {
+            node.push_part(0, AccessNode::new(AccessRole::Button).name("Close").rect(rect).clickable());
+        }
+        Some(node)
+    }
+
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {
         let font = theme::current().font_size;
         let line_h = text.line_height(font);
@@ -562,7 +583,7 @@ impl Widget for Alert {
                         canvas.draw_text(&wrapped[cut..b], Point::new(x, y), font, fg);
                     }
                 } else {
-                    canvas.draw_text(&wrapped[a..b], Point::new(x, y), font, fg);
+                    canvas.draw_text(&display_kit::wrapped_line(&wrapped, (a, b)), Point::new(x, y), font, fg);
                 }
                 y += line_h;
             }

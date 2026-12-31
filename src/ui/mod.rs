@@ -1,4 +1,6 @@
+pub mod access;
 pub mod animation;
+pub mod caret;
 pub mod chrome;
 pub mod clipboard;
 pub mod container;
@@ -7,6 +9,7 @@ pub mod icons;
 pub mod modifiers;
 pub mod power_window;
 pub mod scale;
+pub mod style;
 pub mod syntax;
 pub mod theme;
 pub mod timer;

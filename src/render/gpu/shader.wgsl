@@ -11,9 +11,10 @@ struct Globals {
 @group(0) @binding(0) var<uniform> globals: Globals;
 // The draw's one texture: the glyph atlas (one byte of coverage per pixel)
 // for glyphs and plain shapes, the image or mask (premultiplied RGBA), or
-// the frame's data table (`DisplayList::data`: paints and polygon corners,
-// four floats a row, DATA_WIDTH rows to a texture row) for shapes with a
-// paint other than a solid color, and polygons. No kind needs two.
+// the frame's data table (`DisplayList::data`: paints, polygon corners and
+// pieces of strokes, four floats a row, DATA_WIDTH rows to a texture row)
+// for shapes with a paint other than a solid color, polygons and strokes.
+// No kind needs two.
 // One texture, not two: wgpu (31) on OpenGL contexts older than 4.2 that
 // offer compute shaders (NVIDIA's 3.3 context) binds every texture to unit
 // 0, so a second one would read the first. (It likewise binds every
@@ -49,6 +50,9 @@ const MASK: u32 = 6u;
 const GLYPH: u32 = 7u;
 const AREA: u32 = 8u;
 const POLYGON: u32 = 9u;
+const SHADOW: u32 = 10u;
+const SIDES: u32 = 11u;
+const PIECES: u32 = 12u;
 
 const TAU: f32 = 6.283185307179586;
 const HALF_PI: f32 = 1.5707963267948966;
@@ -383,6 +387,106 @@ fn polygon_cov(c: vec2<f32>, at: u32, n: u32) -> f32 {
     return f32(odd.x + odd.y + odd.z + odd.w) / 16.0;
 }
 
+// 0 to 1 with a slow start and end.
+fn smoother(x: f32) -> f32 {
+    let t = sat(x);
+    return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+}
+
+// `ShadowShape` in render/stroke.rs. p: the middle of the fade; q: (its
+// corner radius, half its width, corner radius of the box, peak); r: the
+// box, inside which nothing is drawn.
+fn shadow_cov(c: vec2<f32>, p: vec4<f32>, q: vec4<f32>, r: vec4<f32>) -> f32 {
+    let show = sat(sdf_rrect(c, r, q.z) + 1.5);
+    if show <= 0.0 {
+        return 0.0;
+    }
+    let past = max(max(p.xy + q.x - c, c - (p.zw - q.x)), vec2(0.0));
+    let d = length(past) - q.x;
+    let k = 0.5 / q.y;
+    let thick = min(p.z - p.x, p.w - p.y);
+    return (smoother((q.y - d) * k) - smoother((q.y - d - thick) * k)) * q.w * show;
+}
+
+// `hole_depth` in render/stroke.rs: how far inside the inner edge of a
+// border with sides `w` (left, top, right, bottom) thick `c` is.
+fn hole_depth(c: vec2<f32>, r: vec4<f32>, rad: f32, w: vec4<f32>) -> f32 {
+    let lo = c - (r.xy + w.xy);
+    let hi = r.zw - w.zw - c;
+    let near = lo < hi;
+    let d = select(hi, lo, near);
+    let e = max(rad - select(w.zw, w.xy, near), vec2(0.0));
+    if e.x > 0.0 && e.y > 0.0 && d.x < e.x && d.y < e.y {
+        let p = e - d;
+        let k0 = length(p / e);
+        let k1 = length(p / (e * e));
+        if k1 > 0.0 {
+            return k0 * (1.0 - k0) / k1;
+        }
+        return min(e.x, e.y);
+    }
+    return min(d.x, d.y);
+}
+
+// How far pieces of a stroke overlap, as in render/stroke.rs.
+const SLACK: f32 = 0.01;
+
+// Coverage as far as one end of a segment decides it; `kind` is 0 where
+// another piece goes on, 1 for a straight end, 2 for a round one.
+fn end_cov(along: f32, kind: f32, d: vec2<f32>, half: f32) -> f32 {
+    if kind == 1.0 {
+        return sat(along + 0.5);
+    }
+    if along >= -SLACK {
+        return 1.0;
+    }
+    if kind == 2.0 {
+        return sat(half - length(d) + 0.5);
+    }
+    return 0.0;
+}
+
+// One `Piece` of a stroke (render/stroke.rs describes the rows).
+fn piece_cov(c: vec2<f32>, a: vec4<f32>, b: vec4<f32>, half: f32) -> f32 {
+    let d = c - a.xy;
+    if b.z == 0.0 {
+        let v = a.zw - a.xy;
+        let l = length(v);
+        var u = vec2(1.0, 0.0);
+        if l > 0.0 {
+            u = v / l;
+        }
+        let along = dot(d, u);
+        let ends = min(end_cov(along, b.x, d, half), end_cov(l - along, b.y, d - v, half));
+        return min(ends, sat(half - abs(d.y * u.x - d.x * u.y) + 0.5));
+    }
+    let u = a.zw;
+    let v = b.xy;
+    if dot(d, u) < -SLACK || dot(d, v) > SLACK {
+        return 0.0;
+    }
+    let nu = vec2(u.y, -u.x) * b.w;
+    let nv = vec2(v.y, -v.x) * b.w;
+    var m = min(half - dot(d, nu), half - dot(d, nv));
+    if b.z == 2.0 {
+        let l = length(nu + nv);
+        var n = u;
+        if l > 1e-3 {
+            n = (nu + nv) / l;
+        }
+        m = min(m, half * l / 2.0 - dot(d, n));
+    }
+    return sat(m + 0.5);
+}
+
+fn pieces_cov(c: vec2<f32>, at: u32, n: u32, half: f32) -> f32 {
+    var cov = 0.0;
+    for (var i = 0u; i < n && cov < 1.0; i++) {
+        cov = max(cov, piece_cov(c, row(at + 2u * i), row(at + 2u * i + 1u), half));
+    }
+    return cov;
+}
+
 @fragment
 fn fs(in: Varying) -> @location(0) vec4<f32> {
     let c = in.pos.xy;
@@ -428,6 +532,16 @@ fn fs(in: Varying) -> @location(0) vec4<f32> {
         }
         case 9u: { // POLYGON: k.y data row of the corners, k.z how many
             cov = polygon_cov(c, in.k.y, in.k.z);
+        }
+        case 10u: { // SHADOW
+            cov = shadow_cov(c, in.p, in.q, in.r);
+        }
+        case 11u: { // SIDES: q.x radius, r the widths left, top, right, bottom
+            let outer = sat(0.5 - sdf_rrect(c, in.p, in.q.x));
+            cov = max(outer - sat(0.5 + hole_depth(c, in.p, in.q.x, in.r)), 0.0);
+        }
+        case 12u: { // PIECES: k.y their first data row, k.z how many
+            cov = pieces_cov(c, in.k.y, in.k.z, in.q.x);
         }
         default: {}
     }

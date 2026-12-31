@@ -9,6 +9,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::base::color::Color;
+use crate::render::stroke::Shadow;
 use crate::ui::chrome::{Decorations, TitleBar};
 use crate::ui::syntax::SyntaxColors;
 
@@ -48,6 +49,11 @@ pub struct Theme {
     pub syntax: SyntaxColors,
     /// Who draws windows' title bars by default, and how ours look.
     pub window: WindowStyle,
+    /// Shadow of cards, and of panels and stacks with `shadow(true)`.
+    pub shadow: Shadow,
+    /// Shadow of what floats above the page: menus, drop-downs, tooltips,
+    /// dialogs, toasts, things being dragged.
+    pub popup_shadow: Shadow,
 
     pub font_size: f32,
     /// Corner radius of buttons, panels, text boxes...
@@ -86,6 +92,8 @@ impl Theme {
                 Color::rgb(0x474B56),
                 Color::rgb(0x3A3D46),
             ),
+            shadow: Shadow::new(2.0, 8.0, Color::rgba(0x000000, 90)),
+            popup_shadow: Shadow::new(6.0, 20.0, Color::rgba(0x000000, 130)),
             font_size: 16.0,
             radius: 8.0,
             spacing: 8.0,

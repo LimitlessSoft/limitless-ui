@@ -7,6 +7,7 @@ use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::{Arc, Canvas};
 use crate::render::text::Text;
+use crate::ui::access::{AccessNode, AccessRole};
 use crate::ui::animation::FrameClock;
 use crate::ui::animation::{ease_out, request_frame};
 use crate::ui::theme;
@@ -275,6 +276,14 @@ impl Gauge {
 impl Widget for Gauge {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        let node =
+            AccessNode::new(AccessRole::Meter)
+                .name(self.0.label.borrow().clone())
+                .value((self.0.format.borrow())(self.get()));
+        Some(node.range(self.get().into(), self.0.min.get().into(), self.0.max.get().into()))
     }
 
     fn layout(&self, _text: &Text, origin: Point, constraints: Constraints) -> Size {

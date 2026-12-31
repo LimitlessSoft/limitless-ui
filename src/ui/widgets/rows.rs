@@ -12,8 +12,11 @@ use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::clusters;
-use crate::render::text::Text;
+use crate::render::line::{Beside, Stops};
+use crate::render::text::{self, Text};
+use crate::ui::access::{AccessAction, AccessNode};
 use crate::ui::animation::FrameClock;
+use crate::ui::caret::Blink;
 use crate::ui::finger;
 use crate::ui::modifiers::{self, Modifiers};
 use crate::ui::theme;
@@ -682,7 +685,7 @@ pub(super) fn check_state(checked: bool) -> CheckState {
     }
 }
 
-/// Side of the check box drawn in rows.
+/// Beside of the check box drawn in rows.
 pub(super) const CHECK: f32 = 14.0;
 /// Space between the parts of a row: check box, icon, text.
 pub(super) const GAP: f32 = 6.0;
@@ -750,11 +753,12 @@ pub(super) fn draw_marked(
     if let Some(m) = mark.filter(|m| m.end <= s.len()) {
         let t = theme::current();
         let text = canvas.text();
-        let x0 = text.measure(&s[..m.start], size).w;
-        let w = text.measure(&s[m.clone()], size).w;
+        let bands = text.stops(s, None, size).bands(m);
         let h = text.line_height(size);
         let tint = Color { a: 110, ..t.accent };
-        canvas.fill_rounded_rect(rect(at.x + x0 - 1.0, at.y, w + 2.0, h), 3.0, tint);
+        for (left, right) in bands {
+            canvas.fill_rounded_rect(rect(at.x + left - 1.0, at.y, right - left + 2.0, h), 3.0, tint);
+        }
     }
     canvas.draw_text(s, at, size, color);
 }
@@ -767,6 +771,35 @@ const TYPE_AHEAD: Duration = Duration::from_millis(900);
 pub(super) struct TypeAhead {
     typed: RefCell<String>,
     last: Cell<Option<Instant>>,
+}
+
+/// For screen readers.
+impl Rows {
+    /// The rows they get: the ones in view, and one more on either side, so
+    /// that going from row to row scrolls on.
+    pub fn access_range(&self) -> impl Iterator<Item = usize> {
+        let (frozen, view) = (self.frozen().min(self.len()), self.visible());
+        (0..frozen).chain(view.start.saturating_sub(1).max(frozen)..(view.end + 1).min(self.len()))
+    }
+
+    /// Say in `node`, the list's, how far it is scrolled and what can be
+    /// selected.
+    pub fn access_rows(&self, node: AccessNode) -> AccessNode {
+        node.scroll_y(self.scroll_y(), self.max_y())
+            .scroll_x(self.scroll_x(), self.max_x())
+            .multiselect(self.sel().multi())
+    }
+
+    pub fn access_scroll(&self, action: &AccessAction) -> bool {
+        let (cell, by) = match action {
+            AccessAction::Scroll(Axis::Horizontal, by) => (&self.0.scroll_x, by),
+            AccessAction::Scroll(Axis::Vertical, by) => (&self.0.scroll_y, by),
+            _ => return false,
+        };
+        cell.set(cell.get() + by);
+        self.clamp();
+        true
+    }
 }
 
 impl TypeAhead {
@@ -836,8 +869,13 @@ pub(super) struct InlineEdit {
     text: RefCell<String>,
     /// Byte position of the caret.
     caret: Cell<usize>,
+    /// Which character it stands beside, where both directions meet.
+    side: Cell<Beside>,
+    /// Where it can be, as last painted; `None` once the text changed.
+    stops: RefCell<Option<Stops>>,
     /// The whole text is selected: typing replaces it.
     all: Cell<bool>,
+    blink: Blink,
 }
 
 impl InlineEdit {
@@ -845,7 +883,10 @@ impl InlineEdit {
     pub fn start(&self, text: &str) {
         *self.text.borrow_mut() = text.to_string();
         self.caret.set(text.len());
+        self.side.set(Beside::default());
+        self.stops.take();
         self.all.set(true);
+        self.blink.stop();
     }
 
     pub fn text(&self) -> String {
@@ -861,9 +902,31 @@ impl InlineEdit {
         false
     }
 
+    /// Where Left (or `right`) takes the caret: past the character on that
+    /// side of it, on screen.
+    fn step(&self, right: bool) -> (usize, Beside) {
+        let text = self.text.borrow();
+        let caret = self.caret.get();
+        if let Some(stops) = self.stops.borrow().as_ref().filter(|s| !s.is_ltr()) {
+            return stops.step(caret, self.side.get(), right).unwrap_or((caret, self.side.get()));
+        }
+        let to = if right != text::is_rtl(&text) {
+            caret + clusters::first(&text[caret..]).len()
+        } else {
+            caret - clusters::last(&text[..caret]).len()
+        };
+        (to, Beside::default())
+    }
+
     pub fn key(&self, key: &Key) -> EditKey {
         let len = self.text.borrow().len();
         let caret = self.caret.get();
+        if matches!(key, Key::Text(_) | Key::Backspace | Key::Delete) {
+            self.stops.take();
+        }
+        if !matches!(key, Key::Left | Key::Right) {
+            self.side.set(Beside::default());
+        }
         let prev = || clusters::last(&self.text.borrow()[..caret]).len();
         let next = || clusters::first(&self.text.borrow()[caret..]).len();
         match key {
@@ -888,13 +951,16 @@ impl InlineEdit {
                     self.text.borrow_mut().replace_range(caret..caret + n, "");
                 }
             }
-            Key::Left => {
-                let all = self.all.replace(false);
-                self.caret.set(if all { 0 } else { caret - prev() });
-            }
-            Key::Right => {
-                let all = self.all.replace(false);
-                self.caret.set(if all { len } else { caret + next() });
+            Key::Left | Key::Right => {
+                let right = *key == Key::Right;
+                let (to, side) = if self.all.replace(false) {
+                    let end = right != text::is_rtl(&self.text.borrow());
+                    (if end { len } else { 0 }, Beside::default())
+                } else {
+                    self.step(right)
+                };
+                self.caret.set(to);
+                self.side.set(side);
             }
             Key::Home => {
                 self.all.set(false);
@@ -920,12 +986,18 @@ impl InlineEdit {
         canvas.fill_rounded_rect(area.inset(1.0), 3.0, t.background);
         let inner = area.inset(3.0);
         let text = self.text.borrow();
-        let measure = canvas.text();
-        let caret_x = measure.measure(&text[..self.caret.get()], size).w;
-        let full_w = measure.measure(&text, size).w;
-        let line_h = measure.line_height(size);
-        // Keep the caret in view when the text is wider than the box.
-        let shift = (caret_x - inner.w + 2.0).max(0.0);
+        let stops = canvas.text().stops(&text, None, size);
+        let caret_x = stops.x_of(self.caret.get(), self.side.get());
+        let full_w = stops.width;
+        let line_h = canvas.text().line_height(size);
+        let shift = if stops.rtl {
+            // Against the right edge, unless the caret would be out of view.
+            (full_w - inner.w + 2.0).min(caret_x)
+        } else {
+            // Keep the caret in view when the text is wider than the box.
+            (caret_x - inner.w + 2.0).max(0.0)
+        };
+        *self.stops.borrow_mut() = Some(stops);
         let y = area.y + (area.h - line_h) / 2.0;
         canvas.with_clip(inner, |canvas| {
             if self.all.get() && !text.is_empty() {
@@ -933,7 +1005,7 @@ impl InlineEdit {
                 canvas.fill_rect(sel, Color { a: 120, ..t.accent });
             }
             canvas.draw_text(&text, Point::new(inner.x - shift, y), size, t.text);
-            if !self.all.get() {
+            if !self.all.get() && self.blink.shows(self.caret.get(), text.len()) {
                 canvas.fill_rect(rect(inner.x - shift + caret_x, y, 1.5, line_h), t.text);
             }
         });
@@ -1129,5 +1201,35 @@ mod tests {
         rows.layout(rect(0.0, 0.0, 100.0, 100.0), 10.0, 100, 0.0);
         assert_eq!(rows.scroll_y(), 0.0);
         assert_eq!(rows.row_at(Point::new(5.0, 25.0)), Some(2));
+    }
+
+    #[cfg(feature = "shaping")]
+    #[test]
+    fn inline_edit_follows_the_screen() {
+        let font = crate::render::text::Text::for_tests();
+        let e = InlineEdit::default();
+        // Where the caret is after painting.
+        let x = || {
+            let mut pixels = vec![0; 300 * 30];
+            e.paint(&mut Canvas::new(&mut pixels, 300, 30, 1.0, &font), rect(0.0, 0.0, 300.0, 30.0));
+            e.stops.borrow().as_ref().unwrap().x_of(e.caret.get(), e.side.get())
+        };
+        for s in ["abc سلام 12 def", "سلام abc שלום"] {
+            e.start(s);
+            x();
+            e.key(&Key::Left);
+            let mut at = vec![x()];
+            for _ in s.chars() {
+                e.key(&Key::Right);
+                at.push(x());
+            }
+            assert!(at.windows(2).all(|p| p[0] < p[1]), "{s}: {at:?}");
+            e.key(&Key::Right);
+            assert_eq!(x(), at[at.len() - 1]);
+        }
+        e.start("नमस्ते");
+        e.key(&Key::End);
+        e.key(&Key::Backspace);
+        assert_eq!(e.text(), "नम");
     }
 }

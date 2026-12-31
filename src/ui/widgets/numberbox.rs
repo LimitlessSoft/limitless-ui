@@ -4,6 +4,7 @@ use std::rc::Rc;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::{AccessAction, AccessNode, AccessRole};
 use crate::ui::finger;
 use crate::ui::modifiers;
 use crate::ui::theme;
@@ -390,6 +391,35 @@ impl NumberBox {
 impl Widget for NumberBox {
     fn base(&self) -> &WidgetBase {
         &self.0.editor.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        let node = self.0.editor.access_node(AccessRole::SpinButton);
+        let affix = |text: String| if text.is_empty() { None } else { Some(text) };
+        let value = [affix(self.0.editor.prefix_text()), Some(self.text()), affix(self.0.editor.suffix_text())];
+        let value: Vec<String> = value.into_iter().flatten().collect();
+        Some(
+            node.value(value.join(" "))
+                .range(self.get(), self.0.min.get(), self.0.max.get())
+                .step(self.0.step.get())
+                .adjustable(),
+        )
+    }
+
+    fn access_action(&self, _part: Option<u64>, action: &AccessAction) -> bool {
+        match action {
+            AccessAction::Click => self.focus(),
+            AccessAction::Increment => self.step_by(1.0),
+            AccessAction::Decrement => self.step_by(-1.0),
+            AccessAction::SetNumber(value) => self.set_value(*value),
+            AccessAction::SetText(text) => match self.parse(text) {
+                Some(value) => self.set_value(value),
+                None => return false,
+            },
+            AccessAction::InsertText(text) => return self.key(&Key::Text(text.clone())),
+            _ => return self.0.editor.access_action(action),
+        }
+        true
     }
 
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {

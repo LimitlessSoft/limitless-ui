@@ -1,5 +1,6 @@
 use limitless_ui::prelude::*;
 
+mod access_pages;
 mod apps_pages;
 mod buttons_pages;
 mod chart_pages;
@@ -58,7 +59,7 @@ pub fn main_window(open: Option<&str>) -> Window {
         .into_iter()
         .chain(limitless_themes::ALL.iter().copied())
         .collect();
-    let theme = ComboBox::new(themes.iter().map(|(name, _)| *name)).selected(0);
+    let theme = ComboBox::new(themes.iter().map(|(name, _)| *name)).selected(0).accessible_name("Theme");
     theme.on_change(move |combo| {
         if let Some(i) = combo.selected_index() {
             set_theme(themes[i].1());
@@ -75,7 +76,8 @@ pub fn main_window(open: Option<&str>) -> Window {
     ];
     let corners = ComboBox::new(corner_sizes.iter().map(|(name, _, _)| *name))
         .icons(corner_sizes.iter().map(|(_, icon, _)| *icon))
-        .selected(0);
+        .selected(0)
+        .accessible_name("Corners");
     let corner_id = std::cell::Cell::new(None);
     corners.on_change(move |combo| {
         if let Some(id) = corner_id.take() {
@@ -96,7 +98,8 @@ pub fn main_window(open: Option<&str>) -> Window {
     ];
     let gaps = ComboBox::new(gap_sizes.iter().map(|(name, _, _)| *name))
         .icons(gap_sizes.iter().map(|(_, icon, _)| *icon))
-        .selected(0);
+        .selected(0)
+        .accessible_name("Gaps");
     let gap_id = std::cell::Cell::new(None);
     gaps.on_change(move |combo| {
         if let Some(id) = gap_id.take() {
@@ -159,7 +162,7 @@ pub fn main_window(open: Option<&str>) -> Window {
         ("OpenGL", &[Backend::Gl, Backend::Cpu]),
         ("CPU", &[Backend::Cpu]),
     ];
-    let renderer = ComboBox::new(renderers.iter().map(|(name, _)| *name)).selected(0);
+    let renderer = ComboBox::new(renderers.iter().map(|(name, _)| *name)).selected(0).accessible_name("Renderer");
     let drawing = Label::new("Drawing with: …").muted(true);
     let show_active = {
         let drawing = drawing.clone();
@@ -244,7 +247,8 @@ pub fn main_window(open: Option<&str>) -> Window {
     let bottom = Stack::horizontal().width(Sizing::Fill).content_align(Align::Center).main_align(Align::End);
     const SCALES: [f32; 11] = [0.5, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
     let current = SCALES.iter().position(|&s| s == scale::scale()).unwrap_or(3);
-    let zoom = ComboBox::new(SCALES.map(|s| format!("{}%", (s * 100.0).round()))).selected(current);
+    let zoom =
+        ComboBox::new(SCALES.map(|s| format!("{}%", (s * 100.0).round()))).selected(current).accessible_name("Scale");
     zoom.on_change(|combo| {
         if let Some(i) = combo.selected_index() {
             set_scale(SCALES[i]);
@@ -446,6 +450,7 @@ fn examples() -> Vec<(&'static str, Icon, Vec<Example>)> {
         ("Trees", Icon::Folder, list_pages::TREE_PAGES),
         ("Tables", Icon::Table, TABLES),
         ("Data Grid", Icon::Table, table_pages::DATA_GRID),
+        ("Accessibility", Icon::Eye, access_pages::ACCESSIBILITY),
     ];
     let overlays: &[Example] = &[
         ("Tooltips", Icon::Tooltip, overlay_pages::TOOLTIPS),
@@ -507,7 +512,7 @@ fn stop_page_timers() {
 
 /// The code view used for every example.
 fn code_area() -> TextArea {
-    TextArea::new().syntax(Syntax::rust())
+    TextArea::new().syntax(Syntax::rust()).accessible_name("Code of the example")
 }
 
 /// A button that, when clicked, shows `variants` in `preview` and their

@@ -41,22 +41,30 @@ opt-level = 1
 opt-level = 3
 ```
 
-Cargo features: `gpu` and `emoji` (color emoji), both on by default, and `png` (load PNG images; `emoji` includes it). `default-features = false`
-leaves only the CPU renderer and text without color emoji.
+Cargo features: `gpu`, `emoji` (color emoji), `shaping` (Arabic, Hebrew, Hindi, Thai and other scripts; see Text) and `accessibility`
+(screen readers), all on by default, and `png` (load PNG images; `emoji` includes it). `default-features = false` leaves only the CPU
+renderer and text without color emoji, drawn character by character in the one font.
 
 ## What comes from outside vs. what is ours
 
 | Layer | Source |
 |---|---|
-| Window, input events | `winit` (Wayland/X11, Win32, Cocoa, Android) |
+| Window, input events | `winit` (Wayland/X11, Win32, Cocoa, UIKit, Android) |
 | Raw pixel buffer | `softbuffer` (`&mut [u32]`, never draws) |
 | GPU access (optional) | `wgpu` (Vulkan, Metal, DX12, OpenGL; never draws on its own) |
 | Glyph bitmaps | `ab_glyph` |
 | Reading emoji fonts (optional) | `ttf-parser`, and `png` for those made of pictures |
+| Joining and placing letters of complex scripts (optional) | `rustybuzz` (HarfBuzz in Rust) |
+| Text direction, scripts, character boundaries (optional) | `unicode-bidi`, `unicode-script`, `unicode-segmentation` |
+| Opening big system fonts without reading them whole (optional) | `memmap2` |
 | Wiping passwords from memory | `zeroize` |
+| System clipboard on Linux and Windows | `arboard`, and `smithay-clipboard` on Wayland |
+| Talking to screen readers (optional) | `accesskit`, `accesskit_winit` (AT-SPI, UI Automation, NSAccessibility, UIKit) |
 | Shapes, antialiasing, text placement | **ours**: `src/render/canvas.rs` |
+| Lines in several scripts and directions, caret and selection in them, finding fonts | **ours**: `src/render/shape.rs`, `line.rs`, `fallback.rs` |
 | Painting emoji | **ours**: `src/render/emoji.rs` |
 | Widgets, layout, hit-testing | **ours**: `src/ui/` |
+| What screen readers are told about each widget | **ours**: `src/ui/access.rs` |
 | Window model (WinForms-style: add widgets, `on_click`) | **ours**: `src/ui/window.rs` |
 | Event loop, window glue | **ours**: `src/platform/runtime.rs` |
 
@@ -76,6 +84,10 @@ LIMITLESS_UI_FONT=/path/to/font.ttf cargo run --example general
 
 Emoji come from the system's emoji font: Noto Color Emoji on Linux, Segoe UI Emoji on Windows, Apple Color Emoji on macOS, and what the
 phone has on Android. `LIMITLESS_UI_EMOJI_FONT` names another one.
+
+Scripts the font lacks come from the system's fonts for them, found when such text first shows up (Noto on Linux and Android, what comes with
+Windows, macOS and iOS). On Linux the Noto fonts for the scripts you need must be installed. `LIMITLESS_UI_FALLBACK_FONTS` lists other font
+files to try first, separated as in `PATH`.
 
 ## macOS
 
@@ -119,7 +131,35 @@ What differs on a phone:
 - After the CPU has drawn into the window, Android keeps the GPU out of it until the app has been in the background once.
 - On devices where wgpu's OpenGL can't do sRGB (the emulator), it draws in 16-bit color. Vulkan is not affected.
 
-### Without a phone: the device preview
+## iOS
+
+**Not run yet**, neither on a device nor in the simulator: it was written on Linux, where the code can only be type-checked. Expect something
+to be wrong the first time.
+
+```sh
+tools/ios.sh                              # on a Mac with Xcode: build, install and open the demo in the simulator
+tools/ios.sh --log                        # the same, then print what the app prints
+IOS_TEAM_ID=ABCDE12345 tools/ios.sh --device   # on the connected iPhone or iPad, signed by your team
+```
+
+The demo app (`demos/ios/`) is the general demo, page for page; the script lists what it needs at the top. An app of your own is an ordinary
+program that calls `run` in `main`, with `&[Backend::Metal, Backend::Cpu]`, packed with an `Info.plist` like the demo's. Keep two things of that
+one: `UILaunchScreen`, to get the whole screen, and `UIApplicationSceneManifest` with the class `LimitlessUISceneDelegate`, which the library
+contains. Built with the SDK of iOS 27 or later, apps without the second don't start.
+
+What differs from Android:
+
+- There is no Back button: swiping in from the left edge closes an open menu, popup or dialog, then the page. Give pages a button that closes
+  them too. Nothing happens on the first page; closing that one from code ends the app, as `run` never returns.
+- The keyboard types into a hidden text view of iOS's own, so correction, suggestions, dictation and composing other scripts are iOS's. Above it
+  are buttons for cut, copy, paste and hiding it. For a `NumberBox` it shows numbers and punctuation, as iOS's number pads have no minus.
+- A physical keyboard only works in text fields: no shortcuts elsewhere, and up and down go by the hidden view's lines, not the field's.
+- iOS asks the user before an app may paste what another app copied.
+- Text is drawn with the system's font, or with `limitless-ui-font.ttf` if there is one next to the program in the app
+  (`IOS_FONT=/path/to/font.ttf tools/ios.sh` puts it there). CoreText draws the emoji.
+- Nothing is drawn while the app is in the background.
+
+## Without a phone: the device preview
 
 ```sh
 cargo run -p limitless-device-preview --example demo              # the demo on a phone, on your desktop
@@ -177,6 +217,23 @@ run(window, &[Backend::Vulkan, Backend::Metal, Backend::Dx12, Backend::Gl, Backe
 
 Both renderers draw the same picture: `src/render/gpu/` has a test comparing them pixel by pixel, and `cargo run --release --example general -- --gpu-audit` compares every demo page.
 
+## Text
+
+With the feature `shaping`, any text in any widget can be in scripts whose letters join, combine or change places, and in several at once:
+
+- Text goes from left to right or from right to left as its first letter does, each paragraph for itself. Numbers and words of the other
+  direction in it are put in their place. An invisible mark at the start (`\u{200f}`, `\u{200e}`) sets the direction.
+- `Label`, `TextBox` and `TextArea` put right-to-left lines on the right. `Align::Start` means where reading starts; `Align::End` is always the
+  right. Other widgets and the layout around are not mirrored.
+- `CodeBlock`, and a `TextArea` with a `syntax`, always go from left to right.
+- The caret, Backspace, selections and line breaks keep a letter together with its marks, and conjuncts whole. Left and Right move the caret
+  as seen on screen; Home, End, and Shift to select, go by the order of the text, so a selection can show in several parts.
+- Latin, Greek and Cyrillic text without combining marks is not shaped: it has no kerning or ligatures, and is as fast and as wide as without
+  the feature.
+- Lines break at spaces, or inside words that don't fit. There are no dictionaries, so Thai, Khmer and the like, and Chinese and Japanese,
+  break only where a line is full.
+- Which form Chinese characters take follows the kana or hangul around them, else the language in `LANG`, else simplified Chinese.
+
 ## Model
 
 Like WinForms: create a window, create widgets, add them.
@@ -191,13 +248,20 @@ Like WinForms: create a window, create widgets, add them.
   - `Accordion`: sections that open and close (`add_section`), one or many at once; drag items between accordions in the same `drag_group`
 - Sizes: `width`/`height` take `Sizing::Fit` (natural), `Fill` (stretch) or `Fixed(px)`. `Stack` also has
   `content_width`/`content_height` for its children, `content_align`/`main_align` for alignment and `max_width`.
+- `Panel`, `Card` and `Stack` can have a border and a shadow. `border(true)` is a thin line; a `Border` has a width per side, a color and
+  dashes: `border(Border::all(1.0).left(4.0).color(c))`, `border(Border::NONE.bottom(2.0))`, `border(Border::all(2.0).dashed())`. It is drawn
+  inside the edge and takes no room, so add padding to a thick one.
+- `shadow(true)` is the theme's shadow, `shadow(BoxShadow::Floating)` the one under menus and dialogs, and
+  `shadow(Shadow::new(6.0, 20.0, color).spread(2.0))` your own (down, blur, color, as in CSS). Change them everywhere with
+  `override_theme(|t| t.popup_shadow = Shadow::NONE)`; `Theme::shadow` is for cards and panels, `Theme::popup_shadow` for menus, drop-downs,
+  tooltips, dialogs and toasts.
 - A window holds a `Panel` that puts widgets at 0,0. Add a `Stack` to lay them out.
 - `PowerWindow::new("App")`: a window built on a `DockPanel` with menus on the left, right and bottom
   (`add_left_button`, ...), shown as an accordion or an icon strip (`MenuKind`). Tool buttons (`add_left_tool`, ...)
   toggle resizable side panels; `dock()` gives the panel for toolbars and status bars.
 - Every widget has `parent()` (the container it is in) and `window()`.
 - `TextBox` (one line) and `TextArea` (many lines) take keyboard input once clicked; `on_change` runs after each edit.
-- Editing in both: selection (Shift+keys, drag, double/triple click), clipboard (`Ctrl+C/X/V`, `Cmd` on macOS; via `clipboard`, the system's on macOS and Android, elsewhere in-app unless you `clipboard::set_provider` a system one), undo/redo, word moves. `TextArea` adds line numbers, current-line highlight, auto-indent, bracket closing, block indent, moving/duplicating lines (`Alt+Up/Down`), read-only, `max_length`, find/replace and `go_to_line`.
+- Editing in both: selection (Shift+keys, drag, double/triple click), clipboard (`Ctrl+C/X/V`, `Cmd` on macOS; via `clipboard`, the system's unless you `clipboard::set_provider` another), undo/redo, word moves. The caret blinks until some seconds after the last change; `set_caret_blink(false)` keeps it on. `TextArea` adds line numbers, current-line highlight, auto-indent, bracket closing, block indent, moving/duplicating lines (`Alt+Up/Down`), `word_wrap`, read-only, `max_length`, find/replace and `go_to_line`.
 - `TextArea::syntax(Syntax::rust())` colors code. Presets: Rust, C, C#, JavaScript, Python; `Syntax::new("Lua").keywords(..).line_comment("--")` for any other language. Colors come from `Theme::syntax`.
 - `CodeBlock::new(code).syntax(Syntax::rust()).title("main.rs").highlight_lines(&[3]).max_rows(12)`: read-only code with line numbers; scrolls with the wheel (Shift for sideways). `on_copy` adds a copy button that hands you the code.
 - `set_theme(theme)` swaps the whole look. `override_theme(|t| t.radius = 0.0)` changes part of it
@@ -218,6 +282,8 @@ Like WinForms: create a window, create widgets, add them.
 - `Label::new("text")`: text that can wrap, cut itself short with "…" (`ellipsis`, `max_lines`), be bold, muted,
   underlined or struck through, and be selectable (drag, Ctrl+C). `Label::heading(text, 1..4)` and `Label::link(text)` (`on_click`).
 - `Image` shows RGBA pixels, BMP, PPM/PGM/PAM files, and PNG with the `png` feature. `Drawing::new(w, h, |canvas, area| ..)` is a picture you draw in code, sharp at any scale.
+- `Canvas` draws rectangles, arcs, polygons, areas, text and images, and also `stroke_polyline(&points, closed, Stroke::new(2.0).dashed(6.0, 4.0), color)`
+  (`cap` and `join` pick how ends and corners look), `stroke_dashed_rounded_rect`, `stroke_rounded_rect_sides` and `draw_shadow`.
 - `NavItem::new("Home").icon(..)`: an entry in a sidebar (`selected`, `on_click`, its own `colors`).
 - Overlays: `Tooltip::attach(&w, "text")` (or `attach_widget` for any widget), `Menu` (`open_below`, or `attach` for right-click),
   `Dialog` (modal, `on_result`), and `Toast` notifications (six positions, per-toast scale).
@@ -247,8 +313,104 @@ run(window, &[Backend::Vulkan, Backend::Gl, Backend::Cpu]) // main window; closi
 `show(window)` opens more windows, `window.close()` closes one.
 Each window goes in its own file as a function returning `Window`.
 
+### Interfaces in a file
+
+`packages/dsl` (`limitless-dsl`) describes an interface in a text file that is loaded while the app runs, and again whenever it
+changes. Same widgets, properties and names as in Rust:
+
+```text
+Stack vertical spacing=8 padding=24 {
+    TextBox #name placeholder="Your name"
+    Button "Sign in" variant=Primary on_click=sign_in
+}
+```
+
+```rust
+let ui = Ui::load("ui/login.lui")?;
+ui.on("sign_in", |ui| {
+    println!("Hello {}", ui.get::<TextBox>("name")?.text()); // the real widget
+    Ok(())
+});
+ui.watch(); // hot reload, for development
+window.add(&ui.root());
+```
+
+It also draws a file to a PNG without a window, and lists every widget and property as data (`schema()`), for tools. The format is in
+[its README](packages/dsl/README.md); `cargo run -p limitless-dsl --example login` shows it.
+
+### Your own containers
+
 To make your own container: embed a `Children`, implement `Container::children()`,
 and return `Some(self)` from `Widget::as_container()`.
+
+### Accessibility
+
+Screen readers and other assistive tools get every widget with its role, name, value and state, and can use it: click, type, change a value,
+open, scroll. They hear about what is on screen; lists, tables and trees tell the rows in view and how many there are. Passwords are only
+ever told as dots. Nothing is built until such a tool is running, and then only what changed is sent.
+
+| System | Through |
+|---|---|
+| Linux, BSD | AT-SPI (Orca) |
+| Windows | UI Automation (Narrator, NVDA) |
+| macOS | NSAccessibility (VoiceOver) |
+| iOS | UIKit (VoiceOver) |
+| Android | not yet: AccessKit's adapter needs `GameActivity`, and we use `NativeActivity` |
+
+Only Linux has been tried so far, by driving the demo over AT-SPI; no screen reader has been used on it yet.
+
+- What has only an icon needs a name: `Button::from_icon(Icon::Close).accessible_name("Close")`. Every widget has `accessible_name` and
+  `accessible_description`, and `set_accessible_name` / `set_accessible_description` for later. Without a name, the tooltip is used; with one,
+  the tooltip becomes the description.
+- A `Label` beside a field is not tied to it: name the field too (`Slider::new(0.0, 100.0).accessible_name("Volume")`).
+- `Image` and `Drawing` are left out until they have a name. Charts describe their data; name them after what they show.
+- `Stack`, `Grid` and other layout containers pass their children through; with a name they are told as a group.
+- A widget of your own is not seen until it returns an `AccessNode` from `Widget::access_node`. `access_action` does what is asked of it;
+  clicks and focus work without it:
+
+```rust
+impl Widget for Knob {
+    fn access_node(&self) -> Option<AccessNode> {
+        Some(AccessNode::new(AccessRole::Slider).range(self.value(), 0.0, 10.0).step(1.0).adjustable())
+    }
+
+    fn access_action(&self, _part: Option<u64>, action: &AccessAction) -> bool {
+        match action {
+            AccessAction::Increment => self.set(self.value() + 1.0),
+            AccessAction::Decrement => self.set(self.value() - 1.0),
+            AccessAction::SetNumber(to) => self.set(*to),
+            _ => return false,
+        }
+        true
+    }
+    // base, layout, paint, ...
+}
+```
+
+- Rows, tabs and the like that are drawn by one widget are parts of its node: `node.push_part(key, AccessNode::new(AccessRole::ListItem)..)`.
+  The key comes back as `part` in `access_action`, and must stay with the row when others come and go.
+- In tests, `AccessTree::of(&window, &text, size)` gives what would be told, without a screen: `find("Save")`, `all(AccessRole::Button)`,
+  `perform(id, &AccessAction::Click)`. Print it for an outline.
+
+## Building with AI tools
+
+- **MCP server** (`packages/mcp`, `limitless-ui-mcp`): Claude Code, Cursor and others look up widgets, methods and examples in it, check
+  `.lui` files and get a picture of them. See [its README](packages/mcp/README.md).
+
+  ```sh
+  cargo install limitless-ui-mcp
+  claude mcp add limitless-ui -- limitless-ui-mcp
+  ```
+
+- **[llms.txt](llms.txt)**: where to find what, for tools that read files. **[llms-full.txt](llms-full.txt)** has it all: the
+  [guide](packages/mcp/docs/guide.md), the `.lui` format and the public API.
+
+The API reference and the examples are generated from the source. After a change to the public API, its documentation or a demo, write
+them again, or a test fails:
+
+```sh
+UPDATE_AI_DOCS=1 cargo test -p limitless-ui-mcp --test generated
+```
 
 ## CI
 
@@ -325,7 +487,7 @@ git push origin v0.1.0
 
 ### crates.io
 
-The library, the themes and the device preview are published by hand, from the tagged commit:
+The library, the themes, the device preview, the DSL and the MCP server are published by hand, from the tagged commit:
 
 ```sh
 cargo publish --workspace --dry-run   # packages and builds all of them, uploads nothing
@@ -350,11 +512,11 @@ makes a worktree off `origin/develop` next to this checkout.
 ## Roadmap
 
 - [x] Keyboard input, focus, `TextBox` / `TextArea`
-- [x] Text selection, clipboard (the system's on macOS and Android, elsewhere in-app and pluggable), undo/redo
-- [ ] Word wrap, blinking caret, system clipboard built in on Linux and Windows
+- [x] Text selection, clipboard (the system's), undo/redo
+- [x] Word wrap, blinking caret, system clipboard built in on Linux and Windows
 - [x] Alignment, expand/fill, fixed sizes in `Stack`
 - [x] Images
-- [ ] Borders/strokes, shadows
+- [x] Borders/strokes, shadows
 - [x] Dirty-region redraw (only changed 32x32 tiles are repainted; `LIMITLESS_UI_FULL_REDRAW=1` turns it off)
 - [x] GPU renderer (wgpu: Vulkan, Metal, DX12, OpenGL) behind the same `Canvas` API, picked in `run` (see Rendering)
 - [x] Touch, and Android (see Android)
@@ -364,11 +526,12 @@ makes a worktree off `origin/develop` next to this checkout.
 - [x] macOS: its keys, clipboard, emoji and trackpad gestures (see macOS)
 - [ ] Input methods: show what is being composed (macOS), and support them on Linux and Windows
 - [x] Device preview: the app on simulated phones and tablets, one or several side by side, and screenshots of all of them
-- [ ] iOS
-- [ ] Shaping (HarfBuzz/rustybuzz) for complex scripts
-- [ ] Accessibility tree (AccessKit)
-- [ ] The DSL
-- [ ] After first release: an MCP server and AI-facing docs (e.g. `llms.txt`), so people can use AI tools to build with the library
+- [ ] iOS: written, but never run (see iOS)
+- [x] Shaping (rustybuzz) for complex scripts, right-to-left text and fonts for other scripts (see Text; only tried on Linux)
+- [x] Accessibility tree (AccessKit): Linux, Windows, macOS, iOS (see Accessibility)
+- [ ] Accessibility on Android; trying it with real screen readers
+- [x] The DSL: interfaces in a text file, with hot reload (see Interfaces in a file)
+- [x] An MCP server and AI-facing docs (`llms.txt`), so people can use AI tools to build with the library (see Building with AI tools)
 
 ## License
 

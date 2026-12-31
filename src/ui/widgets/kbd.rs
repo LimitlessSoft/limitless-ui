@@ -4,6 +4,7 @@ use std::rc::Rc;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::{AccessNode, AccessRole};
 use crate::ui::theme;
 use crate::ui::widget::{Constraints, Input, Widget, WidgetBase};
 
@@ -117,6 +118,10 @@ fn split_shortcut(s: &str) -> Vec<String> {
 impl Widget for Kbd {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        Some(AccessNode::new(AccessRole::Keyboard).name(self.get_keys().join(" + ")))
     }
 
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {

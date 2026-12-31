@@ -6,6 +6,7 @@ use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::{AccessNode, AccessRole};
 use crate::ui::animation::FrameClock;
 use crate::ui::animation::{ease_out, request_frame};
 use crate::ui::container::{Children, Container};
@@ -247,6 +248,18 @@ impl Container for Drawer {
 impl Widget for Drawer {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        let mut node = AccessNode::new(AccessRole::Dialog)
+            .name(self.0.title.borrow().clone())
+            .rect(self.0.panel.get())
+            .modal(true);
+        self.0.children.for_each(|child| node.push_widget(child));
+        if let Some(rect) = self.close_rect() {
+            node.push_part(0, AccessNode::new(AccessRole::Button).name("Close").rect(rect).clickable());
+        }
+        Some(node)
     }
 
     /// `origin` and `constraints.max` are the window's content area: the
