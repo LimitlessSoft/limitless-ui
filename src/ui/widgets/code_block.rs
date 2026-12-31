@@ -6,7 +6,7 @@ use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
-use crate::ui::access::{AccessAction, AccessNode, AccessRole};
+use crate::ui::access::{AccessAction, AccessNode, AccessRole, AccessText};
 use crate::ui::clipboard;
 use crate::ui::finger;
 use crate::ui::icons::{self, Icon};
@@ -458,7 +458,7 @@ impl Widget for CodeBlock {
         let (at, max) = (self.0.scroll.get(), self.max_scroll());
         let mut node = AccessNode::new(AccessRole::Code)
             .name(self.0.title.borrow().clone())
-            .value(self.code())
+            .text(AccessText { text: self.code(), ..AccessText::default() })
             .scroll_y(at.y, max.y)
             .scroll_x(at.x, max.x);
         if let Some(rect) = self.copy_rect() {

@@ -528,7 +528,8 @@ impl AccessNode {
                 }
                 AccessAction::SetText(_) => self.editable && !self.read_only,
                 AccessAction::InsertText(_) => self.editable && !self.read_only && self.text.is_some(),
-                AccessAction::Select { .. } => self.text.is_some(),
+                // Code is only read.
+                AccessAction::Select { .. } => self.text.is_some() && self.role != AccessRole::Code,
                 AccessAction::Scroll(Axis::Horizontal, _) => self.scroll_x.is_some(),
                 AccessAction::Scroll(Axis::Vertical, _) => self.scroll_y.is_some(),
                 AccessAction::ScrollIntoView => true,
@@ -660,14 +661,15 @@ impl AccessTree {
             let (first, active) = (b.items.len(), b.active.len());
             b.widget(layer.as_ref(), ROOT);
             // The menu's or list's own: widgets in a popover have the focus or not.
-            let own = b.active[active..].iter().find(|(widget, _)| *widget == layer.base().access_id());
+            let own = b.active[active..].iter().rfind(|(widget, _)| *widget == layer.base().access_id());
             top = Some((*kind, b.items.get(first).map(|i| i.id), own.copied()));
         }
         b.widget(window.toasts(), ROOT);
 
+        // The last one is the innermost: the field in a row, not the row.
         let focused = b.focused;
         let in_focused =
-            b.active.iter().find(|(widget, _)| Some(*widget) == focused.map(|(w, _)| w)).map(|(_, id)| *id);
+            b.active.iter().rfind(|(widget, _)| Some(*widget) == focused.map(|(w, _)| w)).map(|(_, id)| *id);
         let focused = focused.map(|(_, id)| id);
         let focus = match top {
             // A menu gets the keys, whatever has the focus.
@@ -1080,3 +1082,7 @@ fn click(window: &Window, widget: &dyn Widget, at: Point) {
     }
     window.settle_focus();
 }
+
+#[cfg(test)]
+#[path = "access_tests.rs"]
+mod tests;

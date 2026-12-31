@@ -20,6 +20,7 @@
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
+use crate::ui::access::TitleButton;
 use crate::ui::theme::{self, WindowStyle};
 
 /// How far in from the window edge the resize handles reach.
@@ -288,6 +289,27 @@ impl Decorations {
             }
         }
         Hit::Content
+    }
+
+    /// The title bar's buttons as screen readers get them, from the left.
+    pub(crate) fn access_buttons(
+        &self,
+        size: Size,
+        maximized: bool,
+        resizable: bool,
+    ) -> Vec<(ChromeButton, TitleButton)> {
+        let Decorations::Custom(bar) = self else { return Vec::new() };
+        let buttons = bar.buttons(&bar.style(), size, maximized, resizable).into_iter().rev();
+        let named = buttons.map(|(button, rect)| {
+            let name = match button {
+                ChromeButton::Minimize => "Minimize",
+                ChromeButton::Maximize if maximized => "Restore",
+                ChromeButton::Maximize => "Maximize",
+                ChromeButton::Close => "Close",
+            };
+            (button, TitleButton { name, rect })
+        });
+        named.collect()
     }
 
     /// Draw the title bar and border. `mouse` is the pointer position (for
