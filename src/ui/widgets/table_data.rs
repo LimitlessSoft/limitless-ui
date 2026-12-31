@@ -15,6 +15,8 @@ use std::collections::{HashMap, HashSet};
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect};
 use crate::render::canvas::Canvas;
+use crate::render::clusters;
+use crate::render::line::Beside;
 use crate::ui::icons::{self, Icon};
 use crate::ui::modifiers;
 use crate::ui::theme;
@@ -690,7 +692,8 @@ impl State {
                         canvas.draw_text(text, Point::new(inner.x, y), t.font_size, t.text);
                     }
                     if editing == Some(c) {
-                        let x = inner.x + canvas.text().measure(text, t.font_size).w;
+                        let stops = canvas.text().stops(text, None, t.font_size);
+                        let x = inner.x + stops.x_of(text.len(), Beside::Previous);
                         canvas.fill_rect(rect(x, y, 1.0, line_h), t.text);
                     }
                 });
@@ -1361,7 +1364,7 @@ impl Table {
                     edit.apply_to(field);
                     true
                 }
-                Key::Backspace => field.pop().is_some(),
+                Key::Backspace => clusters::pop(field),
                 Key::Delete => !std::mem::take(field).is_empty(),
                 Key::Left => {
                     s.filter_focus.set(Some(col.saturating_sub(1)));

@@ -15,6 +15,7 @@ use crate::ui::icons::{self, Icon};
 use crate::ui::modifiers::{self, Modifiers};
 use crate::ui::theme;
 use crate::ui::widget::{DragFn, Key, Widget};
+use crate::ui::widgets::display_kit;
 use crate::ui::widgets::rows::{self, rect, BORDER, PAD_X};
 use crate::ui::widgets::table::{Inner, Table};
 use crate::ui::widgets::table_columns::Span;
@@ -22,8 +23,6 @@ use crate::ui::widgets::TooltipContent;
 
 /// Keys typed further apart than this start a new type-to-jump prefix.
 const TYPE_RESET: Duration = Duration::from_millis(1000);
-/// Drawn at the end of text cut short to fit its cell.
-const ELLIPSIS: &str = "\u{2026}";
 /// Shown instead of the rows while loading.
 const LOADING_TEXT: &str = "Loading\u{2026}";
 
@@ -773,18 +772,7 @@ pub(super) fn draw_cell_text(canvas: &mut Canvas, s: &str, at: Point, w: f32, co
         canvas.draw_text(s, at, size, color);
         return false;
     }
-    let room = w - text.measure(ELLIPSIS, size).w;
-    let mut used = 0.0;
-    let mut end = 0;
-    let mut buf = [0u8; 4];
-    for (i, c) in s.char_indices() {
-        used += text.measure(c.encode_utf8(&mut buf), size).w;
-        if used > room {
-            break;
-        }
-        end = i + c.len_utf8();
-    }
-    let cut = format!("{}{ELLIPSIS}", s[..end].trim_end());
+    let cut = display_kit::ellipsize(text, s, size, w);
     canvas.draw_text(&cut, at, size, color);
     true
 }

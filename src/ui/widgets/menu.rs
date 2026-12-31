@@ -91,10 +91,11 @@ fn draw_mnemonic(canvas: &mut Canvas, text: &str, index: usize, at: Point, font:
     canvas.draw_text(text, at, font, color);
     let Some(ch) = text[index..].chars().next() else { return };
     let measure = canvas.text();
-    let x = at.x + measure.measure(&text[..index], font).w;
-    let w = measure.measure(&text[index..index + ch.len_utf8()], font).w;
+    let under = measure.stops(text, None, font).bands(index..index + ch.len_utf8());
     let y = at.y + measure.ascent(font) + 1.5;
-    canvas.fill_rect(Rect::new(Point::new(x, y), Size::new(w, 1.0)), color);
+    for (left, right) in under {
+        canvas.fill_rect(Rect::new(Point::new(at.x + left, y), Size::new(right - left, 1.0)), color);
+    }
 }
 
 /// One entry of a `Menu`.

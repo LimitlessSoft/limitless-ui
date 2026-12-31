@@ -5047,7 +5047,8 @@ impl Label {
     /// is more.
     pub fn max_lines(self, lines: usize) -> Self;
     /// Where lines sit when the label is wider than its text (e.g. with
-    /// `Sizing::Fill`, or the shorter lines of wrapped text).
+    /// `Sizing::Fill`, or the shorter lines of wrapped text). `Align::Start`
+    /// is where reading starts: on the right for right-to-left text.
     pub fn align(self, align: Align) -> Self;
     /// Line height as a multiple of the font's (default 1).
     pub fn line_spacing(self, spacing: f32) -> Self;
@@ -8545,7 +8546,8 @@ pub trait TableSource {
 
 ## Text
 
-A loaded font plus a cache of rasterized glyphs.
+The loaded font, those for emoji and other scripts, and a cache of
+rasterized glyphs.
 
 Outlines are read from the font file on demand rather than parsed up
 front, so a font costs little more than its file size in memory.
@@ -8554,11 +8556,13 @@ front, so a font costs little more than its file size in memory.
 pub struct Text
 
 impl Text {
-    /// Only this font: no emoji but those in it.
+    /// Only this font: no emoji and no scripts but those in it.
     pub fn from_bytes(bytes: Vec<u8>) -> Result<Self, String>;
     /// Load `$LIMITLESS_UI_FONT`, or the first system font found (on iOS,
     /// before that one, the app's own `limitless-ui-font.ttf`). Emoji come
-    /// from `$LIMITLESS_UI_EMOJI_FONT` or the system's emoji fonts.
+    /// from `$LIMITLESS_UI_EMOJI_FONT` or the system's emoji fonts, and
+    /// scripts the font lacks from the system's fonts for them (those
+    /// `$LIMITLESS_UI_FALLBACK_FONTS` lists come first).
     pub fn load_default() -> Result<Self, String>;
     pub fn ascent(&self, px: f32) -> f32;
     pub fn line_height(&self, px: f32) -> f32;

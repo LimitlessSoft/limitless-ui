@@ -16,6 +16,7 @@ pub const LABELS: &[Variant] = &[
     ("Wrapping", label_wrapping),
     ("Links & selection", label_links),
     ("Emoji", label_emoji),
+    ("Scripts", label_scripts),
 ];
 
 fn label_styles(panel: &Panel) -> &'static str {
@@ -68,6 +69,37 @@ let field = TextBox::new();
 field.set_text("Type some more 😀❤️");
 list.add(&field);
 panel.add_at(&list, 16.0, 16.0);"#
+}
+
+fn label_scripts(panel: &Panel) -> &'static str {
+    let column = Stack::vertical().spacing(12.0).width(Sizing::Fixed(340.0)).content_width(Sizing::Fill);
+    // Letters join, stack and change places, in fonts found for each script.
+    let hellos =
+        ["Здраво свете", "नमस्ते दुनिया", "হ্যালো বিশ্ব", "வணக்கம் உலகம்", "สวัสดีชาวโลก", "你好，世界", "こんにちは世界"];
+    for hello in hellos {
+        column.add(&Label::new(hello));
+    }
+    // From right to left: starts on the right, numbers and Latin in it don't.
+    column.add(&Label::new("مرحبا بالعالم (limitless-ui 2026)").selectable(true));
+    column.add(&Label::new("שלום עולם").size(24.0));
+    let field = TextArea::new().rows(3).width(340.0).word_wrap(true);
+    field.set_text("Both ways: مرحبا بالعالم, use the arrows.\nשלום עולם 123");
+    column.add(&field);
+    panel.add_at(&column, 16.0, 16.0);
+
+    r#"let column = Stack::vertical().spacing(12.0).width(Sizing::Fixed(340.0)).content_width(Sizing::Fill);
+// Letters join, stack and change places, in fonts found for each script.
+let hellos = ["Здраво свете", "नमस्ते दुनिया", "হ্যালো বিশ্ব", "வணக்கம் உலகம்", "สวัสดีชาวโลก", "你好，世界", "こんにちは世界"];
+for hello in hellos {
+    column.add(&Label::new(hello));
+}
+// From right to left: starts on the right, numbers and Latin in it don't.
+column.add(&Label::new("مرحبا بالعالم (limitless-ui 2026)").selectable(true));
+column.add(&Label::new("שלום עולם").size(24.0));
+let field = TextArea::new().rows(3).width(340.0).word_wrap(true);
+field.set_text("Both ways: مرحبا بالعالم, use the arrows.\nשלום עולם 123");
+column.add(&field);
+panel.add_at(&column, 16.0, 16.0);"#
 }
 
 const LOREM: &str = "Labels can wrap to the width they are given, breaking at spaces. \

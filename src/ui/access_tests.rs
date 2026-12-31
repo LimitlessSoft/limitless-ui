@@ -211,6 +211,20 @@ fn text_fields_tell_their_text_and_take_edits() {
     assert_eq!(area.text(), "one\ntwo");
 }
 
+/// Lines read from right to left stand at the right of the field.
+#[cfg(feature = "shaping")]
+#[test]
+fn rows_are_where_they_are_drawn_in_both_directions() {
+    let area = TextArea::new().width(300.0);
+    area.set_text("\u{5e9}\u{5dc}\u{5d5}\u{5dd}\nabc");
+    let Some(f) = Fixture::new(&area) else { return };
+    let text = f.first(AccessRole::TextArea).text.unwrap();
+    let (hebrew, latin) = (text.rows[0].1, text.rows[1].1);
+    assert!(latin.x < area.rect().x + 30.0, "{latin:?}");
+    assert!(hebrew.x > area.rect().x + 150.0 && hebrew.w > 10.0, "{hebrew:?}");
+    assert!(hebrew.x + hebrew.w <= area.rect().x + 300.0, "{hebrew:?}");
+}
+
 #[test]
 fn long_texts_tell_the_part_around_the_caret() {
     let area = TextArea::new();

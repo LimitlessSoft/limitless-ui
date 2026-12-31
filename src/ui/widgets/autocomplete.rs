@@ -541,7 +541,12 @@ impl Widget for AutoComplete {
             let t = theme::current();
             let view = self.0.editor.text_view();
             let at = self.0.editor.text_end();
-            canvas.with_clip(view, |canvas| canvas.draw_text(&rest, at, t.font_size, t.text_dim));
+            // It goes on where the text ends: on the left, if that reads
+            // from right to left.
+            let rtl = self.0.editor.starts_rtl();
+            let left = if rtl { canvas.text().measure(&rest, t.font_size).w } else { 0.0 };
+            let at = Point::new(at.x - left, at.y);
+            canvas.with_clip(view, |canvas| canvas.draw_line(&rest, Some(rtl), at, t.font_size, t.text_dim, &[]));
         }
     }
 
@@ -754,25 +759,11 @@ impl Widget for List {
                 if row == self.0.highlighted.get() {
                     canvas.fill_rounded_rect(bounds, (t.radius - LIST_PAD).max(2.0), t.hover);
                 }
-                // The suggestion in pieces, the matched ones in the accent color.
-                let s = &all[*i];
-                let mut x = view.x + PAD_X - LIST_PAD;
-                let ty = y + (item_h - text_h) / 2.0;
-                let mut pieces = Vec::new();
-                let mut pos = 0;
-                for r in ranges.iter().filter(|_| highlight) {
-                    pieces.push((&s[pos..r.start], t.text));
-                    pieces.push((&s[r.clone()], t.accent));
-                    pos = r.end;
-                }
-                pieces.push((&s[pos..], t.text));
-                for (part, color) in pieces {
-                    if part.is_empty() {
-                        continue;
-                    }
-                    canvas.draw_text(part, Point::new(x, ty), font, color);
-                    x += canvas.text().measure(part, font).w;
-                }
+                // The suggestion, the matched parts in the accent color.
+                let at = Point::new(view.x + PAD_X - LIST_PAD, y + (item_h - text_h) / 2.0);
+                let matched = ranges.iter().filter(|_| highlight);
+                let colors: Vec<_> = matched.map(|r| (r.clone(), t.accent)).collect();
+                canvas.draw_line(&all[*i], None, at, font, t.text, &colors);
             }
         });
     }

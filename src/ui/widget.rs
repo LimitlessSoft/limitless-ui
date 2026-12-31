@@ -52,6 +52,15 @@ impl Align {
             Align::End => free,
         }
     }
+
+    /// For a line of text: `Start` is where reading starts, so on the right
+    /// if the text reads from right to left. `End` is always the right.
+    pub(crate) fn for_text(self, rtl: bool) -> Self {
+        match self {
+            Align::Start if rtl => Align::End,
+            align => align,
+        }
+    }
 }
 
 /// The smallest and largest size a parent allows a child in `layout`.

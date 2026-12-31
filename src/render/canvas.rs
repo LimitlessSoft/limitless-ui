@@ -8,16 +8,18 @@
 
 use std::f32::consts::{FRAC_PI_2, TAU};
 use std::hash::{Hash, Hasher};
+use std::ops::Range;
 
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect};
 use crate::render::bitmap::Bitmap;
+use crate::render::clusters;
 #[cfg(feature = "emoji")]
 use crate::render::emoji::Picture;
 use crate::render::frame::{FxHasher, Recorder};
 use crate::render::list::{kind, Cmd, DisplayList, Inst, TexKey, Upload, DATA_TEX};
 use crate::render::stroke::{self, hole_depth, Dash, Shadow, ShadowShape, Stroke, TILE};
-use crate::render::text::{Glyph, Piece, Text};
+use crate::render::text::{Glyph, GlyphRef, Piece, Text};
 
 /// Polygons with more corners than this are drawn as masks on the GPU.
 const POLYGON_MAX: usize = 1024;
@@ -1564,6 +1566,21 @@ impl<'a> Canvas<'a> {
 
     /// Draw one line of text; `pos` is the top-left corner of the line box.
     pub fn draw_text(&mut self, s: &str, pos: Point, size: f32, c: Color) {
+        self.draw_line(s, None, pos, size, c, &[]);
+    }
+
+    /// `draw_text`, reading from right to left if `rtl` (`None`: as its
+    /// first letter does), with the bytes in `colors` (in order, not
+    /// overlapping) in a color of their own.
+    pub(crate) fn draw_line(
+        &mut self,
+        s: &str,
+        rtl: Option<bool>,
+        pos: Point,
+        size: f32,
+        c: Color,
+        colors: &[(Range<usize>, Color)],
+    ) {
         if s.is_empty() {
             return;
         }
@@ -1572,7 +1589,13 @@ impl<'a> Canvas<'a> {
             // Glyphs may reach a little past the line box.
             let pad = size * 0.5;
             let area = Rect { x: pos.x - pad, y: pos.y - pad, w: m.w + 2.0 * pad, h: m.h + 2.0 * pad };
-            self.note_logical(area, |h| (19u8, s, bits(pos), size.to_bits(), pack(c)).hash(h));
+            self.note_logical(area, |h| {
+                (19u8, s, bits(pos), size.to_bits(), pack(c)).hash(h);
+                if rtl.is_some() || !colors.is_empty() {
+                    rtl.hash(h);
+                    colors.iter().for_each(|(range, c)| (range, pack(*c)).hash(h));
+                }
+            });
             return;
         }
         let text = self.text;
@@ -1587,61 +1610,90 @@ impl<'a> Canvas<'a> {
         if line_bottom < cy0 || line_top >= cy1 {
             return;
         }
-        let color = self.rgba(c);
-        text.pieces(s, |piece| {
-            if pen as i32 >= cx1 + px as i32 {
-                return false; // the rest is right of the clip
+        // Past this, all is right of the clip.
+        let right = cx1 + px as i32;
+        let color_at = |at: usize| {
+            let i = colors.partition_point(|(range, _)| range.end <= at);
+            colors.get(i).filter(|(range, _)| range.contains(&at)).map_or(c, |(_, c)| *c)
+        };
+        if rtl != Some(true) && clusters::is_plain(s) {
+            for (at, ch) in s.char_indices() {
+                if pen as i32 >= right {
+                    return;
+                }
+                let c = if colors.is_empty() { c } else { color_at(at) };
+                let (glyph, w) = text.look(ch, None);
+                if !self.draw_glyph(glyph, px, (pen.round() as i32, baseline), c) {
+                    return;
+                }
+                pen += w * px;
             }
-            let ch = match piece {
-                Piece::Char(ch) => ch,
+            return;
+        }
+        for placed in &text.line(s, rtl).glyphs {
+            let x = pen + placed.x * px;
+            if x as i32 >= right {
+                continue;
+            }
+            let at = (x.round() as i32, (baseline as f32 - placed.y * px).round() as i32);
+            let c = color_at(placed.at);
+            match placed.piece {
+                Piece::Glyph(glyph) => {
+                    if !self.draw_glyph(glyph, px, at, c) {
+                        return;
+                    }
+                }
                 #[cfg(feature = "emoji")]
                 Piece::Emoji(emoji) => {
                     if let Some(picture) = text.picture(emoji, px) {
-                        self.draw_picture(&picture, (pen.round() as i32, baseline), c.a);
+                        self.draw_picture(&picture, at, c.a);
                     }
-                    pen += emoji.advance * px;
-                    return true;
                 }
-            };
-            let g = text.glyph(ch, px);
-            let m = &g.metrics;
-            let gx = pen.round() as i32 + m.xmin;
-            let gy = baseline - m.height as i32 - m.ymin;
-            pen += m.advance_width;
-            if let Some(list) = &mut self.list {
-                let slot = match list.glyphs.get(&(ch, px.to_bits())) {
-                    Some(slot) => *slot,
-                    None => {
-                        let slot = if m.width == 0 || m.height == 0 {
-                            None
-                        } else {
-                            match list.alloc_glyph(m.width as u32, m.height as u32) {
-                                Some(slot) => Some(slot),
-                                None => return false, // atlas full: the renderer records again
-                            }
-                        };
-                        if let Some(slot) = slot {
-                            list.glyph_uploads.push((slot, g.coverage.clone()));
-                        }
-                        list.glyphs.insert((ch, px.to_bits()), slot);
-                        slot
+            }
+        }
+    }
+
+    /// Draw a glyph with the pen at `pen` (physical). False if the GPU has no
+    /// room for it: the renderer makes some and records everything again.
+    fn draw_glyph(&mut self, glyph: GlyphRef, px: f32, pen: (i32, i32), c: Color) -> bool {
+        let g = self.text.glyph_of(glyph, px);
+        let m = &g.metrics;
+        let gx = pen.0 + m.xmin;
+        let gy = pen.1 - m.height as i32 - m.ymin;
+        let color = self.rgba(c);
+        let Some(list) = &mut self.list else {
+            self.blend_glyph(&g, (gx, gy), c);
+            return true;
+        };
+        let slot = match list.glyphs.get(&(glyph, px.to_bits())) {
+            Some(slot) => *slot,
+            None => {
+                let slot = if m.width == 0 || m.height == 0 {
+                    None
+                } else {
+                    match list.alloc_glyph(m.width as u32, m.height as u32) {
+                        Some(slot) => Some(slot),
+                        None => return false, // atlas full
                     }
                 };
-                let Some((ax, ay, w, h)) = slot else { return true };
-                let (gx, gy) = (gx as f32, gy as f32);
-                let inst = Inst {
-                    rect: [gx, gy, gx + w as f32, gy + h as f32],
-                    color,
-                    p: [ax as f32, ay as f32, gx, gy],
-                    k: [kind::GLYPH, 0, 0, 0],
-                    ..Inst::default()
-                };
-                self.push(inst, 0);
-                return true;
+                if let Some(slot) = slot {
+                    list.glyph_uploads.push((slot, g.coverage.clone()));
+                }
+                list.glyphs.insert((glyph, px.to_bits()), slot);
+                slot
             }
-            self.blend_glyph(&g, (gx, gy), c);
-            true
-        });
+        };
+        let Some((ax, ay, w, h)) = slot else { return true };
+        let (gx, gy) = (gx as f32, gy as f32);
+        let inst = Inst {
+            rect: [gx, gy, gx + w as f32, gy + h as f32],
+            color,
+            p: [ax as f32, ay as f32, gx, gy],
+            k: [kind::GLYPH, 0, 0, 0],
+            ..Inst::default()
+        };
+        self.push(inst, 0);
+        true
     }
 
     /// Draw a character's bitmap with its top left corner at `x`, `y`

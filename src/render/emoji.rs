@@ -308,12 +308,7 @@ mod tests {
     use crate::render::text::{Piece, Text};
 
     fn pieces(text: &Text, s: &str) -> Vec<Piece> {
-        let mut found = Vec::new();
-        text.pieces(s, |p| {
-            found.push(p);
-            true
-        });
-        found
+        text.line(s, None).glyphs.iter().map(|g| g.piece).collect()
     }
 
     fn emoji(text: &Text, s: &str) -> Emoji {
@@ -361,9 +356,9 @@ mod tests {
     fn text_stays_text() {
         let text = Text::for_tests();
         for s in ["1", "a", "→", "❤", "©"] {
-            assert_eq!(pieces(&text, s), [Piece::Char(s.chars().next().unwrap())]);
+            assert_eq!(pieces(&text, s), [Piece::Glyph(text.look(s.chars().next().unwrap(), None).0)]);
         }
-        assert_eq!(pieces(&text, "❤\u{fe0e}")[0], Piece::Char('❤'), "asked for as text");
+        assert_eq!(pieces(&text, "❤\u{fe0e}"), pieces(&text, "❤"), "asked for as text");
     }
 
     #[test]

@@ -14,13 +14,22 @@ members = [".", "packages/*", "demos/android", "demos/ios"]
 [dependencies]
 winit = "0.30"      # window + input only, no drawing
 softbuffer = "0.4"  # raw &mut [u32] pixel buffer for that window
-ab_glyph = "0.2"    # glyph outlines read on demand, rasterized to coverage bitmaps
+ab_glyph = "0.2.32"    # glyph outlines read on demand, rasterized to coverage bitmaps
 zeroize = "1"       # wipes passwords from memory
 png = { version = "0.18", optional = true }  # PNG decoding for Image and emoji (feature `png`)
 # Emoji (feature `emoji`): reads the system's emoji fonts and fills their
 # shapes. `ab_glyph` is built on both.
 ttf-parser = { version = "0.25", optional = true }
 ab_glyph_rasterizer = { version = "0.1", optional = true }
+# Shaping (feature `shaping`): joins and places the letters of scripts that
+# need it, puts right-to-left text in order, and finds fonts for scripts the
+# main one lacks. System fonts are mapped, not read (`memmap2`, which winit
+# and softbuffer use too).
+rustybuzz = { version = "0.20", optional = true }
+unicode-bidi = { version = "0.3", optional = true }
+unicode-script = { version = "0.5", optional = true }
+unicode-segmentation = { version = "1.13", optional = true }
+memmap2 = { version = "0.9", optional = true }
 # GPU rendering (feature `gpu`): one API over Vulkan, Metal, DX12 and OpenGL.
 wgpu = { version = "31", optional = true, default-features = false, features = ["vulkan", "metal", "dx12", "gles", "wgsl", "std"] }
 pollster = { version = "0.4", optional = true }  # waits for wgpu's async setup calls
@@ -38,10 +47,8 @@ accesskit_winit = { version = "0.34", optional = true }
 winit = { version = "0.30", features = ["android-native-activity"] }
 jni = "0.22"
 
-# macOS: the clipboard, and the emoji font without reading all of it into
-# memory. The versions winit uses.
+# macOS: the clipboard. The versions winit uses.
 [target.'cfg(target_os = "macos")'.dependencies]
-memmap2 = { version = "0.9", optional = true }
 objc2 = "0.5"
 objc2-app-kit = { version = "0.2", default-features = false, features = ["std", "NSPasteboard", "NSResponder", "NSView", "NSWindow"] }
 objc2-foundation = { version = "0.2", default-features = false, features = ["std", "NSArray", "NSDictionary", "NSEnumerator", "NSObject", "NSString", "NSUserDefaults", "NSValue"] }
@@ -68,7 +75,7 @@ objc2-core-graphics = { version = "0.3", default-features = false, features = ["
 objc2-core-text = { version = "0.3", default-features = false, features = ["std", "CTFont", "CTFontDescriptor", "CTLine", "CTRun", "CTStringAttributes", "objc2-core-graphics"] }
 
 [features]
-default = ["gpu", "emoji", "accessibility"]
+default = ["gpu", "emoji", "shaping", "accessibility"]
 # Tell screen readers and other assistive tools what is in the windows
 # (AccessKit). Does nothing on Android.
 accessibility = ["dep:accesskit", "dep:accesskit_winit"]
@@ -76,6 +83,9 @@ accessibility = ["dep:accesskit", "dep:accesskit_winit"]
 gpu = ["dep:wgpu", "dep:pollster"]
 # Color emoji in all text, from the system's emoji font.
 emoji = ["png", "dep:ttf-parser", "dep:ab_glyph_rasterizer", "dep:memmap2"]
+# Arabic, Hebrew, Indic scripts, Thai and others drawn as they should be, and
+# system fonts for what the main font lacks.
+shaping = ["dep:rustybuzz", "dep:unicode-bidi", "dep:unicode-script", "dep:unicode-segmentation", "dep:memmap2"]
 # Load PNG files in `Image::load` / `Bitmap::decode`. BMP and PPM/PGM/PAM
 # need no extra dependencies and always work.
 png = ["dep:png"]
