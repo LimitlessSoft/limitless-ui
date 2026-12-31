@@ -163,7 +163,8 @@ fn numbers_lists_and_labels() {
 
 #[test]
 fn a_bit_of_everything_is_accepted() {
-    let table = Table::new(["Name", "Age"]).editable(true).rows([["Ann", "34"], ["Bob", "9"]]);
+    let table =
+        Table::new(["Name", "Age"]).editable(true).height(Sizing::Fixed(200.0)).rows([["Ann", "34"], ["Bob", "9"]]);
     table.set_filter_row(true);
     let tree = TreeView::new().height(Sizing::Fixed(100.0));
     let src = tree.add("src");
