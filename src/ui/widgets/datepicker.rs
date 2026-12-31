@@ -927,6 +927,7 @@ impl Widget for Popup {
         if rect.h <= 0.0 {
             return;
         }
+        canvas.draw_shadow(rect, t.radius, t.popup_shadow);
         canvas.fill_rounded_rect(rect, t.radius, t.border);
         canvas.fill_rounded_rect(rect.inset(1.0), (t.radius - 1.0).max(0.0), t.surface);
         let picker = self.picker();

@@ -885,11 +885,7 @@ impl Widget for Menu {
         }
         self.pointer_at(input.mouse);
 
-        canvas.fill_rounded_rect(
-            Rect::new(Point::new(rect.x, rect.y + 2.0), Size::new(rect.w, rect.h)),
-            t.radius,
-            Color::rgba(0x000000, 60),
-        );
+        canvas.draw_shadow(rect, t.radius, t.popup_shadow);
         canvas.fill_rounded_rect(rect, t.radius, t.border);
         canvas.fill_rounded_rect(rect.inset(1.0), t.radius - 1.0, t.surface);
 

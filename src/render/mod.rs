@@ -9,4 +9,5 @@ pub(crate) mod gpu;
 pub mod list;
 #[cfg(any(test, target_os = "ios"))]
 pub(crate) mod sfnt;
+pub mod stroke;
 pub mod text;

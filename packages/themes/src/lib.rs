@@ -9,7 +9,7 @@
 //! Each theme is a small `Palette`; hover, pressed and contrast colors are
 //! derived from it, so a new theme is a handful of hex values.
 
-use limitless_ui::prelude::{Color, SyntaxColors, Theme, WindowStyle};
+use limitless_ui::prelude::{Color, Shadow, SyntaxColors, Theme, WindowStyle};
 
 /// The few colors a theme is built from.
 struct Palette {
@@ -32,6 +32,15 @@ fn mix(a: Color, b: Color, t: f32) -> Color {
 
 fn luminance(c: Color) -> f32 {
     (0.2126 * c.r as f32 + 0.7152 * c.g as f32 + 0.0722 * c.b as f32) / 255.0
+}
+
+/// The built-in theme with shadows faint enough for a light background.
+fn light_shadows() -> Theme {
+    Theme {
+        shadow: Shadow::new(2.0, 8.0, Color::rgba(0x000000, 36)),
+        popup_shadow: Shadow::new(6.0, 20.0, Color::rgba(0x000000, 60)),
+        ..Theme::dark()
+    }
 }
 
 /// Anything a theme entry can be written as: a `Palette` (colors derived)
@@ -84,7 +93,7 @@ impl Build for Palette {
             switch_knob_on: on_accent,
             syntax: SyntaxColors { keyword, types, function, string, number, comment },
             window: WindowStyle::from_colors(surface, text, hover, border),
-            ..Theme::dark()
+            ..if self.dark { Theme::dark() } else { light_shadows() }
         }
     }
 }
@@ -251,6 +260,6 @@ themes! {
             button_hover: c(0x9160F5),
             ..WindowStyle::from_colors(c(0xFFFFFF), c(0x2B2350), c(0x8CC8F2), c(0x7B3FF2))
         },
-        ..Theme::dark()
+        ..light_shadows()
     };
 }

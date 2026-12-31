@@ -48,8 +48,6 @@ const MENU_ICON_SIZE: f32 = 14.0;
 const POPUP_GAP: f32 = 6.0;
 /// Narrowest a section's popup gets.
 const POPUP_MIN_WIDTH: f32 = 200.0;
-/// How far a popup's shadow reaches past its edge.
-const SHADOW: f32 = 8.0;
 /// Size of a header action button.
 const ACTION: f32 = 22.0;
 /// Gap between header action buttons, badge and subtitle.
@@ -1598,8 +1596,7 @@ impl Accordion {
     fn paint_ghost(&self, canvas: &mut Canvas, item: &dyn Widget, r: Rect) {
         let t = theme::current();
         let section = self.section(item);
-        let shadow = Rect::new(Point::new(r.x + 2.0, r.y + 3.0), Size::new(r.w, r.h));
-        canvas.fill_rounded_rect(shadow, t.radius, Color { a: 70, ..Color::rgb(0x000000) });
+        canvas.draw_shadow(r, t.radius, t.popup_shadow);
         let (bg, fg) = match &section.button {
             Some(button) => button.colors(true, false),
             None => (t.hover, t.text),
@@ -1800,16 +1797,7 @@ impl Widget for SectionPopup {
         }
         let t = theme::current();
         let bg = self.accordion().and_then(|a| a.0.background.get()).unwrap_or(t.surface);
-        // A soft shadow: rings of faint black, widest first.
-        let steps = 4;
-        for i in (1..=steps).rev() {
-            let grow = SHADOW * i as f32 / steps as f32;
-            let r = Rect::new(
-                Point::new(rect.x - grow, rect.y - grow + 2.0),
-                Size::new(rect.w + 2.0 * grow, rect.h + 2.0 * grow),
-            );
-            canvas.fill_rounded_rect(r, t.radius + grow, Color::rgba(0x000000, 18));
-        }
+        canvas.draw_shadow(rect, t.radius, t.popup_shadow);
         canvas.fill_rounded_rect(rect, t.radius, t.border);
         canvas.fill_rounded_rect(rect.inset(1.0), (t.radius - 1.0).max(0.0), bg);
 

@@ -717,11 +717,7 @@ fn paint_toast(toast: &Toast, canvas: &mut Canvas, input: &Input, now: Instant) 
         r
     };
     let rect = shift(toast.0.rect.get());
-    canvas.fill_rounded_rect(
-        Rect::new(Point::new(rect.x, rect.y + 2.0 * scale), Size::new(rect.w, rect.h)),
-        radius,
-        fade(Color::rgba(0x000000, 60)),
-    );
+    canvas.draw_shadow(rect, radius, t.popup_shadow.scaled(scale).faded(k));
     canvas.fill_rounded_rect(rect, radius, fade(t.border));
     canvas.fill_rounded_rect(rect.inset(1.0), radius - 1.0, fade(t.surface));
     let color = kind.color();

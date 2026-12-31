@@ -7,6 +7,7 @@ use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
 use crate::ui::container::{ChildData, Children, Container};
+use crate::ui::style::{Border, BoxShadow};
 use crate::ui::theme;
 use crate::ui::widget::{Action, Constraints, Input, Widget, WidgetBase};
 
@@ -38,11 +39,11 @@ struct Inner {
     /// Fill with the current theme's `surface` (follows theme changes).
     surface: Cell<bool>,
     padding: Cell<f32>,
-    border: Cell<bool>,
+    border: Cell<Border>,
     border_color: Cell<Option<Color>>,
     /// `None`: the theme's radius.
     radius: Cell<Option<f32>>,
-    shadow: Cell<bool>,
+    shadow: Cell<BoxShadow>,
     clip: Cell<bool>,
 }
 
@@ -72,9 +73,10 @@ impl Panel {
         self
     }
 
-    /// Draw a 1px border around the panel (default false).
-    pub fn border(self, on: bool) -> Self {
-        self.0.border.set(on);
+    /// Draw a border around the panel: `true` for a thin line, or a
+    /// `Border` with its own widths, color and dashes (default false).
+    pub fn border(self, border: impl Into<Border>) -> Self {
+        self.0.border.set(border.into());
         self
     }
 
@@ -82,7 +84,9 @@ impl Panel {
     /// border on.
     pub fn border_color(self, color: Color) -> Self {
         self.0.border_color.set(Some(color));
-        self.0.border.set(true);
+        if self.0.border.get().is_none() {
+            self.0.border.set(true.into());
+        }
         self
     }
 
@@ -92,10 +96,10 @@ impl Panel {
         self
     }
 
-    /// Draw a soft shadow under the panel (default false). Looks best with
-    /// a background.
-    pub fn shadow(self, on: bool) -> Self {
-        self.0.shadow.set(on);
+    /// Draw a soft shadow around the panel (default false): `true` for the
+    /// theme's, or a `Shadow` of your own. Looks best with a background.
+    pub fn shadow(self, shadow: impl Into<BoxShadow>) -> Self {
+        self.0.shadow.set(shadow.into());
         self
     }
 
@@ -153,9 +157,7 @@ impl Widget for Panel {
     fn paint(&self, canvas: &mut Canvas, input: &Input) {
         let t = theme::current();
         let (r, radius) = (self.rect(), self.0.radius.get().unwrap_or(t.radius));
-        if self.0.shadow.get() {
-            paint_shadow(canvas, r, radius);
-        }
+        canvas.draw_shadow(r, radius, self.0.shadow.get().resolve());
         let surface = self.0.surface.get().then_some(t.surface);
         if let Some(bg) = self.0.background.get().or(surface) {
             canvas.fill_rounded_rect(r, radius, bg);
@@ -165,10 +167,7 @@ impl Widget for Panel {
         } else {
             self.0.children.paint(canvas, input);
         }
-        if self.0.border.get() {
-            let color = self.0.border_color.get().unwrap_or(t.border);
-            stroke_rounded_rect(canvas, r, radius, 1.0, color);
-        }
+        self.0.border.get().paint(canvas, r, radius, self.0.border_color.get().unwrap_or(t.border));
     }
 
     fn click(&self, press: Point, release: Point, out: &mut Vec<Action>) {
@@ -191,15 +190,6 @@ impl Container for Panel {
 /// the inside as it was.
 pub(crate) fn stroke_rounded_rect(canvas: &mut Canvas, r: Rect, radius: f32, width: f32, color: Color) {
     canvas.stroke_rounded_rect(r, radius, width, color);
-}
-
-/// A soft drop shadow under `r`: a few faint, growing rounded rectangles,
-/// shifted down a little.
-pub(crate) fn paint_shadow(canvas: &mut Canvas, r: Rect, radius: f32) {
-    for (grow, alpha) in [(6.0, 10), (4.0, 14), (2.0, 20)] {
-        let s = Rect::new(Point::new(r.x - grow / 2.0, r.y - grow / 2.0 + 3.0), Size::new(r.w + grow, r.h + grow));
-        canvas.fill_rounded_rect(s, radius + grow / 2.0, Color::rgba(0x000000, alpha));
-    }
 }
 
 #[cfg(test)]

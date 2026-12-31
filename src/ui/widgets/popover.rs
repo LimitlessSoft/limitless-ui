@@ -1,7 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
@@ -174,11 +173,7 @@ impl Widget for Popover {
         if rect.w <= 0.0 {
             return;
         }
-        canvas.fill_rounded_rect(
-            Rect::new(Point::new(rect.x, rect.y + 2.0), Size::new(rect.w, rect.h)),
-            t.radius,
-            Color::rgba(0x000000, 60),
-        );
+        canvas.draw_shadow(rect, t.radius, t.popup_shadow);
         canvas.fill_rounded_rect(rect, t.radius, t.border);
         canvas.fill_rounded_rect(rect.inset(1.0), t.radius - 1.0, t.surface);
         if let Some((side, along)) = self.0.side.get() {

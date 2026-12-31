@@ -16,6 +16,7 @@ use crate::render::bitmap::Bitmap;
 use crate::render::emoji::Picture;
 use crate::render::frame::{FxHasher, Recorder};
 use crate::render::list::{kind, Cmd, DisplayList, Inst, TexKey, Upload, DATA_TEX};
+use crate::render::stroke::{self, hole_depth, Dash, Shadow, ShadowShape, Stroke, TILE};
 use crate::render::text::{Glyph, Piece, Text};
 
 /// Polygons with more corners than this are drawn as masks on the GPU.
@@ -1250,6 +1251,317 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// The soft shadow of a rounded rectangle `r`, drawn before the box that
+    /// casts it. Like CSS `box-shadow`, only outside `r`: a translucent box
+    /// doesn't show its own shadow, and what the box covers costs nothing.
+    pub fn draw_shadow(&mut self, r: Rect, radius: f32, shadow: Shadow) {
+        let cast = shadow.cast(r);
+        if r.w <= 0.0 || r.h <= 0.0 || cast.w <= 0.0 || cast.h <= 0.0 || shadow.color.a == 0 {
+            return;
+        }
+        let reach = shadow.reach();
+        let area = Rect { x: cast.x - reach, y: cast.y - reach, w: cast.w + 2.0 * reach, h: cast.h + 2.0 * reach };
+        if self.note_logical(area, |h| {
+            (22u8, bits_rect(r), radius.to_bits(), bits(shadow.offset)).hash(h);
+            (shadow.blur.to_bits(), shadow.spread.to_bits(), pack(shadow.color)).hash(h);
+        }) {
+            return;
+        }
+        let s = self.scale;
+        let px = |r: Rect| (r.x * s, r.y * s, (r.x + r.w) * s, (r.y + r.h) * s);
+        let hole = px(r);
+        let hole_rad = (radius * s).min((hole.2 - hole.0) / 2.0).min((hole.3 - hole.1) / 2.0).max(0.0);
+        // Square corners stay square, as in CSS.
+        let cast_rad = if radius > 0.0 { (radius + shadow.spread).max(0.0) * s } else { 0.0 };
+        let shape = ShadowShape::new(px(cast), cast_rad, reach * s);
+        let (sx0, sy0, sx1, sy1) = shape.rect;
+        let h = shape.reach;
+        let outer = (sx0 - h, sy0 - h, sx1 + h, sy1 + h);
+        if self.list.is_some() {
+            let inst = Inst {
+                rect: [outer.0.floor(), outer.1.floor(), outer.2.ceil(), outer.3.ceil()],
+                color: self.rgba(shadow.color),
+                p: [sx0, sy0, sx1, sy1],
+                q: [shape.rad, h, hole_rad, shape.peak],
+                r: [hole.0, hole.1, hole.2, hole.3],
+                k: [kind::SHADOW, 0, 0, 0],
+            };
+            self.push(inst, 0);
+            return;
+        }
+        let Some((px0, py0, px1, py1)) = self.px_box(outer.0, outer.1, outer.2, outer.3) else {
+            return;
+        };
+        // The strength depends only on the distance to a rounded rectangle:
+        // beside its straight sides that is the same in every row, so those
+        // rows share one table, and only the corners are worked out pixel
+        // by pixel. In 256ths, as `blend_at` counts.
+        let alpha = shadow.color.a as f32 / 255.0 * self.opacity * 256.0;
+        let amount = |d: f32| (shape.at(d) * alpha + 0.5) as u32;
+        // How far past the start of a corner, along one axis.
+        let past = |c: f32, lo: f32, hi: f32| ((lo + shape.rad) - c).max(c - (hi - shape.rad)).max(0.0);
+        let cols: Vec<f32> = (px0..px1).map(|px| past(px as f32 + 0.5, sx0, sx1)).collect();
+        let sides: Vec<u32> = cols.iter().map(|qx| amount(qx - shape.rad)).collect();
+        let mut corners = vec![0u32; cols.len()];
+        let to_px = |v: f32| (v.max(0.0) as usize).clamp(px0, px1);
+        for py in py0..py1 {
+            let cy = py as f32 + 0.5;
+            let qy = past(cy, sy0, sy1);
+            let row = if qy > 0.0 {
+                for (a, qx) in corners.iter_mut().zip(&cols) {
+                    *a = amount((qx * qx + qy * qy).sqrt() - shape.rad);
+                }
+                &corners
+            } else {
+                &sides
+            };
+            // Pixels `skip.0..skip.1` are inside the box, and between them
+            // and `rim` the shadow may be partly hidden by its edge.
+            let (mut rim, mut skip) = ((px1, px1), (px1, px1));
+            let depth = (cy - hole.1).min(hole.3 - cy);
+            if depth > 0.5 {
+                rim = (to_px(hole.0), to_px(hole.2.ceil()));
+                skip = (rim.1, rim.1);
+                if depth > 1.5 {
+                    // From here on in, the box's edge is 1.5 pixels away.
+                    let (rad, up) = ((hole_rad - 1.5).max(0.0), (hole_rad - depth).max(0.0));
+                    let dx = if up > 0.0 { hole_rad - (rad * rad - up * up).max(0.0).sqrt() } else { 1.5 };
+                    let (a, b) = (to_px((hole.0 + dx + 0.5).ceil()), to_px((hole.2 - dx - 0.5).floor()));
+                    if a < b {
+                        skip = (a, b);
+                    }
+                }
+            }
+            let at = self.row(py) - self.ox;
+            for (from, to) in [(px0, rim.0), (rim.1, px1)] {
+                if from < to {
+                    blend_run(&mut self.buf[at + from..at + to], &row[from - px0..to - px0], shadow.color);
+                }
+            }
+            for (from, to) in [(rim.0, skip.0), (skip.1, rim.1)] {
+                for px in from..to {
+                    let show = (sdf_rrect(px as f32 + 0.5, cy, hole, hole_rad) + 1.5).clamp(0.0, 1.0);
+                    let a = (row[px - px0] as f32 * show + 0.5) as u32;
+                    blend_run(&mut self.buf[at + px..at + px + 1], &[a], shadow.color);
+                }
+            }
+        }
+    }
+
+    /// Like `stroke_rounded_rect`, with a width for each side: `[left, top,
+    /// right, bottom]`, 0 for none. Between two sides the line narrows or
+    /// widens around the corner, as in CSS.
+    pub fn stroke_rounded_rect_sides(&mut self, r: Rect, radius: f32, widths: [f32; 4], paint: impl Into<Paint>) {
+        let paint = paint.into();
+        if r.w <= 0.0 || r.h <= 0.0 || widths.iter().all(|&w| w <= 0.0) {
+            return;
+        }
+        let key = (23u8, bits_rect(r), radius.to_bits(), widths.map(f32::to_bits));
+        if self.note_logical(r, |h| {
+            key.hash(h);
+            paint.hash_into(h);
+        }) {
+            return;
+        }
+        let s = self.scale;
+        let o = (r.x * s, r.y * s, (r.x + r.w) * s, (r.y + r.h) * s);
+        let rad = (radius * s).min((o.2 - o.0) / 2.0).min((o.3 - o.1) / 2.0).max(0.0);
+        let w = widths.map(|w| w.max(0.0) * s);
+        if self.list.is_some() {
+            match self.gpu_paint(&paint) {
+                Some((color, pref, tex)) => {
+                    let inst = Inst {
+                        rect: [o.0 - 1.0, o.1 - 1.0, o.2 + 1.0, o.3 + 1.0],
+                        color,
+                        p: [o.0, o.1, o.2, o.3],
+                        q: [rad, 0.0, 0.0, 0.0],
+                        r: w,
+                        k: [kind::SIDES, 0, 0, pref],
+                    };
+                    self.push(inst, tex);
+                }
+                None => {
+                    // The frame's paint table is full.
+                    let mut h = FxHasher::default();
+                    key.hash(&mut h);
+                    paint.hash_into(&mut h);
+                    self.push_mask(o, h.finish(), |c| c.stroke_rounded_rect_sides(r, radius, widths, paint));
+                }
+            }
+            return;
+        }
+        let Some((px0, py0, px1, py1)) = self.px_box(o.0, o.1, o.2, o.3) else {
+            return;
+        };
+        let coverage = |cx: f32, cy: f32| {
+            let outer = (0.5 - sdf_rrect(cx, cy, o, rad)).clamp(0.0, 1.0);
+            (outer - (0.5 + hole_depth((cx, cy), o, rad, w)).clamp(0.0, 1.0)).max(0.0)
+        };
+        // Within this box no pixel is touched (comfortably inside the hole).
+        let pad = |w: f32| w.max(rad) + 1.0;
+        let px = |v: f32| (v.max(0.0) as usize).clamp(px0, px1);
+        let hole = (px((o.0 + pad(w[0])).ceil()), px((o.2 - pad(w[2])).floor()));
+        let rows = (o.1 + pad(w[1]), o.3 - pad(w[3]));
+        for py in py0..py1 {
+            let cy = py as f32 + 0.5;
+            let inside = cy > rows.0 && cy < rows.1 && hole.0 < hole.1;
+            let spans = if inside { [(px0, hole.0), (hole.1, px1)] } else { [(px0, px1), (px1, px1)] };
+            for (from, to) in spans {
+                self.fill_coverage((from, py, to, py + 1), &paint, coverage);
+            }
+        }
+    }
+
+    /// A dashed `stroke_rounded_rect`. Every corner gets a dash around it,
+    /// and the lengths are adjusted a little so that a whole number of
+    /// dashes fits each side.
+    pub fn stroke_dashed_rounded_rect(
+        &mut self,
+        r: Rect,
+        radius: f32,
+        width: f32,
+        dash: Dash,
+        paint: impl Into<Paint>,
+    ) {
+        self.stroke_dashed_sides(r, radius, width, dash, [true; 4], paint.into());
+    }
+
+    /// `stroke_dashed_rounded_rect` of only some sides: left, top, right,
+    /// bottom.
+    pub(crate) fn stroke_dashed_sides(
+        &mut self,
+        r: Rect,
+        radius: f32,
+        width: f32,
+        dash: Dash,
+        sides: [bool; 4],
+        paint: Paint,
+    ) {
+        if r.w <= 0.0 || r.h <= 0.0 || width <= 0.0 {
+            return;
+        }
+        let s = self.scale;
+        let Some(px_dash) = dash.scaled(s) else {
+            let widths = sides.map(|on| if on { width } else { 0.0 });
+            return self.stroke_rounded_rect_sides(r, radius, widths, paint);
+        };
+        let key = (24u8, bits_rect(r), radius.to_bits(), width.to_bits(), sides);
+        let hash = |h: &mut FxHasher| {
+            key.hash(h);
+            dash.hash_into(h);
+            paint.hash_into(h);
+        };
+        if self.note_logical(r, hash) {
+            return;
+        }
+        let o = (r.x * s, r.y * s, (r.x + r.w) * s, (r.y + r.h) * s);
+        let room = ((o.2 - o.0) / 2.0).min((o.3 - o.1) / 2.0);
+        let (rad, w) = ((radius * s).min(room).max(0.0), (width * s).min(room));
+        let pieces = stroke::dashed_rect(o, rad, w, px_dash, sides, self.clip_px());
+        if !self.draw_pieces(&pieces, w / 2.0, &paint) {
+            let mut h = FxHasher::default();
+            hash(&mut h);
+            self.push_mask(o, h.finish(), |c| c.stroke_dashed_sides(r, radius, width, dash, sides, paint));
+        }
+    }
+
+    /// A line through `points` (logical), `closed` back to the first one or
+    /// not, with the ends, corners and dashes of `stroke`. Where a
+    /// translucent line crosses itself it doesn't get darker.
+    ///
+    /// ```no_run
+    /// # use limitless_ui::prelude::*;
+    /// # fn draw(canvas: &mut Canvas, a: Point, b: Point, c: Point) {
+    /// // A dashed line.
+    /// canvas.stroke_polyline(&[a, b], false, Stroke::new(1.0).dashed(4.0, 3.0), Color::rgb(0x808080));
+    /// // The outline of a triangle.
+    /// canvas.stroke_polyline(&[a, b, c], true, Stroke::new(2.0).join(LineJoin::Round), Color::rgb(0x3366FF));
+    /// # }
+    /// ```
+    pub fn stroke_polyline(&mut self, points: &[Point], closed: bool, stroke: Stroke, paint: impl Into<Paint>) {
+        let paint = paint.into();
+        if points.is_empty() || stroke.width <= 0.0 {
+            return;
+        }
+        let hash = |h: &mut FxHasher| {
+            (25u8, closed).hash(h);
+            points.iter().for_each(|p| bits(*p).hash(h));
+            stroke.hash_into(h);
+            paint.hash_into(h);
+        };
+        let b = bounds(points);
+        let pad = stroke.overhang();
+        let area = Rect { x: b.x - pad, y: b.y - pad, w: b.w + 2.0 * pad, h: b.h + 2.0 * pad };
+        if self.note_logical(area, hash) {
+            return;
+        }
+        let s = self.scale;
+        let pieces = stroke::polyline(points, closed, &stroke, s, self.clip_px());
+        if !self.draw_pieces(&pieces, stroke.width / 2.0 * s, &paint) {
+            let mut h = FxHasher::default();
+            hash(&mut h);
+            let b = (area.x * s, area.y * s, (area.x + area.w) * s, (area.y + area.h) * s);
+            self.push_mask(b, h.finish(), |c| c.stroke_polyline(points, closed, stroke, paint));
+        }
+    }
+
+    fn clip_px(&self) -> stroke::Clip {
+        let c = self.clip;
+        (c.0 as f32, c.1 as f32, c.2 as f32, c.3 as f32)
+    }
+
+    /// Draw a stroke's pieces (`half` its width, physical), tile by tile.
+    /// Returns false, having drawn nothing, when the GPU frame's data table
+    /// is full: draw it as a mask then.
+    fn draw_pieces(&mut self, pieces: &[stroke::Piece], half: f32, paint: &Paint) -> bool {
+        let sorted = stroke::tiles(pieces, half, self.clip);
+        if self.list.is_some() {
+            let Some((color, pref, _)) = self.gpu_paint(paint) else {
+                return false;
+            };
+            let rows: Vec<[f32; 4]> = sorted.order.iter().flat_map(|&i| pieces[i as usize].rows).collect();
+            let Some(at) = self.list.as_mut().and_then(|l| l.push_data(rows.into_iter())) else {
+                return false;
+            };
+            for t in &sorted.tiles {
+                let (x, y) = (t.x as f32, t.y as f32);
+                let inst = Inst {
+                    rect: [x, y, x + TILE as f32, y + TILE as f32],
+                    color,
+                    q: [half, 0.0, 0.0, 0.0],
+                    k: [kind::PIECES, at + 2 * t.from as u32, (t.to - t.from) as u32, pref],
+                    ..Inst::default()
+                };
+                self.push(inst, DATA_TEX);
+            }
+            return true;
+        }
+        let s = self.scale;
+        let mut cov = [0f32; TILE * TILE];
+        for t in &sorted.tiles {
+            let c = self.clip;
+            let clip = (t.x.max(c.0), t.y.max(c.1), (t.x + TILE).min(c.2), (t.y + TILE).min(c.3));
+            cov.fill(0.0);
+            for &i in &sorted.order[t.from..t.to] {
+                pieces[i as usize].draw(half, &mut cov, (t.x, t.y), clip);
+            }
+            for py in clip.1..clip.3 {
+                let row = self.row(py);
+                for px in clip.0..clip.2 {
+                    let cov = cov[(py - t.y) * TILE + px - t.x];
+                    if cov > 0.0 {
+                        let color = match paint {
+                            Paint::Solid(c) => *c,
+                            _ => paint.at(Point::new((px as f32 + 0.5) / s, (py as f32 + 0.5) / s), s),
+                        };
+                        self.blend_at(row + px - self.ox, color, cov);
+                    }
+                }
+            }
+        }
+        true
+    }
+
     /// Draw one line of text; `pos` is the top-left corner of the line box.
     pub fn draw_text(&mut self, s: &str, pos: Point, size: f32, c: Color) {
         if s.is_empty() {
@@ -1540,6 +1852,18 @@ fn bounds(points: &[Point]) -> Rect {
     Rect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
 }
 
+/// Blend `c` into `dst`, `amounts` 256ths of it per pixel; the same mix as
+/// `Canvas::blend_at`, over a run.
+#[inline]
+fn blend_run(dst: &mut [u32], amounts: &[u32], c: Color) {
+    let (r, g, b) = (c.r as u32, c.g as u32, c.b as u32);
+    for (d, &a) in dst.iter_mut().zip(amounts) {
+        let na = 256 - a;
+        let mix = |s: u32, d: u32| (s * a + d * na + 128) >> 8;
+        *d = (mix(r, (*d >> 16) & 0xFF) << 16) | (mix(g, (*d >> 8) & 0xFF) << 8) | mix(b, *d & 0xFF);
+    }
+}
+
 /// Height of polyline `line` (sorted by x) at `x`; `i` remembers where the
 /// last lookup ended, for scanning left to right.
 fn walk_y(line: &[Point], i: &mut usize, x: f32) -> f32 {
@@ -1588,6 +1912,7 @@ fn rect_coverage(cx: f32, cy: f32, r: (f32, f32, f32, f32), rad: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::render::stroke::{LineCap, LineJoin};
 
     fn font() -> Text {
         Text::from_bytes(include_bytes!("../../tests/fonts/DejaVuSans.ttf").to_vec()).unwrap()
@@ -1666,10 +1991,15 @@ mod tests {
             c.stroke_rounded_rect(r, 4.0, 2.0, stripes);
             c.fill_area(&[Point::new(5.0, 5.0), Point::new(50.0, 9.0)], &[Point::new(5.0, 40.0)], stripes);
             c.fill_polygon(&tri, Color::rgb(0x00FF00));
+            c.stroke_rounded_rect_sides(r, 4.0, [2.0, 0.0, 0.0, 0.0], stripes);
+            c.stroke_polyline(&tri[..2], false, Stroke::new(2.0), stripes);
         };
         let mut list = DisplayList::default();
         let native = recorded(&mut list, draw);
-        assert_eq!(native, [(kind::RECT, true), (kind::STROKE, true), (kind::AREA, true), (kind::POLYGON, false)]);
+        let paints = [(kind::RECT, true), (kind::STROKE, true), (kind::AREA, true), (kind::POLYGON, false)];
+        assert_eq!(native[..4], paints);
+        assert_eq!(native[4], (kind::SIDES, true));
+        assert!(native.len() > 5 && native[5..].iter().all(|&n| n == (kind::PIECES, true)));
         // A polygon with too many corners is a mask.
         let many: Vec<Point> =
             (0..=POLYGON_MAX).map(|i| Point::new(5.0 + (i % 40) as f32, 5.0 + (i / 40) as f32)).collect();
@@ -1680,6 +2010,209 @@ mod tests {
             draw(c);
         };
         assert!(recorded(&mut list, full).iter().all(|&(k, _)| k == kind::MASK));
+    }
+
+    /// `draw` on a white `w` x `h` picture, as how dark each pixel got.
+    fn darkness(w: usize, h: usize, draw: impl Fn(&mut Canvas)) -> Vec<u32> {
+        let text = font();
+        let mut buf = vec![0xFF_FFFF; w * h];
+        draw(&mut Canvas::new(&mut buf, w, h, 1.0, &text));
+        buf.iter().map(|p| 255 - (p & 0xFF)).collect()
+    }
+
+    fn at(x: f32, y: f32, w: f32, h: f32) -> Rect {
+        Rect { x, y, w, h }
+    }
+
+    const BLACK: Color = Color::rgb(0x000000);
+
+    #[test]
+    fn shadow_is_soft_outside_and_absent_under_the_box() {
+        let d = darkness(100, 100, |c| {
+            c.draw_shadow(at(30.0, 30.0, 40.0, 40.0), 6.0, Shadow::new(0.0, 10.0, BLACK));
+        });
+        // Fades outward from half strength at the edge to nothing.
+        let row: Vec<u32> = (0..30).map(|x| d[50 * 100 + x]).collect();
+        assert!(row.windows(2).all(|w| w[0] <= w[1]), "{row:?}");
+        assert!((110..130).contains(&row[29]), "{row:?}");
+        assert_eq!(row[15], 0, "ends");
+        assert!(row[18] > 0, "but not too soon");
+        // The box covers these, so they are left alone.
+        assert_eq!(d[50 * 100 + 50], 0);
+        assert_eq!(d[33 * 100 + 35], 0);
+        // Rounder than the box at the corner, and the same at all four.
+        assert!(d[29 * 100 + 29] < row[29] / 2);
+        for (x, y) in [(70, 29), (29, 70), (70, 70)] {
+            assert_eq!(d[y * 100 + x], d[29 * 100 + 29]);
+        }
+    }
+
+    #[test]
+    fn shadow_is_close_to_a_real_blur() {
+        // The strength of the shadow against a blur by a Gaussian with the
+        // standard deviation CSS would use, summed up numerically.
+        // The last one is a box thinner than its blur.
+        for (w, h, blur, most) in [
+            (80.0f32, 60.0f32, 20.0f32, 0.05),
+            (60.0, 60.0, 8.0, 0.05),
+            (100.0, 30.0, 20.0, 0.07),
+            (40.0, 24.0, 24.0, 0.10),
+        ] {
+            let sigma = blur / 2.0;
+            let shape = ShadowShape::new((0.0, 0.0, w, h), 0.0, Shadow::new(0.0, blur, BLACK).reach());
+            let share = |x: f32, size: f32| {
+                let steps = 400;
+                (0..steps)
+                    .map(|i| (i as f32 + 0.5) / steps as f32 * size - x)
+                    .map(|d| (-d * d / (2.0 * sigma * sigma)).exp())
+                    .sum::<f32>()
+                    * (size / steps as f32)
+                    / (sigma * TAU.sqrt())
+            };
+            let mut worst = 0.0f32;
+            for y in -20..(h as i32 / 2) {
+                for x in -20..(w as i32 / 2) {
+                    let (x, y) = (x as f32 + 0.5, y as f32 + 0.5);
+                    // Under the box nobody sees it.
+                    if x > 0.0 && y > 0.0 {
+                        continue;
+                    }
+                    let real = share(x, w) * share(y, h);
+                    worst = worst.max((shape.at(sdf_rrect(x, y, shape.rect, shape.rad)) - real).abs());
+                }
+            }
+            eprintln!("{w} x {h}, blur {blur}: off by at most {worst}");
+            assert!(worst < most, "{w} x {h}, blur {blur}: off by {worst}");
+        }
+    }
+
+    #[test]
+    fn sharp_shadow_is_the_moved_and_grown_box() {
+        let d = darkness(60, 60, |c| {
+            c.draw_shadow(at(10.0, 10.0, 20.0, 20.0), 0.0, Shadow::new(0.0, 0.0, BLACK).offset(10.0, 5.0).spread(2.0));
+        });
+        // Its box is 18..42 x 13..37, less the box above it.
+        for (x, y, dark) in [(41, 20, 255), (42, 20, 0), (35, 36, 255), (35, 37, 0), (20, 20, 0), (20, 34, 255)] {
+            assert_eq!(d[y * 60 + x], dark, "at {x}, {y}");
+        }
+    }
+
+    #[test]
+    fn new_shapes_are_recorded_where_they_draw_and_redrawn_alike() {
+        // Each shape in turn: every pixel it changes lies in a tile that
+        // recording it marked, and drawing tile by tile gives the same.
+        let zigzag =
+            [Point::new(40.0, 40.0), Point::new(120.0, 45.0), Point::new(45.0, 60.0), Point::new(100.0, 130.0)];
+        let r = at(40.3, 40.6, 90.0, 50.0);
+        type Draw<'a> = &'a dyn Fn(&mut Canvas);
+        let shapes: [Draw; 7] = [
+            &|c| c.draw_shadow(r, 9.0, Shadow::new(5.0, 30.0, BLACK).spread(4.0)),
+            &|c| c.draw_shadow(r, 0.0, Shadow::new(0.0, 0.0, BLACK).offset(-9.0, 20.0)),
+            &|c| c.stroke_rounded_rect_sides(r, 12.0, [9.0, 0.0, 2.0, 1.0], BLACK),
+            &|c| c.stroke_polyline(&zigzag, false, Stroke::new(10.0), BLACK),
+            &|c| c.stroke_polyline(&zigzag, true, Stroke::new(7.0).dashed(9.0, 5.0), Color::rgba(0x000000, 100)),
+            &|c| c.stroke_polyline(&zigzag[..2], false, Stroke::new(12.0).cap(LineCap::Square), BLACK),
+            &|c| c.stroke_dashed_rounded_rect(r, 12.0, 3.0, Dash::new(7.0, 5.0), BLACK),
+        ];
+        let text = font();
+        const N: usize = 256;
+        for (i, draw) in shapes.iter().enumerate() {
+            for scale in [1.0, 1.5] {
+                let mut frame = crate::render::frame::Frame::new();
+                let white = |c: &mut Canvas| c.clear(Color::rgb(0xFFFFFF));
+                frame.render(N, N, scale, &text, white);
+                let dirty = frame.render(N, N, scale, &text, |c| {
+                    white(c);
+                    draw(c);
+                });
+                let mut full = vec![0xFF_FFFF; N * N];
+                draw(&mut Canvas::new(&mut full, N, N, scale, &text));
+                assert!(full.iter().any(|&p| p != 0xFF_FFFF), "shape {i} draws something");
+                assert!(frame.pixels() == full, "shape {i} at {scale}, dirty {dirty:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn sides_have_their_own_widths() {
+        let d = darkness(60, 60, |c| {
+            c.stroke_rounded_rect_sides(at(10.0, 10.0, 40.0, 40.0), 0.0, [4.0, 0.0, 1.0, 2.0], BLACK);
+        });
+        let dark = |x: usize, y: usize| d[y * 60 + x];
+        assert_eq!([dark(9, 30), dark(10, 30), dark(13, 30), dark(14, 30)], [0, 255, 255, 0], "left");
+        assert_eq!([dark(48, 30), dark(49, 30), dark(50, 30)], [0, 255, 0], "right");
+        assert_eq!([dark(30, 10), dark(30, 11)], [0, 0], "top");
+        assert_eq!([dark(30, 47), dark(30, 48), dark(30, 49)], [0, 255, 255], "bottom");
+        // At a fraction of a pixel, a side without a line still has none.
+        // Where two sides meet, the corner is filled.
+        assert_eq!([dark(10, 49), dark(13, 48), dark(49, 49)], [255; 3], "corners");
+        let d = darkness(60, 60, |c| {
+            c.stroke_rounded_rect_sides(at(10.3, 10.4, 40.0, 40.0), 8.0, [0.0, 0.0, 0.0, 2.0], BLACK);
+        });
+        assert!(d[..60 * 38].iter().all(|&v| v == 0));
+        // All alike is the plain outline.
+        let (r, line) = (at(10.0, 10.0, 40.0, 40.0), Color::rgba(0x000000, 200));
+        let plain = darkness(60, 60, |c| c.stroke_rounded_rect(r, 9.0, 3.0, line));
+        let sides = darkness(60, 60, |c| c.stroke_rounded_rect_sides(r, 9.0, [3.0; 4], line));
+        assert!(plain.iter().zip(&sides).all(|(a, b)| a.abs_diff(*b) <= 2));
+    }
+
+    #[test]
+    fn corners_and_ends_of_a_polyline() {
+        let line = [Point::new(20.0, 40.0), Point::new(40.0, 40.0), Point::new(40.0, 20.0)];
+        let draw = |stroke: Stroke| darkness(60, 60, |c| c.stroke_polyline(&line, false, stroke, BLACK));
+        let dark = |d: &[u32], x: usize, y: usize| d[y * 60 + x];
+        let sharp = draw(Stroke::new(10.0));
+        let round = draw(Stroke::new(10.0).join(LineJoin::Round).cap(LineCap::Round));
+        let bevel = draw(Stroke::new(10.0).join(LineJoin::Bevel).cap(LineCap::Square));
+        // The outer tip of the corner is at 45, 45.
+        assert_eq!([dark(&sharp, 44, 44), dark(&sharp, 45, 44), dark(&sharp, 44, 45)], [255, 0, 0]);
+        assert_eq!([dark(&round, 44, 44), dark(&bevel, 44, 44)], [0, 0]);
+        assert!(dark(&round, 42, 42) > 200 && dark(&bevel, 43, 43) == 0, "cut deeper than rounded");
+        // Butt ends stop at the point; the others go on for half the width.
+        assert_eq!([dark(&sharp, 20, 40), dark(&sharp, 19, 40)], [255, 0]);
+        assert_eq!([dark(&round, 15, 40), dark(&round, 15, 36)], [dark(&round, 15, 39), 0]);
+        assert_eq!([dark(&bevel, 15, 40), dark(&bevel, 15, 36), dark(&bevel, 14, 40)], [255, 255, 0]);
+    }
+
+    #[test]
+    fn translucent_polylines_do_not_overlap_themselves() {
+        let cross = [Point::new(5.0, 30.0), Point::new(55.0, 30.0), Point::new(30.0, 5.0), Point::new(30.0, 55.0)];
+        for join in [LineJoin::Miter, LineJoin::Round, LineJoin::Bevel] {
+            let stroke = Stroke::new(8.0).join(join);
+            let d = darkness(60, 60, |c| c.stroke_polyline(&cross, false, stroke, Color::rgba(0x000000, 128)));
+            assert_eq!(d.iter().max(), Some(&128), "{join:?}");
+            assert_eq!(d[30 * 60 + 30], 128, "{join:?}: the crossing");
+        }
+    }
+
+    #[test]
+    fn dashes_and_gaps() {
+        let line = [Point::new(5.0, 10.5), Point::new(55.0, 10.5)];
+        let dashed = |dash: Dash| {
+            let d = darkness(60, 20, |c| c.stroke_polyline(&line, false, Stroke::new(1.0).dash(dash), BLACK));
+            (0..60).map(|x| if d[10 * 60 + x] > 127 { '#' } else { '.' }).collect::<String>()
+        };
+        assert_eq!(dashed(Dash::new(4.0, 6.0)), format!("{}{}", ".....", "####......".repeat(5)) + ".....");
+        assert_eq!(
+            dashed(Dash::new(4.0, 6.0).offset(3.0)),
+            "........####......####......####......####......####........"
+        );
+        assert_eq!(dashed(Dash::new(4.0, 6.0).offset(-2.0)), dashed(Dash::new(4.0, 6.0).offset(8.0)));
+        // Nothing to see but a line: drawn as one.
+        assert_eq!(dashed(Dash::new(3.0, 0.0)), format!(".....{}.....", "#".repeat(50)));
+        // Around a box, every corner looks the same.
+        let d = darkness(60, 60, |c| {
+            c.stroke_dashed_rounded_rect(at(5.0, 5.0, 50.0, 50.0), 0.0, 2.0, Dash::new(6.0, 4.0), BLACK)
+        });
+        for i in 0..60 {
+            for j in 0..60 {
+                let v = d[i * 60 + j];
+                assert!(v.abs_diff(d[(59 - i) * 60 + j]) <= 2 && v.abs_diff(d[j * 60 + i]) <= 2, "at {j}, {i}");
+            }
+        }
+        assert_eq!([d[5 * 60 + 5], d[5 * 60 + 7]], [255, 255]);
+        assert!((5..55).any(|x| d[5 * 60 + x] == 0), "has gaps");
     }
 
     #[test]

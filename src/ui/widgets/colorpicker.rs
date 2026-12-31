@@ -551,6 +551,7 @@ impl Widget for Popup {
         if input.pressed_at.is_none() {
             self.0.dragging.set(Part::None);
         }
+        canvas.draw_shadow(rect, t.radius, t.popup_shadow);
         canvas.fill_rounded_rect(rect, t.radius, t.border);
         canvas.fill_rounded_rect(rect.inset(1.0), (t.radius - 1.0).max(0.0), t.surface);
 
