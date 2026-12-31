@@ -13,8 +13,8 @@ use jni::{jni_sig, jni_str, Env, EnvUnowned, NativeMethod};
 use winit::event_loop::EventLoopProxy;
 
 use super::with_activity;
-use crate::platform::soft_input::Session;
-use crate::ui::widget::{Key, TextKind, Widget};
+use crate::platform::soft_input::{Edit, Follow, Typing};
+use crate::ui::widget::{Key, TextKind};
 use crate::ui::window::Window;
 
 /// `TextInput.java`, compiled by tools/android-java.sh.
@@ -123,9 +123,7 @@ pub(crate) struct Keyboard {
     class: Option<Global<JClass<'static>>>,
     /// Loading the class failed; said so once.
     broken: bool,
-    session: Session,
-    /// The widget being typed into, and what kind of text it takes.
-    field: Option<(Box<dyn Widget>, TextKind)>,
+    typing: Typing,
 }
 
 impl Keyboard {
@@ -138,28 +136,11 @@ impl Keyboard {
     /// show it even if the user closed it before. Returns whether the field
     /// or its text changed.
     pub(crate) fn sync(&mut self, window: &Window, tapped: bool) -> bool {
-        let field = window.typing_in().and_then(|w| w.text_input().map(|input| (w, input)));
-        let Some((widget, input)) = field else {
-            if self.field.take().is_none() {
-                return false;
-            }
-            self.session.clear();
-            self.hide(false);
-            return true;
-        };
-        let same =
-            self.field.as_ref().is_some_and(|(w, kind)| std::ptr::eq(w.base(), widget.base()) && *kind == input.kind);
-        if same && !tapped && self.session.in_step(&input) {
-            return false;
+        match self.typing.follow(window, tapped) {
+            Follow::Nothing => return false,
+            Follow::Close => self.hide(false),
+            Follow::Edit(edit) => self.edit(&edit),
         }
-        if !same {
-            self.session.clear();
-        }
-        let (number, copy) = self.session.hand_out(&input);
-        let (start, end) = copy.selection_utf16();
-        let text = copy.text.clone();
-        self.field = Some((widget, input.kind));
-        self.edit(number, &text, start, end, input.kind, !same || tapped);
         true
     }
 
@@ -171,7 +152,7 @@ impl Keyboard {
             let event = EVENTS.lock().unwrap_or_else(|e| e.into_inner()).pop_front()?;
             let key = match event {
                 Event::Changed { number, text, start, end } => {
-                    self.session.report(number, String::from_utf8_lossy(&text).into_owned(), start, end)
+                    self.typing.report(number, String::from_utf8_lossy(&text).into_owned(), start, end)
                 }
                 // The KEY_ constants in TextInput.java.
                 Event::Key(0) => {
@@ -190,7 +171,7 @@ impl Keyboard {
                 Event::Key(_) => None,
             };
             // With no field left, it came too late.
-            if key.is_some() && self.field.is_some() {
+            if key.is_some() && self.typing.active() {
                 return key;
             }
         }
@@ -214,23 +195,23 @@ impl Keyboard {
         }
     }
 
-    fn edit(&mut self, number: i32, text: &str, start: usize, end: usize, kind: TextKind, open: bool) {
-        let (input_type, options) = editor_info(kind);
+    fn edit(&mut self, edit: &Edit) {
+        let (input_type, options) = editor_info(edit.kind);
         self.with_class(|env, activity, class| {
-            let text = env.byte_array_from_slice(text.as_bytes())?;
+            let text = env.byte_array_from_slice(edit.text.as_bytes())?;
             env.call_static_method(
                 class,
                 jni_str!("edit"),
                 jni_sig!("(Landroid/app/Activity;I[BIIIIZ)V"),
                 &[
                     JValue::Object(activity),
-                    JValue::Int(number),
+                    JValue::Int(edit.number),
                     JValue::Object(&text),
-                    JValue::Int(start as i32),
-                    JValue::Int(end as i32),
+                    JValue::Int(edit.start as i32),
+                    JValue::Int(edit.end as i32),
                     JValue::Int(input_type),
                     JValue::Int(options),
-                    JValue::Bool(open),
+                    JValue::Bool(edit.open),
                 ],
             )?;
             Ok(())

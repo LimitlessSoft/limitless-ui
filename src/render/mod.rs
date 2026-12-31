@@ -7,4 +7,6 @@ pub mod frame;
 #[cfg(feature = "gpu")]
 pub(crate) mod gpu;
 pub mod list;
+#[cfg(any(test, target_os = "ios"))]
+pub(crate) mod sfnt;
 pub mod text;

@@ -12,7 +12,9 @@
 use std::collections::VecDeque;
 use std::ops::Range;
 
-use crate::ui::widget::{Key, TextEdit, TextInput};
+use crate::base::geometry::Rect;
+use crate::ui::widget::{Key, TextEdit, TextInput, TextKind, Widget};
+use crate::ui::window::Window;
 
 /// How much text around the selection a copy holds, in bytes.
 const BEFORE: usize = 1000;
@@ -46,7 +48,7 @@ impl Copy {
         Copy { offset: from, text: text[from..to].to_string(), selection: sel.start - from..sel.end - from }
     }
 
-    /// The selection the way Java counts, in UTF-16 units.
+    /// The selection the way Java and UIKit count, in UTF-16 units.
     pub(crate) fn selection_utf16(&self) -> (usize, usize) {
         let units = |to: usize| self.text[..to].encode_utf16().count();
         (units(self.selection.start), units(self.selection.end))
@@ -126,8 +128,7 @@ impl Session {
     }
 
     /// Forget every copy: another field has focus.
-    #[cfg(target_os = "android")]
-    pub(crate) fn clear(&mut self) {
+    fn clear(&mut self) {
         self.copies.clear();
     }
 
@@ -151,6 +152,79 @@ impl Session {
     }
 }
 
+/// What the keyboard has to do to keep up with the window.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Follow {
+    Nothing,
+    /// Go away: nothing that takes text has the focus any more.
+    Close,
+    Edit(Edit),
+}
+
+/// A copy for the keyboard to edit from now on.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Edit {
+    pub(crate) number: i32,
+    pub(crate) text: String,
+    /// What is selected, in UTF-16 units.
+    pub(crate) start: usize,
+    pub(crate) end: usize,
+    pub(crate) kind: TextKind,
+    /// Where the field is, in window coordinates.
+    #[cfg_attr(target_os = "android", allow(dead_code))]
+    pub(crate) area: Rect,
+    /// Show the keyboard, should it not be there.
+    pub(crate) open: bool,
+}
+
+/// The widget being typed into with the on-screen keyboard.
+#[derive(Default)]
+pub(crate) struct Typing {
+    session: Session,
+    /// The widget, and what kind of text it takes.
+    field: Option<(Box<dyn Widget>, TextKind)>,
+}
+
+impl Typing {
+    /// See what in `window` has the focus now, and what is in it. `tapped`:
+    /// it was just tapped, so show the keyboard even if the user closed it
+    /// before.
+    pub(crate) fn follow(&mut self, window: &Window, tapped: bool) -> Follow {
+        let field = window.typing_in().and_then(|w| w.text_input().map(|input| (w, input)));
+        let Some((widget, input)) = field else {
+            if self.field.take().is_none() {
+                return Follow::Nothing;
+            }
+            self.session.clear();
+            return Follow::Close;
+        };
+        let same =
+            self.field.as_ref().is_some_and(|(w, kind)| std::ptr::eq(w.base(), widget.base()) && *kind == input.kind);
+        if same && !tapped && self.session.in_step(&input) {
+            return Follow::Nothing;
+        }
+        if !same {
+            self.session.clear();
+        }
+        let (number, copy) = self.session.hand_out(&input);
+        let (start, end) = copy.selection_utf16();
+        let text = copy.text.clone();
+        self.field = Some((widget, input.kind));
+        Follow::Edit(Edit { number, text, start, end, kind: input.kind, area: input.area, open: !same || tapped })
+    }
+
+    /// Whether there is a field to type into. If not, what the keyboard
+    /// still reports comes too late.
+    pub(crate) fn active(&self) -> bool {
+        self.field.is_some()
+    }
+
+    /// See `Session::report`.
+    pub(crate) fn report(&mut self, number: i32, text: String, start: usize, end: usize) -> Option<Key> {
+        self.session.report(number, text, start, end)
+    }
+}
+
 /// Byte index of UTF-16 index `at`, clamped into `text`.
 fn from_utf16(text: &str, at: usize) -> usize {
     let mut units = 0;
@@ -166,8 +240,8 @@ fn from_utf16(text: &str, at: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::widget::Widget;
-    use crate::ui::widgets::{NumberBox, TextArea, TextBox};
+    use crate::ui::container::Container;
+    use crate::ui::widgets::{NumberBox, Stack, TextArea, TextBox};
 
     /// A keyboard on `field`: like the Java side, it edits its own copy.
     struct Keyboard<'a> {
@@ -332,5 +406,43 @@ mod tests {
         field.key(&key);
         assert_eq!(field.text(), "one 2");
         assert!(session.in_step(&field.text_input().unwrap()));
+    }
+
+    #[test]
+    fn follows_the_focus() {
+        let (name, age) = (TextBox::new(), NumberBox::new());
+        let (window, page) = (Window::new("test"), Stack::vertical());
+        page.add(&name);
+        page.add(&age);
+        window.add(&page);
+        let mut typing = Typing::default();
+        assert_eq!(typing.follow(&window, false), Follow::Nothing);
+        assert!(!typing.active());
+
+        name.focus();
+        let edit = |follow| match follow {
+            Follow::Edit(edit) => edit,
+            other => panic!("{other:?}"),
+        };
+        let first = edit(typing.follow(&window, false));
+        assert!(first.open && first.kind == TextKind::Line);
+        assert_eq!(typing.follow(&window, false), Follow::Nothing, "in step");
+
+        // Typed with the keyboard: it already has that.
+        name.key(&typing.report(first.number, "hey".into(), 3, 3).unwrap());
+        assert_eq!((name.text().as_str(), typing.follow(&window, false)), ("hey", Follow::Nothing));
+        // Changed by the app: a new copy, but a closed keyboard stays closed.
+        name.set_text("hello");
+        let changed = edit(typing.follow(&window, false));
+        assert!(!changed.open && changed.text == "hello" && changed.number != first.number);
+        assert!(edit(typing.follow(&window, true)).open, "tapped");
+
+        age.focus();
+        let other = edit(typing.follow(&window, false));
+        assert!(other.open && other.kind == TextKind::Number);
+        window.drop_focus_for_press();
+        window.settle_focus();
+        assert_eq!(typing.follow(&window, false), Follow::Close);
+        assert!(!typing.active());
     }
 }

@@ -333,7 +333,7 @@ impl Gpu {
     }
 
     fn configure(&mut self, surface: wgpu::Surface<'static>, window: Arc<OsWindow>) -> Result<WindowSurface, String> {
-        let size = window.inner_size();
+        let size = crate::platform::runtime::window_size(&window);
         let mut config = surface
             .get_default_config(&self.adapter, size.width.max(1), size.height.max(1))
             .ok_or("this GPU can't draw into the window")?;

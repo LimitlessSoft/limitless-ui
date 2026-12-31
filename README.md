@@ -48,7 +48,7 @@ leaves only the CPU renderer and text without color emoji.
 
 | Layer | Source |
 |---|---|
-| Window, input events | `winit` (Wayland/X11, Win32, Cocoa, Android) |
+| Window, input events | `winit` (Wayland/X11, Win32, Cocoa, UIKit, Android) |
 | Raw pixel buffer | `softbuffer` (`&mut [u32]`, never draws) |
 | GPU access (optional) | `wgpu` (Vulkan, Metal, DX12, OpenGL; never draws on its own) |
 | Glyph bitmaps | `ab_glyph` |
@@ -120,7 +120,35 @@ What differs on a phone:
 - After the CPU has drawn into the window, Android keeps the GPU out of it until the app has been in the background once.
 - On devices where wgpu's OpenGL can't do sRGB (the emulator), it draws in 16-bit color. Vulkan is not affected.
 
-### Without a phone: the device preview
+## iOS
+
+**Not run yet**, neither on a device nor in the simulator: it was written on Linux, where the code can only be type-checked. Expect something
+to be wrong the first time.
+
+```sh
+tools/ios.sh                              # on a Mac with Xcode: build, install and open the demo in the simulator
+tools/ios.sh --log                        # the same, then print what the app prints
+IOS_TEAM_ID=ABCDE12345 tools/ios.sh --device   # on the connected iPhone or iPad, signed by your team
+```
+
+The demo app (`demos/ios/`) is the general demo, page for page; the script lists what it needs at the top. An app of your own is an ordinary
+program that calls `run` in `main`, with `&[Backend::Metal, Backend::Cpu]`, packed with an `Info.plist` like the demo's. Keep two things of that
+one: `UILaunchScreen`, to get the whole screen, and `UIApplicationSceneManifest` with the class `LimitlessUISceneDelegate`, which the library
+contains. Built with the SDK of iOS 27 or later, apps without the second don't start.
+
+What differs from Android:
+
+- There is no Back button: swiping in from the left edge closes an open menu, popup or dialog, then the page. Give pages a button that closes
+  them too. Nothing happens on the first page; closing that one from code ends the app, as `run` never returns.
+- The keyboard types into a hidden text view of iOS's own, so correction, suggestions, dictation and composing other scripts are iOS's. Above it
+  are buttons for cut, copy, paste and hiding it. For a `NumberBox` it shows numbers and punctuation, as iOS's number pads have no minus.
+- A physical keyboard only works in text fields: no shortcuts elsewhere, and up and down go by the hidden view's lines, not the field's.
+- iOS asks the user before an app may paste what another app copied.
+- Text is drawn with the system's font, or with `limitless-ui-font.ttf` if there is one next to the program in the app
+  (`IOS_FONT=/path/to/font.ttf tools/ios.sh` puts it there). CoreText draws the emoji.
+- Nothing is drawn while the app is in the background.
+
+## Without a phone: the device preview
 
 ```sh
 cargo run -p limitless-device-preview --example demo              # the demo on a phone, on your desktop
@@ -365,7 +393,7 @@ makes a worktree off `origin/develop` next to this checkout.
 - [x] macOS: its keys, clipboard, emoji and trackpad gestures (see macOS)
 - [ ] Input methods: show what is being composed (macOS), and support them on Linux and Windows
 - [x] Device preview: the app on simulated phones and tablets, one or several side by side, and screenshots of all of them
-- [ ] iOS
+- [ ] iOS: written, but never run (see iOS)
 - [ ] Shaping (HarfBuzz/rustybuzz) for complex scripts
 - [ ] Accessibility tree (AccessKit)
 - [ ] The DSL

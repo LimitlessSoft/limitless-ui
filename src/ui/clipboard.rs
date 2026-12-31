@@ -26,7 +26,7 @@ type SetFn = Rc<dyn Fn(&str)>;
 
 thread_local! {
     /// What was copied last, when there is no provider or system clipboard.
-    #[cfg(not(any(target_os = "android", all(target_os = "macos", not(test)))))]
+    #[cfg(not(any(target_os = "android", target_os = "ios", all(target_os = "macos", not(test)))))]
     static TEXT: RefCell<Option<String>> = const { RefCell::new(None) };
     static PROVIDER: RefCell<Option<(GetFn, SetFn)>> = const { RefCell::new(None) };
 }
@@ -57,6 +57,15 @@ mod built_in {
     }
 }
 
+#[cfg(target_os = "ios")]
+mod built_in {
+    pub(super) use crate::platform::ios::clipboard::get;
+
+    pub(super) fn set(text: String) {
+        crate::platform::ios::clipboard::set(&text);
+    }
+}
+
 // Tests leave the user's clipboard alone.
 #[cfg(all(target_os = "macos", not(test)))]
 mod built_in {
@@ -67,7 +76,7 @@ mod built_in {
     }
 }
 
-#[cfg(not(any(target_os = "android", all(target_os = "macos", not(test)))))]
+#[cfg(not(any(target_os = "android", target_os = "ios", all(target_os = "macos", not(test)))))]
 mod built_in {
     use super::TEXT;
 
