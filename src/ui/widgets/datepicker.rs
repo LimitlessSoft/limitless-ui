@@ -7,6 +7,7 @@ use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::{AccessAction, AccessNode, AccessRole};
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
 use crate::ui::widget::{Action, Constraints, Input, Key, Widget, WidgetBase};
@@ -688,6 +689,34 @@ impl Widget for DatePicker {
         &self.0.base
     }
 
+    fn access_node(&self) -> Option<AccessNode> {
+        let typed = self.0.edit.borrow().clone();
+        let mut node = AccessNode::new(AccessRole::DateField)
+            .value(typed.or_else(|| self.text()).unwrap_or_default())
+            .placeholder(self.placeholder_text())
+            .invalid(self.is_invalid())
+            .expanded(self.is_open())
+            .read_only(!self.0.editable.get())
+            .clickable()
+            .editable();
+        if self.shows_clear() {
+            node.push_part(0, AccessNode::new(AccessRole::Button).name("Clear").rect(self.clear_rect()).clickable());
+        }
+        Some(node)
+    }
+
+    fn access_action(&self, part: Option<u64>, action: &AccessAction) -> bool {
+        match (part, action) {
+            // Typed and entered.
+            (None, AccessAction::SetText(text)) => {
+                *self.0.edit.borrow_mut() = Some(text.clone());
+                self.typed();
+                self.commit()
+            }
+            _ => false,
+        }
+    }
+
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {
         let t = theme::current();
         let line = text.line_height(t.font_size);
@@ -881,6 +910,23 @@ impl Popup {
 impl Widget for Popup {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    /// The calendar's node, with the presets in front. Clicks on days come
+    /// through here, which closes the popup.
+    fn access_node(&self) -> Option<AccessNode> {
+        let mut node = AccessNode::new(AccessRole::Group).name("Calendar");
+        let picker = self.picker()?;
+        for (i, preset) in self.0.presets.borrow().iter().enumerate() {
+            let part = AccessNode::new(AccessRole::Button)
+                .name(preset.label())
+                .rect(self.preset_rect(i))
+                .checked(picker.is_active(preset))
+                .clickable();
+            node.push_part(1 << 60 | i as u64, part);
+        }
+        node.children.extend(self.0.calendar.access_parts(picker.has_focus()));
+        Some(node)
     }
 
     /// `origin` and `constraints.max` are the window's content area; the

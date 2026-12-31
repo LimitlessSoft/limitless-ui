@@ -5,6 +5,7 @@ use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::{AccessNode, AccessRole};
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
 use crate::ui::widget::{Action, Constraints, Input, Key, Widget, WidgetBase};
@@ -139,6 +140,10 @@ impl NavItem {
 impl Widget for NavItem {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        Some(AccessNode::new(AccessRole::Link).name(self.text()).selected(self.is_selected()).clickable())
     }
 
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {

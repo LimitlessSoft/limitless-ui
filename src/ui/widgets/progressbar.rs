@@ -6,6 +6,7 @@ use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::{Canvas, Paint};
 use crate::render::text::Text;
+use crate::ui::access::{AccessNode, AccessRole};
 use crate::ui::animation::FrameClock;
 use crate::ui::animation::{ease_out, request_frame};
 use crate::ui::theme;
@@ -455,6 +456,14 @@ fn sweep(elapsed: Duration) -> (f32, f32) {
 impl Widget for ProgressBar {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        let node = AccessNode::new(AccessRole::ProgressBar);
+        if self.is_indeterminate() {
+            return Some(node.busy(true));
+        }
+        Some(node.value(self.format_value(self.get())).range(f64::from(self.get()) * 100.0, 0.0, 100.0))
     }
 
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {

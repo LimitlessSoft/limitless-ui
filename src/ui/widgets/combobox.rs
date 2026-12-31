@@ -6,6 +6,7 @@ use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::{AccessAction, AccessNode, AccessRole, AccessText};
 use crate::ui::finger;
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
@@ -713,6 +714,54 @@ impl Widget for ComboBox {
         &self.0.base
     }
 
+    fn access_node(&self) -> Option<AccessNode> {
+        let multi = self.0.multi.get();
+        let value = if multi { self.selected_texts().join(", ") } else { self.selected_text().unwrap_or_default() };
+        let open = self.is_open();
+        let typing = open && self.0.searchable.get();
+        let mut node = AccessNode::new(if typing { AccessRole::EditableComboBox } else { AccessRole::ComboBox })
+            .value(value)
+            .placeholder(self.0.placeholder.borrow().clone())
+            .disabled(!self.is_enabled())
+            .expanded(open)
+            .clickable()
+            .editable();
+        if typing {
+            let text = self.0.query.borrow().clone();
+            let end = text.len();
+            node = node.text(AccessText { text, caret: end, anchor: end, rows: Vec::new() });
+        }
+        if self.clear_shown() {
+            let clear = AccessNode::new(AccessRole::Button).name("Clear").rect(self.clear_rect()).clickable();
+            node.push_part(0, clear);
+        }
+        Some(node)
+    }
+
+    fn access_action(&self, part: Option<u64>, action: &AccessAction) -> bool {
+        match action {
+            _ if part.is_some() => return false,
+            AccessAction::Click | AccessAction::Expand | AccessAction::Collapse => {
+                self.focus();
+                if self.is_open() {
+                    self.close();
+                } else if *action != AccessAction::Collapse {
+                    self.open();
+                }
+            }
+            // The item with that text.
+            AccessAction::SetText(text) => {
+                let Some(i) = self.0.items.borrow().iter().position(|item| item == text) else { return false };
+                if self.0.multi.get() || !self.is_item_enabled(i) {
+                    return false;
+                }
+                self.pick(i);
+            }
+            _ => return false,
+        }
+        true
+    }
+
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {
         let height = self.content_height(text);
         self.0.text_height.set(height);
@@ -924,6 +973,44 @@ impl List {
 impl Widget for List {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        let combo = self.combo()?;
+        let rows = self.0.rows.borrow();
+        let (view, item_h, scroll) = (self.view(), self.0.item_height.get(), self.0.scroll.get());
+        let multi = combo.0.multi.get();
+        let mut node = AccessNode::new(AccessRole::List)
+            .name(combo.0.placeholder.borrow().clone())
+            .multiselect(multi)
+            .scroll_y(scroll, self.max_scroll(rows.len()));
+        if rows.is_empty() {
+            node.description = Some("No matches".into());
+        }
+        for (r, row) in rows.iter().enumerate() {
+            let y = view.y + r as f32 * item_h - scroll;
+            if y + item_h <= view.y || y >= view.y + view.h {
+                continue;
+            }
+            let rect = Rect::new(Point::new(view.x, y), Size::new(view.w, item_h));
+            let (key, part) = match row {
+                Row::Header(title) => (r as u64 | 1 << 32, AccessNode::new(AccessRole::Heading).name(title)),
+                Row::Item(i) => {
+                    let on =
+                        if multi { combo.0.checked.borrow().contains(i) } else { combo.0.selected.get() == Some(*i) };
+                    let item = AccessNode::new(AccessRole::ListItem)
+                        .name(combo.0.items.borrow().get(*i).cloned().unwrap_or_default())
+                        .position(r, rows.len())
+                        .disabled(!combo.is_item_enabled(*i))
+                        .selected(on)
+                        .active(r == self.0.highlighted.get())
+                        .clickable();
+                    (*i as u64, item)
+                }
+            };
+            node.push_part(key, part.rect(rect));
+        }
+        Some(node)
     }
 
     /// `origin` and `constraints.max` are the window's content area; the

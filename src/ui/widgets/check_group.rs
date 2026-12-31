@@ -6,6 +6,7 @@ use super::checkbox::{paint_box, CheckState, Mark};
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::{AccessNode, AccessRole};
 use crate::ui::theme;
 use crate::ui::widget::{Action, Constraints, Input, Key, Widget, WidgetBase};
 use crate::ui::widgets::Axis;
@@ -308,6 +309,30 @@ fn summary(checked: &[bool]) -> CheckState {
 impl Widget for CheckGroup {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        let mut node = AccessNode::new(AccessRole::Group).disabled(!self.is_enabled());
+        let rects = self.0.rects.borrow();
+        let cursor = self.0.cursor.get();
+        let options = self.0.options.borrow();
+        let row = |name: &str, i: usize| {
+            let rect = rects.get(i).map_or(self.rect(), |r| r.0);
+            AccessNode::new(AccessRole::CheckBox).name(name).rect(rect).focusable().clickable()
+        };
+        if let Some(all) = &*self.0.select_all.borrow() {
+            let part = row(all, 0).check_state(self.all_state()).disabled(!self.is_enabled());
+            node.push_part(1 << 32, part.active(cursor.is_none()));
+        }
+        for (i, option) in options.iter().enumerate() {
+            let part = row(option, i + 1)
+                .checked(self.is_checked(i))
+                .position(i, options.len())
+                .disabled(!self.is_enabled() || !self.is_option_enabled(i))
+                .active(cursor == Some(i));
+            node.push_part(i as u64, part);
+        }
+        Some(node)
     }
 
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {

@@ -1,10 +1,12 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use super::chart_kit;
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::AccessNode;
 use crate::ui::theme;
 use crate::ui::widget::{Action, Constraints, Input, Sizing, Widget, WidgetBase};
 
@@ -506,6 +508,36 @@ impl ScatterChart {
 impl Widget for ScatterChart {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        let series = self.0.series.borrow();
+        let title = |title: &str, other: &str| if title.is_empty() { other.to_string() } else { title.to_string() };
+        let names = [title(&self.0.x_title.borrow(), "x"), title(&self.0.y_title.borrow(), "y")];
+        let mut lines = Vec::new();
+        for s in series.iter().filter(|s| self.is_series_visible(&s.name)) {
+            let range = |x: bool, values: Vec<f32>| {
+                let format = self.format(x);
+                let write = |v: f32| format.as_ref().map_or_else(|| plain(v), |f| f(v));
+                let known = values.iter().copied().filter(|v| v.is_finite());
+                let (lo, hi) = known.fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), v| (lo.min(v), hi.max(v)));
+                format!("{} {} to {}", names[usize::from(!x)], write(lo), write(hi))
+            };
+            let mut line = format!("{}: {} points", s.name, s.points.len());
+            if s.points.iter().any(|p| p.0.is_finite() && p.1.is_finite()) {
+                line.push_str(&format!(", {}", range(true, s.points.iter().map(|p| p.0).collect())));
+                line.push_str(&format!(", {}", range(false, s.points.iter().map(|p| p.1).collect())));
+            }
+            lines.push(line);
+        }
+        let mut node = chart_kit::access_chart("Scatter chart", lines);
+        if self.0.legend_toggles.get() {
+            for (rect, name) in self.0.legend_hits.borrow().iter() {
+                let i = series.iter().position(|s| s.name == *name).unwrap_or(series.len());
+                node.push_part(i as u64, chart_kit::access_toggle(name, self.is_series_visible(name), *rect));
+            }
+        }
+        Some(node)
     }
 
     fn layout(&self, _text: &Text, origin: Point, constraints: Constraints) -> Size {

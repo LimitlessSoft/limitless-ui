@@ -5,6 +5,7 @@ use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::{AccessNode, AccessRole};
 use crate::ui::container::{ChildData, Children, Container};
 use crate::ui::theme;
 use crate::ui::widget::{Action, Constraints, Input, Sizing, Widget, WidgetBase};
@@ -226,6 +227,12 @@ fn own_size(sizing: Sizing, content: f32, available: f32) -> f32 {
 impl Widget for Card {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        let (title, more) = (self.0.title.borrow(), self.0.description.borrow());
+        let node = AccessNode::new(AccessRole::Group).name(&*title).description(&*more);
+        (!title.is_empty() || !more.is_empty()).then_some(node)
     }
 
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {
@@ -452,6 +459,11 @@ impl GroupBox {
 impl Widget for GroupBox {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        let title = self.0.title.borrow();
+        (!title.is_empty()).then(|| AccessNode::new(AccessRole::Group).name(&*title))
     }
 
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {

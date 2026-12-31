@@ -6,6 +6,7 @@ use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::clusters::clusters;
 use crate::render::text::Text;
+use crate::ui::access::{AccessNode, AccessRole};
 use crate::ui::clipboard;
 use crate::ui::theme;
 use crate::ui::widget::{self, Action, Align, Constraints, Cursor, DragFn, Input, Key, Widget, WidgetBase};
@@ -327,6 +328,18 @@ impl Label {
 impl Widget for Label {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        let mut node = AccessNode::new(AccessRole::Label).name(self.text());
+        if self.0.link.get() {
+            node = node.clickable().description(if self.is_visited() { "Visited" } else { "" });
+            node.role = AccessRole::Link;
+        } else if self.0.on_click.borrow().is_some() {
+            node = node.clickable();
+            node.role = AccessRole::Button;
+        }
+        Some(node)
     }
 
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {

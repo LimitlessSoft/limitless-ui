@@ -6,6 +6,7 @@ use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::{AccessAction, AccessNode, AccessRole};
 use crate::ui::animation::FrameClock;
 use crate::ui::animation::{ease_out, request_frame};
 use crate::ui::container::{ChildData, Children, Container};
@@ -881,6 +882,83 @@ impl TabPanel {
 impl Widget for TabPanel {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        const CLOSE: u64 = 1 << 32;
+        const OTHER: u64 = 2 << 32;
+        let controls = self.0.controls.get();
+        let contents = self.contents();
+        let open = !self.is_collapsed();
+        let mut list = AccessNode::new(AccessRole::TabList).rect(self.0.strip.get()).axis(if self.is_vertical() {
+            Axis::Vertical
+        } else {
+            Axis::Horizontal
+        });
+        let mut shown = None;
+        for (i, content) in contents.iter().enumerate() {
+            let tab = self.tab(content.as_ref());
+            let (key, on) = (content.base().access_id(), self.0.selected.get() == i);
+            let mut part = AccessNode::new(AccessRole::Tab)
+                .name(&tab.title)
+                .description(tab.badge.as_ref().map(Badge::text).unwrap_or_default())
+                .rect(tab.header)
+                .position(i, contents.len())
+                .disabled(tab.disabled)
+                .selected(on)
+                .active(on)
+                .focusable()
+                .clickable();
+            if self.0.collapsible.get() {
+                part = part.expanded(on && open);
+            }
+            if on && open {
+                let node = AccessNode::new(AccessRole::TabPanel).name(&tab.title).rect(content.rect());
+                shown = Some(node.widget(content.as_ref()));
+            }
+            list.push_part(key, part);
+            if self.is_closable(&tab) && !tab.disabled {
+                let close = AccessNode::new(AccessRole::Button).name(format!("Close {}", tab.title));
+                list.push_part(CLOSE | key, close.rect(tab.close).clickable());
+            }
+        }
+        let controls = [
+            ("Scroll back", controls.back),
+            ("Scroll forward", controls.forward),
+            ("All tabs", controls.menu),
+            ("New tab", controls.add),
+        ];
+        for (i, (name, rect)) in controls.into_iter().enumerate() {
+            if let Some(rect) = rect {
+                let button = AccessNode::new(AccessRole::Button).name(name).rect(rect).clickable();
+                list.push_part(OTHER + i as u64, button);
+            }
+        }
+        let mut node = AccessNode::new(AccessRole::Group).part(OTHER + 8, list).only();
+        if let Some(shown) = shown {
+            node.push_part(OTHER + 9, shown);
+        }
+        Some(node)
+    }
+
+    /// Tabs scrolled out of the strip are out of a click's reach.
+    fn access_action(&self, part: Option<u64>, action: &AccessAction) -> bool {
+        let Some(key) = part else { return false };
+        let content = self.contents().into_iter().enumerate().find(|(_, c)| c.base().access_id() == key & 0xffff_ffff);
+        match (key >> 32, content, action) {
+            (0, Some((i, _)), AccessAction::Click | AccessAction::Expand | AccessAction::Collapse) => {
+                self.header_clicked(i);
+                if self.0.keyboard.get() {
+                    self.focus();
+                }
+                true
+            }
+            (1, Some((_, content)), AccessAction::Click) => {
+                self.close_tab(content.as_ref());
+                true
+            }
+            _ => false,
+        }
     }
 
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {

@@ -32,6 +32,9 @@ pub mod prelude {
     pub use crate::render::canvas::{Arc, Canvas, ImageStyle, Paint, Stops};
     pub use crate::render::frame::Frame;
     pub use crate::render::text::Text;
+    pub use crate::ui::access::{
+        AccessAction, AccessItem, AccessLive, AccessNode, AccessRange, AccessRole, AccessText, AccessTree,
+    };
     pub use crate::ui::animation::{frames_drawn, request_frame};
     pub use crate::ui::chrome::{Decorations, TitleBar};
     pub use crate::ui::clipboard;

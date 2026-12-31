@@ -2,10 +2,12 @@ use std::cell::{Cell, RefCell};
 use std::f32::consts::{FRAC_PI_2, TAU};
 use std::rc::Rc;
 
+use super::chart_kit;
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::{AccessAction, AccessNode, AccessRole};
 use crate::ui::theme;
 use crate::ui::widget::{Action, Constraints, Input, Sizing, Widget, WidgetBase};
 
@@ -391,6 +393,37 @@ impl RadarChart {
 impl Widget for RadarChart {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        let series = self.0.series.borrow();
+        let mut lines = Vec::new();
+        for s in series.iter().filter(|s| self.is_series_visible(s.name())) {
+            let values = s.values().unwrap_or_default().iter().enumerate();
+            let values: Vec<String> =
+                values.map(|(i, &v)| format!("{} {}", self.axis(i), self.write(v, 0.1))).collect();
+            lines.push(format!("{}: {}", s.name(), values.join(", ")));
+        }
+        let mut node = chart_kit::access_chart("Radar chart", lines);
+        if self.0.on_click.borrow().is_some() {
+            for i in 0..self.count() {
+                node.push_part(i as u64, AccessNode::new(AccessRole::Button).name(self.axis(i)).clickable());
+            }
+        }
+        if self.0.legend_toggles.get() {
+            for (rect, name) in self.0.legend_hits.borrow().iter() {
+                let i = series.iter().position(|s| s.name() == name).unwrap_or(series.len());
+                let part = chart_kit::access_toggle(name, self.is_series_visible(name), *rect);
+                node.push_part(1 << 32 | i as u64, part);
+            }
+        }
+        Some(node)
+    }
+
+    fn access_action(&self, part: Option<u64>, action: &AccessAction) -> bool {
+        let (Some(i @ 0..=0xffff_ffff), AccessAction::Click) = (part, action) else { return false };
+        self.fire_click(i as usize);
+        true
     }
 
     fn layout(&self, _text: &Text, origin: Point, constraints: Constraints) -> Size {

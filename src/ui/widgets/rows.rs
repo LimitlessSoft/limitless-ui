@@ -13,6 +13,7 @@ use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::clusters;
 use crate::render::text::Text;
+use crate::ui::access::{AccessAction, AccessNode};
 use crate::ui::animation::FrameClock;
 use crate::ui::finger;
 use crate::ui::modifiers::{self, Modifiers};
@@ -767,6 +768,35 @@ const TYPE_AHEAD: Duration = Duration::from_millis(900);
 pub(super) struct TypeAhead {
     typed: RefCell<String>,
     last: Cell<Option<Instant>>,
+}
+
+/// For screen readers.
+impl Rows {
+    /// The rows they get: the ones in view, and one more on either side, so
+    /// that going from row to row scrolls on.
+    pub fn access_range(&self) -> impl Iterator<Item = usize> {
+        let (frozen, view) = (self.frozen().min(self.len()), self.visible());
+        (0..frozen).chain(view.start.saturating_sub(1).max(frozen)..(view.end + 1).min(self.len()))
+    }
+
+    /// Say in `node`, the list's, how far it is scrolled and what can be
+    /// selected.
+    pub fn access_rows(&self, node: AccessNode) -> AccessNode {
+        node.scroll_y(self.scroll_y(), self.max_y())
+            .scroll_x(self.scroll_x(), self.max_x())
+            .multiselect(self.sel().multi())
+    }
+
+    pub fn access_scroll(&self, action: &AccessAction) -> bool {
+        let (cell, by) = match action {
+            AccessAction::Scroll(Axis::Horizontal, by) => (&self.0.scroll_x, by),
+            AccessAction::Scroll(Axis::Vertical, by) => (&self.0.scroll_y, by),
+            _ => return false,
+        };
+        cell.set(cell.get() + by);
+        self.clamp();
+        true
+    }
 }
 
 impl TypeAhead {

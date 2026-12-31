@@ -6,6 +6,7 @@ use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::{AccessAction, AccessNode, AccessRole};
 use crate::ui::icons::{self, Icon};
 use crate::ui::modifiers;
 use crate::ui::theme;
@@ -1180,6 +1181,75 @@ fn combine(states: &[CheckState]) -> Option<CheckState> {
 impl Widget for TreeView {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        let rows = &self.0.rows;
+        let (nodes, visible) = (self.0.nodes.borrow(), self.0.visible.borrow());
+        let mut node = rows.access_rows(AccessNode::new(AccessRole::Tree));
+        if visible.is_empty() {
+            node.description = Some(self.0.empty_text.borrow().clone()).filter(|t| !t.is_empty());
+        }
+        for pos in rows.access_range() {
+            let Some(&(id, depth)) = visible.get(pos) else { continue };
+            let item = &nodes[id.0];
+            let editing = self.0.editing.get() == Some(id);
+            let mut part = AccessNode::new(AccessRole::TreeItem)
+                .name(if editing { self.0.edit.text() } else { item.text.clone() })
+                .description(item.trailing.clone().unwrap_or_default())
+                .rect(rows.row_rect(pos))
+                .level(depth + 1)
+                .position(pos, visible.len())
+                .selected(rows.sel().contains(pos))
+                .active(rows.sel().cursor() == Some(pos))
+                .focusable()
+                .clickable();
+            if item.lazy || !item.children.is_empty() {
+                part = part.expanded(item.expanded || self.filtering());
+            }
+            if self.0.checkboxes.get() {
+                part = part.check_state(item.checked);
+            }
+            node.push_part(id.0 as u64, part);
+        }
+        Some(node)
+    }
+
+    /// Focus selects a row; a click does too, or flips its check box.
+    fn access_action(&self, part: Option<u64>, action: &AccessAction) -> bool {
+        let Some(id) = part.map(|key| TreeId(key as usize)) else {
+            return self.0.rows.access_scroll(action);
+        };
+        let Some(pos) = self.position(id) else { return false };
+        match action {
+            AccessAction::ScrollIntoView => self.0.rows.reveal(pos),
+            AccessAction::Expand | AccessAction::Collapse => {
+                self.commit_edit();
+                // A filter keeps everything open.
+                if !self.filtering() {
+                    self.user_expand(id, *action == AccessAction::Expand);
+                }
+            }
+            AccessAction::Click if self.0.checkboxes.get() => {
+                self.focus();
+                self.user_check(id, !self.is_checked(id));
+            }
+            AccessAction::Click => {
+                self.focus();
+                self.0.rows.reveal(pos);
+                // Past every chevron and check box.
+                self.press_row(pos, Point::new(f32::MAX, self.0.rows.row_rect(pos).y));
+            }
+            AccessAction::Focus => {
+                self.focus();
+                self.commit_edit();
+                if self.0.rows.go_to(pos) == Some(true) {
+                    self.fire_select();
+                }
+            }
+            _ => return false,
+        }
+        true
     }
 
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {

@@ -5,6 +5,7 @@ use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::{AccessNode, AccessRole};
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
 use crate::ui::widget::{Action, Constraints, Input, Key, Widget, WidgetBase};
@@ -442,6 +443,25 @@ impl Badge {
 impl Widget for Badge {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        let mut node = AccessNode::new(AccessRole::Label).name(self.text());
+        if self.interactive() {
+            node.role = AccessRole::Button;
+            node.clickable = true;
+            if self.0.selectable.get() {
+                node = node.checked(self.is_selected());
+            }
+        }
+        let Some(rect) = self.remove_rect() else { return Some(node) };
+        let remove = AccessNode::new(AccessRole::Button).name(format!("Remove {}", self.text())).rect(rect).clickable();
+        // Beside it, not in it: a button has nothing inside.
+        let own = self.rect();
+        let on = self.interactive();
+        let mut body = node.rect(Rect::new(own.origin(), Size::new((rect.x - own.x).max(1.0), own.h))).active(on);
+        body.focusable = on;
+        Some(AccessNode::new(AccessRole::Group).part(0, body).part(1, remove))
     }
 
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {

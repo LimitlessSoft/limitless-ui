@@ -3,10 +3,12 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use super::chart_kit;
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::{Arc, Canvas};
 use crate::render::text::Text;
+use crate::ui::access::{AccessAction, AccessNode, AccessRole};
 use crate::ui::animation::FrameClock;
 use crate::ui::animation::{ease_out, request_frame};
 use crate::ui::theme;
@@ -576,6 +578,39 @@ impl PieChart {
 impl Widget for PieChart {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        let slices = self.0.slices.borrow();
+        let hidden = self.0.hidden.borrow();
+        let shown = |i: usize| !hidden.contains(&i) && slices[i].value.is_finite();
+        let total: f32 = (0..slices.len()).filter(|&i| shown(i)).map(|i| slices[i].value.max(0.0)).sum();
+        let format = self.0.format.borrow();
+        let value = |s: &Slice| format!("{} ({})", format(s.value), percent(s.value.max(0.0), total));
+        let lines =
+            (0..slices.len()).filter(|&i| shown(i)).map(|i| format!("{} {}", slices[i].name, value(&slices[i])));
+        let mut node = chart_kit::access_chart("Pie chart", lines.collect());
+        if let Some(text) = &*self.0.center_text.borrow() {
+            node = node.value(text);
+        }
+        if self.0.on_click.borrow().is_some() {
+            for (i, slice) in slices.iter().enumerate() {
+                let part = AccessNode::new(AccessRole::Button).name(&slice.name).value(value(slice));
+                node.push_part(i as u64, part.disabled(!shown(i)).clickable());
+            }
+        }
+        if self.0.legend_toggles.get() {
+            for &(rect, i) in self.0.legend_hits.borrow().iter().filter(|h| h.1 < slices.len()) {
+                node.push_part(1 << 32 | i as u64, chart_kit::access_toggle(&slices[i].name, shown(i), rect));
+            }
+        }
+        Some(node)
+    }
+
+    fn access_action(&self, part: Option<u64>, action: &AccessAction) -> bool {
+        let (Some(i @ 0..=0xffff_ffff), AccessAction::Click) = (part, action) else { return false };
+        self.fire_click(i as usize);
+        true
     }
 
     fn layout(&self, _text: &Text, origin: Point, constraints: Constraints) -> Size {

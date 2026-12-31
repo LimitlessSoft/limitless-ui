@@ -5,6 +5,7 @@ use std::rc::{Rc, Weak};
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::{AccessAction, AccessNode, AccessRole};
 use crate::ui::finger;
 use crate::ui::icons::Icon;
 use crate::ui::theme;
@@ -511,6 +512,25 @@ impl Widget for AutoComplete {
         &self.0.editor.base
     }
 
+    fn access_node(&self) -> Option<AccessNode> {
+        let node = self.0.editor.access_node(AccessRole::EditableComboBox);
+        Some(node.expanded(self.is_open()))
+    }
+
+    fn access_action(&self, _part: Option<u64>, action: &AccessAction) -> bool {
+        match action {
+            AccessAction::Click => self.focus(),
+            AccessAction::Expand => {
+                self.focus();
+                self.refilter();
+                self.open();
+            }
+            AccessAction::Collapse => self.close(),
+            _ => return self.0.editor.access_action(action),
+        }
+        true
+    }
+
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {
         self.0.editor.layout(text, origin, constraints)
     }
@@ -622,6 +642,33 @@ impl List {
 impl Widget for List {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        let owner = self.owner()?;
+        let (matches, all) = (owner.0.matches.borrow(), owner.0.suggestions.borrow());
+        let (view, item_h, scroll) = (self.view(), self.0.item_height.get(), self.0.scroll.get());
+        let mut node =
+            AccessNode::new(AccessRole::List).name("Suggestions").scroll_y(scroll, self.max_scroll(matches.len()));
+        for (row, (i, _)) in matches.iter().enumerate() {
+            let y = view.y + row as f32 * item_h - scroll;
+            if y + item_h <= view.y || y >= view.y + view.h {
+                continue;
+            }
+            let on = row == self.0.highlighted.get();
+            let item = AccessNode::new(AccessRole::ListItem)
+                .name(&all[*i])
+                .rect(Rect::new(Point::new(view.x, y), Size::new(view.w, item_h)))
+                .position(row, matches.len())
+                .selected(on)
+                .active(on)
+                .clickable();
+            node.push_part(*i as u64, item);
+        }
+        if matches.is_empty() {
+            node.description = owner.0.empty_text.borrow().clone();
+        }
+        Some(node)
     }
 
     /// `origin` and `constraints.max` are the window's content area; the

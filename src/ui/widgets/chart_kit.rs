@@ -6,6 +6,7 @@ use std::rc::Rc;
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::{Canvas, Paint};
+use crate::ui::access::{AccessNode, AccessRole};
 use crate::ui::theme;
 use crate::ui::widget::{Constraints, Sizing};
 
@@ -294,6 +295,30 @@ pub(super) fn point_in_polygon(p: Point, corners: &[Point]) -> bool {
         }
     }
     inside
+}
+
+/// A chart for screen readers: what kind it is, and `lines` that sum it up.
+pub(super) fn access_chart(kind: &str, lines: Vec<String>) -> AccessNode {
+    const MOST: usize = 12;
+    let more = lines.len().saturating_sub(MOST);
+    let mut text = lines.into_iter().take(MOST).collect::<Vec<_>>().join("; ");
+    if more > 0 {
+        text.push_str(&format!("; and {more} more"));
+    }
+    AccessNode::new(AccessRole::Figure).name(kind).description(text)
+}
+
+/// "Sales: 12 values, 3 to 40, last 18".
+pub(super) fn access_values(name: &str, values: &[f32], format: &dyn Fn(f32) -> String) -> String {
+    let known: Vec<f32> = values.iter().copied().filter(|v| v.is_finite()).collect();
+    let Some(&last) = known.last() else { return format!("{name}: no values") };
+    let (lo, hi) = known.iter().fold((last, last), |(lo, hi), &v| (lo.min(v), hi.max(v)));
+    format!("{name}: {} values, {} to {}, last {}", known.len(), format(lo), format(hi), format(last))
+}
+
+/// An entry of a legend that hides and shows its series.
+pub(super) fn access_toggle(name: &str, shown: bool, rect: Rect) -> AccessNode {
+    AccessNode::new(AccessRole::CheckBox).name(name).checked(shown).rect(rect).clickable()
 }
 
 /// A filled circle.

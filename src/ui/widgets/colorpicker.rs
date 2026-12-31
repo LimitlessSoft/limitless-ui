@@ -5,6 +5,7 @@ use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::{Canvas, Paint, Stops};
 use crate::render::text::Text;
+use crate::ui::access::{AccessAction, AccessNode, AccessRole};
 use crate::ui::clipboard;
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
@@ -277,6 +278,18 @@ impl Widget for ColorPicker {
         &self.0.base
     }
 
+    fn access_node(&self) -> Option<AccessNode> {
+        let node = AccessNode::new(AccessRole::ColorField).value(self.text());
+        Some(node.expanded(self.is_open()).clickable().editable())
+    }
+
+    fn access_action(&self, _part: Option<u64>, action: &AccessAction) -> bool {
+        let AccessAction::SetText(text) = action else { return false };
+        let Some(color) = Self::parse_hex(text) else { return false };
+        self.set_color(if self.0.show_alpha.get() { color } else { Color { a: 255, ..color } });
+        true
+    }
+
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {
         let t = theme::current();
         let line = text.line_height(t.font_size);
@@ -481,6 +494,62 @@ impl Popup {
 impl Widget for Popup {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    /// The square is two sliders: how strong and how bright the color is.
+    fn access_node(&self) -> Option<AccessNode> {
+        let picker = self.picker()?;
+        let (hue, sat, val) = picker.hsv();
+        let slider = |name: &str, now: f32, max: f64, rect: Rect| {
+            let now = f64::from(now).round();
+            AccessNode::new(AccessRole::Slider).name(name).range(now, 0.0, max).step(1.0).rect(rect).adjustable()
+        };
+        let (area, hue_bar) = (self.0.area.get(), self.0.hue_bar.get());
+        let mut node = AccessNode::new(AccessRole::Group)
+            .name("Color")
+            .part(0, slider("Saturation", sat * 100.0, 100.0, area))
+            .part(1, slider("Brightness", val * 100.0, 100.0, area))
+            .part(2, slider("Hue", hue, 359.0, hue_bar));
+        if self.0.alpha_bar.get().h > 0.0 {
+            let opacity = f32::from(picker.get().a) / 2.55;
+            node.push_part(3, slider("Opacity", opacity, 100.0, self.0.alpha_bar.get()));
+        }
+        let now = picker.get();
+        for (i, (color, rect)) in picker.0.swatches.borrow().iter().zip(self.0.swatch_rects.borrow().iter()).enumerate()
+        {
+            let swatch = AccessNode::new(AccessRole::Button)
+                .name(ColorPicker::hex(*color, color.a < 255))
+                .rect(*rect)
+                .checked(*color == now)
+                .clickable();
+            node.push_part(16 + i as u64, swatch);
+        }
+        Some(node)
+    }
+
+    fn access_action(&self, part: Option<u64>, action: &AccessAction) -> bool {
+        let (Some(picker), Some(part @ 0..=3)) = (self.picker(), part) else { return false };
+        let (hue, sat, val) = picker.hsv();
+        let now = match part {
+            0 => sat * 100.0,
+            1 => val * 100.0,
+            2 => hue,
+            _ => f32::from(picker.get().a) / 2.55,
+        };
+        let to = match action {
+            AccessAction::Increment => now + 1.0,
+            AccessAction::Decrement => now - 1.0,
+            AccessAction::SetNumber(to) => *to as f32,
+            _ => return false,
+        };
+        picker.0.typed.replace(None);
+        match part {
+            0 => picker.set_hsv(hue, to / 100.0, val),
+            1 => picker.set_hsv(hue, sat, to / 100.0),
+            2 => picker.set_hsv(to.clamp(0.0, 359.0), sat, val),
+            _ => picker.set_alpha((to * 2.55).round().clamp(0.0, 255.0) as u8),
+        }
+        true
     }
 
     /// `origin` and `constraints.max` are the window's content area; the

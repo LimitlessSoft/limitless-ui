@@ -5,6 +5,7 @@ use std::rc::{Rc, Weak};
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::{self, AccessAction, AccessInfo, AccessNode};
 use crate::ui::container::{self, Children, Container};
 use crate::ui::widgets::{Badge, TooltipContent};
 use crate::ui::window::Window;
@@ -237,6 +238,10 @@ pub struct WidgetBase {
     context: RefCell<Option<ContextFn>>,
     /// Badge drawn over the top-right corner (see `Badge::attach`).
     badge: RefCell<Option<Badge>>,
+    /// Its number in the accessibility tree; 0 until it needs one.
+    access_id: Cell<u64>,
+    /// The name and description the app gave it for screen readers.
+    access_info: RefCell<Option<Box<AccessInfo>>>,
 }
 
 impl WidgetBase {
@@ -286,6 +291,22 @@ impl WidgetBase {
     pub(crate) fn set_badge(&self, badge: Option<Badge>) {
         let old = self.badge.replace(badge);
         drop(old);
+    }
+
+    /// The number this widget has in every `AccessTree`.
+    pub(crate) fn access_id(&self) -> u64 {
+        if self.access_id.get() == 0 {
+            self.access_id.set(access::new_widget_id());
+        }
+        self.access_id.get()
+    }
+
+    pub(crate) fn access_info(&self) -> AccessInfo {
+        self.access_info.borrow().as_deref().cloned().unwrap_or_default()
+    }
+
+    fn change_access_info(&self, change: impl FnOnce(&mut AccessInfo)) {
+        change(self.access_info.borrow_mut().get_or_insert_default());
     }
 
     /// False after `set_visible(false)`.
@@ -369,6 +390,55 @@ pub trait Widget: WidgetClone {
     /// Whether Tab can move focus to this widget.
     fn focusable(&self) -> bool {
         false
+    }
+
+    /// What this widget tells screen readers about itself. `None` if it has
+    /// nothing to say, like a container that only lays out: then its children
+    /// stand in its place.
+    fn access_node(&self) -> Option<AccessNode> {
+        None
+    }
+
+    /// Do what a screen reader asks of this widget, or of the part of it that
+    /// `access_node` gave the key `part`, as if a click or key had: handlers
+    /// run. Return true if you did. What you leave gets done where possible:
+    /// a click becomes a mouse click in the middle, focus moves here.
+    fn access_action(&self, _part: Option<u64>, _action: &AccessAction) -> bool {
+        false
+    }
+
+    /// Name this widget for screen readers, where it shows no text that says
+    /// what it is: `Button::from_icon(Icon::Close).accessible_name("Close")`.
+    /// Without one, its tooltip is used.
+    fn accessible_name(self, name: impl Into<String>) -> Self
+    where
+        Self: Sized,
+    {
+        self.set_accessible_name(&name.into());
+        self
+    }
+
+    /// Say more about this widget to screen readers, read out after its name
+    /// and state. Without one, its tooltip is used.
+    fn accessible_description(self, text: impl Into<String>) -> Self
+    where
+        Self: Sized,
+    {
+        self.set_accessible_description(&text.into());
+        self
+    }
+
+    /// Change the `accessible_name`; empty goes back to the widget's own.
+    fn set_accessible_name(&self, name: &str) {
+        let name = (!name.is_empty()).then(|| name.to_string());
+        self.base().change_access_info(|info| info.name = name);
+    }
+
+    /// Change the `accessible_description`; empty goes back to the widget's
+    /// own.
+    fn set_accessible_description(&self, text: &str) {
+        let text = (!text.is_empty()).then(|| text.to_string());
+        self.base().change_access_info(|info| info.description = text);
     }
 
     /// Containers return `Some(self)`.

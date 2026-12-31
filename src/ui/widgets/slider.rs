@@ -5,9 +5,11 @@ use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::{Arc, Canvas};
 use crate::render::text::Text;
+use crate::ui::access::{AccessAction, AccessNode, AccessRole};
 use crate::ui::modifiers;
 use crate::ui::theme;
 use crate::ui::widget::{on_drag_release, Constraints, DragFn, Input, Key, Widget, WidgetBase};
+use crate::ui::widgets::Axis;
 
 /// Default length along the slider's direction.
 const LENGTH: f32 = 200.0;
@@ -667,6 +669,14 @@ impl Widget for Slider {
         &self.0.base
     }
 
+    fn access_node(&self) -> Option<AccessNode> {
+        Some(self.access_thumb(1, self.min(), self.max()))
+    }
+
+    fn access_action(&self, _part: Option<u64>, action: &AccessAction) -> bool {
+        self.access_move(1, action)
+    }
+
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {
         let len = self.0.length.get();
         let vertical = self.0.vertical.get();
@@ -779,6 +789,40 @@ impl Widget for Slider {
 
     fn focusable(&self) -> bool {
         self.is_enabled()
+    }
+}
+
+/// For screen readers.
+impl Slider {
+    /// The node of thumb `i`, between `min` and `max`.
+    fn access_thumb(&self, i: usize, min: f64, max: f64) -> AccessNode {
+        let v = self.thumb_value(i);
+        AccessNode::new(AccessRole::Slider)
+            .value(self.format_value(v))
+            .range(v, min, max)
+            .step(self.key_step())
+            .axis(if self.0.vertical.get() { Axis::Vertical } else { Axis::Horizontal })
+            .disabled(!self.is_enabled())
+            .adjustable()
+    }
+
+    fn access_move(&self, i: usize, action: &AccessAction) -> bool {
+        let v = self.thumb_value(i);
+        let marks = self.0.snap_to_marks.get() && !self.0.marks.borrow().is_empty();
+        let to = match action {
+            AccessAction::Increment if marks => self.next_mark(v, false).unwrap_or(v),
+            AccessAction::Decrement if marks => self.next_mark(v, true).unwrap_or(v),
+            AccessAction::Increment => v + self.key_step(),
+            AccessAction::Decrement => v - self.key_step(),
+            AccessAction::SetNumber(to) => *to,
+            _ => return false,
+        };
+        self.0.active.set(i);
+        if self.set_thumb(i, to) {
+            self.fire(false);
+            self.fire(true);
+        }
+        true
     }
 }
 
@@ -968,6 +1012,28 @@ impl RangeSlider {
 impl Widget for RangeSlider {
     fn base(&self) -> &WidgetBase {
         self.0.base()
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        let (low, high) = self.get();
+        let place = |v: f64| {
+            let c = self.0.thumb_center(v);
+            Rect::new(Point::new(c.x - 8.0, c.y - 8.0), Size::new(16.0, 16.0))
+        };
+        let on = self.0 .0.active.get();
+        let from = self.0.access_thumb(0, self.min(), high).name("From").rect(place(low));
+        let to = self.0.access_thumb(1, low, self.max()).name("To").rect(place(high));
+        let node = AccessNode::new(AccessRole::Group).disabled(!self.is_enabled());
+        Some(node.part(0, from.active(on == 0).focusable()).part(1, to.active(on == 1).focusable()))
+    }
+
+    fn access_action(&self, part: Option<u64>, action: &AccessAction) -> bool {
+        let Some(i) = part.map(|p| p as usize) else { return false };
+        if *action == AccessAction::Focus {
+            self.0 .0.active.set(i);
+            return false;
+        }
+        self.0.access_move(i, action)
     }
 
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {

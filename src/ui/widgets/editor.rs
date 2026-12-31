@@ -17,6 +17,7 @@ use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::clusters::{self, clusters};
 use crate::render::text::Text;
+use crate::ui::access::{AccessAction, AccessNode, AccessRole, AccessText};
 use crate::ui::clipboard;
 use crate::ui::finger;
 use crate::ui::icons::{self, Icon};
@@ -1969,6 +1970,110 @@ fn char_class(c: char) -> u8 {
         1
     } else {
         2
+    }
+}
+
+/// How many rows above and below the caret screen readers get of a long
+/// text, in steps of this many.
+const ACCESS_ROWS: usize = 500;
+
+/// For screen readers.
+impl Editor {
+    /// The node of a text field: the owner adds what else there is.
+    pub(crate) fn access_node(&self, role: AccessRole) -> AccessNode {
+        let mut node = AccessNode::new(role)
+            .placeholder(self.placeholder.borrow().clone())
+            .text(self.access_text())
+            .disabled(!self.is_enabled())
+            .read_only(self.is_read_only())
+            .invalid(self.error.get())
+            .editable();
+        if self.multiline {
+            let (at, max) = (self.scroll.get(), self.max_scroll());
+            node = node.scroll_y(at.y, max.y).scroll_x(at.x, max.x);
+        }
+        node
+    }
+
+    /// The bytes screen readers get, and the rows they are in: everything,
+    /// unless the text is very long.
+    fn access_part(&self) -> (Range<usize>, Range<usize>) {
+        let (rows, len) = (self.lines.borrow(), self.text.borrow().len());
+        if rows.len() <= 3 * ACCESS_ROWS {
+            return (0..len, 0..rows.len());
+        }
+        let block = self.caret_row.get() / ACCESS_ROWS;
+        let from = block.saturating_sub(1) * ACCESS_ROWS;
+        let to = ((block + 2) * ACCESS_ROWS).min(rows.len());
+        let end = rows.get(to).map_or(len, LineLayout::start);
+        (rows[from].start()..end, from..to)
+    }
+
+    fn access_text(&self) -> AccessText {
+        let text = self.text.borrow();
+        let (caret, anchor) = (self.caret.get(), self.anchor.get());
+        // A password never gets out, only how long it is.
+        if self.secret.get() || self.mask.get().is_some() {
+            let dot = self.mask.get().unwrap_or('•');
+            let to = |at: usize| text[..at].chars().count() * dot.len_utf8();
+            let dots = std::iter::repeat_n(dot, text.chars().count()).collect();
+            return AccessText { text: dots, caret: to(caret), anchor: to(anchor), rows: Vec::new() };
+        }
+        let (bytes, shown) = self.access_part();
+        // The text may have changed since the last layout.
+        let Some(part) = text.get(bytes.clone()) else {
+            return AccessText { text: text.clone(), caret, anchor, rows: Vec::new() };
+        };
+        let lines = self.lines.borrow();
+        let (view, h) = (self.inner(), self.line_height.get());
+        let (x, top) = (self.text_x(view), view.y - self.scroll.get().y);
+        let rows = shown.clone().map(|i| {
+            let end = if i + 1 < shown.end { lines[i + 1].start() } else { bytes.end };
+            let width = lines[i].stops.last().map_or(0.0, |s| s.1);
+            let rect = Rect::new(Point::new(x, top + i as f32 * h), Size::new(width, h));
+            (lines[i].start() - bytes.start..end.max(lines[i].start()) - bytes.start, rect)
+        });
+        let within = |at: usize| at.clamp(bytes.start, bytes.end) - bytes.start;
+        AccessText { text: part.to_string(), caret: within(caret), anchor: within(anchor), rows: rows.collect() }
+    }
+
+    /// Edits as if typed, and moves of the caret.
+    pub(crate) fn access_action(&self, action: &AccessAction) -> bool {
+        if !self.is_enabled() {
+            return false;
+        }
+        match action {
+            AccessAction::SetText(text) if !self.is_read_only() => {
+                self.select_all();
+                self.replace_selection(&self.insertable(text));
+            }
+            AccessAction::InsertText(text) if !self.is_read_only() => {
+                self.replace_selection(&self.insertable(text));
+            }
+            AccessAction::Select { anchor, caret } => {
+                let text = self.text.borrow();
+                let to = |at: usize| match self.mask.get().or(self.secret.get().then_some('•')) {
+                    Some(dot) => text.char_indices().nth(at / dot.len_utf8()).map_or(text.len(), |(i, _)| i),
+                    None => self.access_part().0.start + at,
+                };
+                let (anchor, caret) = (to(*anchor), to(*caret));
+                drop(text);
+                self.history.borrow_mut().typing = false;
+                self.set_caret_and_anchor(caret, anchor);
+                self.follow_caret.set(true);
+                self.notify_select();
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    pub(crate) fn prefix_text(&self) -> String {
+        self.prefix.borrow().clone()
+    }
+
+    pub(crate) fn suffix_text(&self) -> String {
+        self.suffix.borrow().clone()
     }
 }
 

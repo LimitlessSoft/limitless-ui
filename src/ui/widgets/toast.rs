@@ -7,6 +7,7 @@ use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::{AccessAction, AccessLive, AccessNode, AccessRole};
 use crate::ui::animation::FrameClock;
 use crate::ui::animation::{ease_out, request_frame};
 use crate::ui::icons::{self, Icon};
@@ -575,6 +576,49 @@ impl Widget for ToastStack {
         &self.0.base
     }
 
+    /// Toasts are read out as they appear.
+    fn access_node(&self) -> Option<AccessNode> {
+        let mut node = AccessNode::new(AccessRole::Group).name("Notifications");
+        for toast in self.0.toasts.borrow().iter().filter(|t| t.0.dismissed_at.get().is_none()) {
+            let kind = toast.0.kind.get();
+            let (role, live) = match kind {
+                ToastKind::Warning | ToastKind::Error => (AccessRole::Alert, AccessLive::Assertive),
+                _ => (AccessRole::Status, AccessLive::Polite),
+            };
+            let text = toast.0.text.borrow().clone();
+            let name = match &*toast.0.title.borrow() {
+                Some(title) => format!("{title}: {text}"),
+                None => text,
+            };
+            let key = access_key(toast);
+            let mut part =
+                AccessNode::new(role).name(name).busy(kind == ToastKind::Loading).rect(toast.0.rect.get()).live(live);
+            part.clickable = toast.0.dismiss_on_click.get();
+            let button = |name: &str, rect| AccessNode::new(AccessRole::Button).name(name).rect(rect).clickable();
+            if let (Some((label, _)), Some(rect)) = (&*toast.0.action.borrow(), toast.0.action_rect.get()) {
+                part.push_part(key + 1, button(label, rect));
+            }
+            if let Some(rect) = toast.0.close_rect.get() {
+                part.push_part(key + 2, button("Dismiss", rect));
+            }
+            node.push_part(key, part);
+        }
+        (!node.children.is_empty()).then_some(node)
+    }
+
+    fn access_action(&self, part: Option<u64>, action: &AccessAction) -> bool {
+        let (Some(key), AccessAction::Click) = (part, action) else { return false };
+        let toast = self.0.toasts.borrow().iter().find(|t| access_key(t) == key & !3).cloned();
+        let Some(toast) = toast else { return false };
+        match (key & 3, toast.0.action_rect.get()) {
+            (1, Some(r)) => self.press(Point::new(r.x + r.w / 2.0, r.y + r.h / 2.0)),
+            _ => {
+                toast.dismiss();
+                true
+            }
+        }
+    }
+
     /// `origin` and `constraints.max` are the window's content area; the
     /// toasts stack up from its bottom-right corner.
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {
@@ -636,6 +680,12 @@ impl Widget for ToastStack {
             paint_toast(toast, canvas, input, now);
         }
     }
+}
+
+/// Tells `toast` from the others for screen readers; the three numbers
+/// after it are free for its buttons.
+fn access_key(toast: &Toast) -> u64 {
+    Rc::as_ptr(&toast.0) as usize as u64 * 4
 }
 
 /// Wrap `toast`'s text for its width and work out its size (its rect's

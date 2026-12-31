@@ -5,6 +5,7 @@ use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::{AccessNode, AccessRole};
 use crate::ui::container::{Children, Container};
 use crate::ui::theme;
 use crate::ui::widget::{Action, Constraints, Input, Widget, WidgetBase};
@@ -143,6 +144,10 @@ impl Container for Popover {
 impl Widget for Popover {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        Some(AccessNode::new(AccessRole::Dialog).name(self.0.title.borrow().clone().unwrap_or_default()))
     }
 
     /// `origin` and `constraints.max` are the window's content area; the

@@ -6,6 +6,7 @@ use crate::base::geometry::{Point, Rect, Size};
 use crate::render::bitmap::Bitmap;
 use crate::render::canvas::{Canvas, ImageStyle};
 use crate::render::text::Text;
+use crate::ui::access::{AccessNode, AccessRole};
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
 use crate::ui::widget::{Action, Align, Constraints, Input, Sizing, Widget, WidgetBase};
@@ -291,6 +292,14 @@ pub(crate) fn fit_rect(fit: ImageFit, image: Size, room: Rect, align: (Align, Al
 impl Widget for Image {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    /// Left out unless it can be clicked or has an `accessible_name`.
+    fn access_node(&self) -> Option<AccessNode> {
+        Some(match self.0.on_click.borrow().is_some() {
+            true => AccessNode::new(AccessRole::Button).clickable(),
+            false => AccessNode::new(AccessRole::Image),
+        })
     }
 
     fn layout(&self, _text: &Text, origin: Point, constraints: Constraints) -> Size {
