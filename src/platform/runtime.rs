@@ -275,7 +275,13 @@ impl Host for OsWindow {
     }
 
     fn decorations(&self, window: &Window) -> Decorations {
-        window.decorations_now()
+        let decorations = window.decorations_now();
+        // Minimizing doesn't work there.
+        #[cfg(target_os = "macos")]
+        if crate::platform::macos::is_full_screen(self) {
+            return decorations.without_minimize();
+        }
+        decorations
     }
 
     fn is_maximized(&self) -> bool {
@@ -290,6 +296,19 @@ impl Host for OsWindow {
         crate::platform::macos::toggle_maximized(self);
         #[cfg(not(target_os = "macos"))]
         self.set_maximized(!OsWindow::is_maximized(self));
+    }
+
+    /// Full screen, as in other Mac apps, or with Option held just as large
+    /// as fits. A window that is that large goes back to its size.
+    #[cfg(target_os = "macos")]
+    fn maximize_clicked(&self) {
+        use crate::platform::macos;
+        let fills = macos::is_maximized(self) && !macos::is_full_screen(self);
+        if fills || crate::ui::modifiers::current().alt {
+            macos::toggle_maximized(self);
+        } else {
+            macos::toggle_full_screen(self);
+        }
     }
 
     fn minimize(&self) {
@@ -686,7 +705,13 @@ impl Runtime {
         let resizable = win.view.window.is_resizable();
         let min_size = os_min_size(&win.view.window, || win.os.current_monitor());
         let mut set_min_size = min_size != win.os_min_size;
-        if win.view.window.take_chrome_changed() || system != win.os_decorations {
+        // winit ignores them in full screen: wait until it is left.
+        let wait = cfg!(target_os = "macos") && win.os.fullscreen().is_some();
+        #[cfg(target_os = "macos")]
+        if wait && !crate::platform::macos::is_full_screen(&win.os) {
+            win.os.request_redraw(); // about to be, or just entering it
+        }
+        if !wait && (win.view.window.take_chrome_changed() || system != win.os_decorations) {
             win.os_decorations = system;
             win.os.set_decorations(system);
             win.os.set_resizable(resizable);
@@ -712,7 +737,7 @@ impl Runtime {
         let scale = Host::scale(&*win.os);
         let logical = win.os.logical_size();
         let maximized = Host::is_maximized(&*win.os);
-        let decorations = win.view.window.decorations_now();
+        let decorations = Host::decorations(&*win.os, &win.view.window);
         win.view.lay_out(&self.text, decorations.content_rect(logical, maximized), insets_now(&win.os), scale);
 
         let (width, height) = (size.width as usize, size.height as usize);
@@ -800,13 +825,13 @@ impl Runtime {
             // An earlier one may have closed it.
             let Some(win) = self.windows.get_mut(&id) else { continue };
             if let accessibility::Request::TitleButton(i) = request {
-                let decorations = win.view.window.decorations_now();
+                let decorations = Host::decorations(&*win.os, &win.view.window);
                 let maximized = Host::is_maximized(&*win.os);
                 let buttons =
                     decorations.access_buttons(win.os.logical_size(), maximized, win.view.window.is_resizable());
                 match buttons.get(i) {
                     Some((ChromeButton::Minimize, _)) => win.os.minimize(),
-                    Some((ChromeButton::Maximize, _)) => win.os.toggle_maximized(),
+                    Some((ChromeButton::Maximize, _)) => win.os.maximize_clicked(),
                     Some((ChromeButton::Close, _)) => self.close(el, id),
                     None => {}
                 }
@@ -1037,6 +1062,15 @@ impl ApplicationHandler for Runtime {
                         OsKey::Character(c) if c.eq_ignore_ascii_case("m") => return Host::minimize(&*win.os),
                         _ => {}
                     }
+                }
+                #[cfg(target_os = "macos")]
+                if win.modifiers == ModifiersState::SUPER | ModifiersState::CONTROL
+                    && matches!(&event.logical_key, OsKey::Character(c) if c.eq_ignore_ascii_case("f"))
+                {
+                    if !event.repeat {
+                        crate::platform::macos::toggle_full_screen(&win.os);
+                    }
+                    return;
                 }
                 if win.modifiers.control_key() || (mac_keys() && win.modifiers.super_key()) {
                     if let OsKey::Character(c) = &event.logical_key {

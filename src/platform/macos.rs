@@ -1,7 +1,9 @@
 //! What macOS has that winit doesn't give us.
 
 use objc2::rc::Retained;
-use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString, NSView, NSWindow, NSWindowStyleMask};
+use objc2_app_kit::{
+    NSPasteboard, NSPasteboardTypeString, NSView, NSWindow, NSWindowCollectionBehavior, NSWindowStyleMask,
+};
 use objc2_foundation::{ns_string, NSDictionary, NSNumber, NSString, NSUserDefaults};
 
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -19,25 +21,55 @@ fn ns_window(os: &winit::window::Window) -> Option<Retained<NSWindow>> {
 /// the focus from its contents and loses mouse clicks.
 pub(crate) fn is_maximized(os: &winit::window::Window) -> bool {
     // One that can't be resized may say it is zoomed whatever its size.
-    ns_window(os).is_some_and(|w| w.styleMask().contains(NSWindowStyleMask::Resizable) && w.isZoomed())
+    is_full_screen(os)
+        || ns_window(os).is_some_and(|w| w.styleMask().contains(NSWindowStyleMask::Resizable) && w.isZoomed())
 }
 
 /// Fill the screen, or go back to the size before. As above, not with winit.
 pub(crate) fn toggle_maximized(os: &winit::window::Window) {
-    if let Some(window) = ns_window(os) {
+    // One in full screen has no other size.
+    if let Some(window) = ns_window(os).filter(|_| !is_full_screen(os)) {
         window.zoom(None);
     }
+}
+
+/// Whether `os` has a space of its own, without the menu bar and the Dock.
+pub(crate) fn is_full_screen(os: &winit::window::Window) -> bool {
+    ns_window(os).is_some_and(|w| w.styleMask().contains(NSWindowStyleMask::FullScreen))
+}
+
+/// Enter or leave full screen. Not with winit: for a window without the
+/// system's title bar it adds one meanwhile, which shows over ours, and the
+/// window comes back with another size. winit does notice that it happened.
+pub(crate) fn toggle_full_screen(os: &winit::window::Window) {
+    let Some(window) = ns_window(os) else { return };
+    if !window.styleMask().contains(NSWindowStyleMask::Resizable) {
+        return;
+    }
+    // macOS only allows it by itself with the system's title bar.
+    // SAFETY: plain calls with valid objects.
+    unsafe {
+        window.setCollectionBehavior(window.collectionBehavior() | NSWindowCollectionBehavior::FullScreenPrimary);
+    }
+    window.toggleFullScreen(None);
+    keep_keyboard(&window);
+}
+
+/// Give the keyboard back to the contents of `window`: changing its style
+/// takes it from them, until the next click.
+fn keep_keyboard(window: &NSWindow) {
+    window.makeFirstResponder(window.contentView().as_deref().map(|v| &**v));
 }
 
 /// Minimize `os`. winit forgets to allow that when the system's title bar is
 /// turned off.
 pub(crate) fn minimize(os: &winit::window::Window) {
-    let Some(window) = ns_window(os) else { return };
+    // macOS doesn't minimize from full screen.
+    let Some(window) = ns_window(os).filter(|_| !is_full_screen(os)) else { return };
     let mask = window.styleMask();
     if !mask.contains(NSWindowStyleMask::Miniaturizable) {
         window.setStyleMask(mask | NSWindowStyleMask::Miniaturizable);
-        // Changing it takes the keyboard from the contents.
-        window.makeFirstResponder(window.contentView().as_deref().map(|v| &**v));
+        keep_keyboard(&window);
     }
     window.miniaturize(None);
 }

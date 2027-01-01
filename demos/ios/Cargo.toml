@@ -1,6 +1,6 @@
 [package]
 name = "limitless-ui-demo-ios"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2021"
 description = "The general demo as an iOS app. Build and run it with tools/ios.sh."
 license-file = "../../LICENSE.md"
