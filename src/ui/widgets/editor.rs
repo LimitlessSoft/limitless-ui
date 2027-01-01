@@ -16,7 +16,10 @@ use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::clusters::{self, clusters};
-use crate::render::text::Text;
+use crate::render::line::{Beside, Spot, Stops};
+use crate::render::text::{self, Text};
+use crate::ui::access::{AccessAction, AccessNode, AccessRole, AccessText};
+use crate::ui::caret::Blink;
 use crate::ui::clipboard;
 use crate::ui::finger;
 use crate::ui::icons::{self, Icon};
@@ -57,9 +60,9 @@ const DISABLED_OPACITY: f32 = 0.5;
 /// Caret positions of one line, measured in `layout`.
 /// One row on screen: a whole line, or with word wrap a piece of one.
 struct LineLayout {
-    /// (byte index into the whole text, x from the row start) for every
-    /// position the caret can be in, including after the last character.
-    stops: Vec<(usize, f32)>,
+    /// Every position the caret can be in, including after the last
+    /// character: byte index into the whole text, and x in the text.
+    stops: Stops,
     /// Which line of the text (from 0) this row shows.
     line: usize,
     /// The first row of its line (only that one gets a line number).
@@ -70,19 +73,16 @@ struct LineLayout {
 
 impl LineLayout {
     fn start(&self) -> usize {
-        self.stops.first().map_or(0, |s| s.0)
+        self.stops.start()
     }
 
     fn end(&self) -> usize {
-        self.stops.last().map_or(0, |s| s.0)
+        self.stops.end()
     }
 
-    /// x of byte `at` (clamped into the line).
-    fn x_of(&self, at: usize) -> f32 {
-        match self.stops.binary_search_by_key(&at, |s| s.0) {
-            Ok(i) => self.stops[i].1,
-            Err(i) => self.stops.get(i.min(self.stops.len().saturating_sub(1))).map_or(0.0, |s| s.1),
-        }
+    /// x of the row's left end.
+    fn left(&self) -> f32 {
+        self.stops.left(self.start()..self.end())
     }
 }
 
@@ -127,6 +127,9 @@ pub(crate) struct Editor {
     text: RefCell<String>,
     /// Byte index into `text`, always on a character boundary.
     caret: Cell<usize>,
+    /// Which character the caret stands beside, where text of both
+    /// directions meets.
+    side: Cell<Beside>,
     /// The other end of the selection; equal to `caret` when none.
     anchor: Cell<usize>,
     width: Cell<f32>,
@@ -188,6 +191,8 @@ pub(crate) struct Editor {
 
     // Filled in by `layout`:
     lines: RefCell<Vec<LineLayout>>,
+    /// The text changed after that.
+    stale: Cell<bool>,
     line_height: Cell<f32>,
     /// Width of the line number column (0 without line numbers).
     gutter: Cell<f32>,
@@ -203,6 +208,7 @@ pub(crate) struct Editor {
     /// Bring the caret into view on the next layout (it moved, or the text
     /// changed). Off after that, so the wheel can scroll away from it.
     follow_caret: Cell<bool>,
+    blink: Blink,
     /// The text's full size, from the last layout.
     content: Cell<Size>,
     /// Colored ranges of the text, from `syntax`.
@@ -223,6 +229,7 @@ impl Editor {
             multiline,
             text: RefCell::new(String::new()),
             caret: Cell::new(0),
+            side: Cell::default(),
             anchor: Cell::new(0),
             width: Cell::new(220.0),
             inset_right: Cell::new(0.0),
@@ -258,6 +265,7 @@ impl Editor {
             history: RefCell::new(History::default()),
             last_click: Cell::new(None),
             lines: RefCell::new(Vec::new()),
+            stale: Cell::new(true),
             line_height: Cell::new(0.0),
             gutter: Cell::new(0.0),
             affix_w: Cell::new((0.0, 0.0)),
@@ -265,6 +273,7 @@ impl Editor {
             caret_at: Cell::new(Point::ZERO),
             scroll: Cell::new(Point::ZERO),
             follow_caret: Cell::new(true),
+            blink: Blink::default(),
             content: Cell::new(Size::default()),
             spans: RefCell::new(Vec::new()),
         }
@@ -451,6 +460,7 @@ impl Editor {
         self.follow_caret.set(true);
         *self.history.borrow_mut() = History::default();
         let old = self.text.replace(text);
+        self.stale.set(true);
         self.discard(old);
     }
 
@@ -655,6 +665,7 @@ impl Editor {
             snapshot
         };
         *self.text.borrow_mut() = snapshot.text;
+        self.stale.set(true);
         self.set_caret_and_anchor(snapshot.caret, snapshot.anchor);
         self.follow_caret.set(true);
         self.changed();
@@ -691,34 +702,29 @@ impl Editor {
             Key::Delete if line => self.delete_rest_of_line(false),
             Key::Backspace => self.backspace(word),
             Key::Delete => self.delete_forward(word),
-            Key::Left if line => self.move_to(self.smart_home(), shift),
-            Key::Right if line => self.move_to(self.line_end(), shift),
+            Key::Left | Key::Right if line => {
+                let end = (*key == Key::Right) != self.reads_rtl();
+                self.move_to(if end { self.line_end() } else { self.smart_home() }, shift)
+            }
             Key::Up if line => self.move_to(0, shift),
             Key::Down if line => {
                 let end = self.text.borrow().len();
                 self.move_to(end, shift)
             }
-            Key::Left => {
+            Key::Left | Key::Right => {
+                let right = *key == Key::Right;
                 let r = self.selection();
-                let to = if !shift && !r.is_empty() {
-                    r.start
+                let (to, side) = if !shift && !r.is_empty() {
+                    self.selection_edge(r, right)
                 } else if word {
-                    self.prev_word()
+                    let forward = right != self.reads_rtl();
+                    (if forward { self.next_word() } else { self.prev_word() }, Beside::default())
                 } else {
-                    self.prev_stop()
+                    self.step(right)
                 };
-                self.move_to(to, shift)
-            }
-            Key::Right => {
-                let r = self.selection();
-                let to = if !shift && !r.is_empty() {
-                    r.end
-                } else if word {
-                    self.next_word()
-                } else {
-                    self.next_stop()
-                };
-                self.move_to(to, shift)
+                self.move_to(to, shift);
+                self.side.set(side);
+                false
             }
             Key::Home if m.command() => self.move_to(0, shift),
             Key::End if m.command() => {
@@ -735,10 +741,14 @@ impl Editor {
                     self.move_lines(down)
                 }
             }
-            Key::Up => self.move_to(self.vertical(-1), shift),
-            Key::Down => self.move_to(self.vertical(1), shift),
-            Key::PageUp => self.move_to(self.vertical(-(self.page_rows() as isize)), shift),
-            Key::PageDown => self.move_to(self.vertical(self.page_rows() as isize), shift),
+            Key::Up | Key::Down | Key::PageUp | Key::PageDown => {
+                let rows = if matches!(key, Key::PageUp | Key::PageDown) { self.page_rows() as isize } else { 1 };
+                let up = matches!(key, Key::Up | Key::PageUp);
+                let (to, side) = self.vertical(if up { -rows } else { rows });
+                self.move_to(to, shift);
+                self.side.set(side);
+                false
+            }
             Key::SelectAll => {
                 self.select_all();
                 false
@@ -1195,6 +1205,7 @@ impl Editor {
             h.typing = kind == EditKind::Typing;
             self.text.borrow_mut().replace_range(from..to, s);
         }
+        self.stale.set(true);
         let at = from + s.len();
         self.set_caret_and_anchor(at, at);
         true
@@ -1208,6 +1219,7 @@ impl Editor {
     /// else it collapses there. Never changes the text, so returns `false`.
     fn move_to(&self, at: usize, extend: bool) -> bool {
         self.caret.set(at);
+        self.side.set(Beside::default());
         if !extend {
             self.anchor.set(at);
         }
@@ -1217,6 +1229,7 @@ impl Editor {
     fn set_caret_and_anchor(&self, caret: usize, anchor: usize) {
         let len = self.text.borrow().len();
         self.caret.set(self.boundary(caret.min(len)));
+        self.side.set(Beside::default());
         self.anchor.set(self.boundary(anchor.min(len)));
     }
 
@@ -1261,6 +1274,77 @@ impl Editor {
         let text = self.text.borrow();
         let at = self.caret.get();
         at + clusters::first(&text[at..]).len()
+    }
+
+    /// The row the caret is on, if the last layout still holds and that row
+    /// has right-to-left text (or is right to left itself).
+    fn rtl_row(&self) -> Option<usize> {
+        if self.stale.get() {
+            return None;
+        }
+        let row = self.row_of(&self.lines.borrow(), self.caret.get());
+        self.lines.borrow().get(row).is_some_and(|l| !l.stops.is_ltr()).then_some(row)
+    }
+
+    /// The last row holding byte `at`: at a wrap, the start of the next row
+    /// rather than the end of the one before.
+    fn row_of(&self, lines: &[LineLayout], at: usize) -> usize {
+        lines.iter().rposition(|l| l.start() <= at && at <= l.end()).unwrap_or(0)
+    }
+
+    /// Whether the caret's line reads from right to left.
+    fn reads_rtl(&self) -> bool {
+        if self.mask.get().is_some() {
+            return false;
+        }
+        let (from, to) = (self.line_start(), self.line_end());
+        self.is_rtl(&self.text.borrow()[from..to])
+    }
+
+    /// Whether `line` does. Code never does, also with comments that would.
+    fn is_rtl(&self, line: &str) -> bool {
+        self.syntax.borrow().is_none() && text::is_rtl(line)
+    }
+
+    /// Where Left (or `right`) takes the caret: past the character on that
+    /// side of it, on screen.
+    fn step(&self, right: bool) -> (usize, Beside) {
+        let Some(row) = self.rtl_row() else {
+            // Only the text to go by. Same unless both directions are in it.
+            let forward = right != self.reads_rtl();
+            return (if forward { self.next_stop() } else { self.prev_stop() }, Beside::default());
+        };
+        let (at, lines) = (self.caret.get(), self.lines.borrow());
+        let line = &lines[row];
+        if let Some(to) = line.stops.step(at, self.side.get(), right) {
+            return to;
+        }
+        // Past that end of the row: on in the one after or before it.
+        let text = self.text.borrow();
+        let to = if right != line.stops.rtl {
+            match line.end() {
+                end if line.wrapped => end,
+                end => end + clusters::first(&text[end..]).len(),
+            }
+        } else {
+            line.start() - clusters::last(&text[..line.start()]).len()
+        };
+        (to, Beside::default())
+    }
+
+    /// The end of the selection `r` that is on the left (or `right`).
+    fn selection_edge(&self, r: Range<usize>, right: bool) -> (usize, Beside) {
+        if let Some(row) = self.rtl_row() {
+            let lines = self.lines.borrow();
+            let line = &lines[row];
+            if line.start() <= r.start && r.end <= line.end() {
+                // The ends as seen from inside the selection.
+                let start = (line.stops.x_of(r.start, Beside::Next), (r.start, Beside::Next));
+                let end = (line.stops.x_of(r.end, Beside::Previous), (r.end, Beside::Previous));
+                return if (start.0 > end.0) == right { start.1 } else { end.1 };
+            }
+        }
+        (if right != self.reads_rtl() { r.end } else { r.start }, Beside::default())
     }
 
     /// Start of the word before the caret (skipping spaces first).
@@ -1370,10 +1454,11 @@ impl Editor {
     /// Caret position `lines` lines up (negative) or down, keeping the
     /// column. Past the first line it goes to the start, past the last to
     /// the end.
-    fn vertical(&self, lines: isize) -> usize {
-        if let Some(at) = self.vertical_wrapped(lines) {
-            return at;
-        }
+    fn vertical(&self, lines: isize) -> (usize, Beside) {
+        self.vertical_seen(lines).unwrap_or_else(|| (self.vertical_by_column(lines), Beside::default()))
+    }
+
+    fn vertical_by_column(&self, lines: isize) -> usize {
         let text = self.text.borrow();
         let at = self.caret.get();
         let starts = line_starts(&text);
@@ -1392,30 +1477,29 @@ impl Editor {
         position
     }
 
-    /// With word wrap: the caret `rows` rows on screen up or down, nearest
-    /// to its x. `None` without wrap (or before a fresh layout).
-    fn vertical_wrapped(&self, rows: isize) -> Option<usize> {
-        if !(self.wrap.get() && self.multiline) {
+    /// With word wrap, or right-to-left text around: the caret `rows` rows on
+    /// screen up or down, nearest to its x. `None` without (or before a
+    /// fresh layout).
+    fn vertical_seen(&self, rows: isize) -> Option<(usize, Beside)> {
+        if !self.multiline || self.stale.get() {
             return None;
         }
         let lines = self.lines.borrow();
-        let len = self.text.borrow().len();
-        if lines.last().map(|l| l.end()) != Some(len) {
-            return None; // laid out for another text
-        }
-        let at = self.caret.get();
-        let row = lines.iter().rposition(|l| l.start() <= at && at <= l.end())?;
-        let x = lines[row].x_of(at);
+        let row = self.row_of(&lines, self.caret.get());
         let target = row as isize + rows;
-        if target < 0 {
-            return Some(0);
+        let to = usize::try_from(target).ok().and_then(|to| lines.get(to));
+        if !self.wrap.get() && [lines.get(row), to].into_iter().flatten().all(|l| l.stops.is_ltr()) {
+            return None;
         }
-        let Some(line) = lines.get(target as usize) else {
-            return Some(len);
+        if target < 0 {
+            return Some((0, Beside::default()));
+        }
+        let Some(line) = to else {
+            return Some((self.text.borrow().len(), Beside::default()));
         };
+        let x = lines.get(row)?.stops.x_of(self.caret.get(), self.side.get());
         // A wrapped row's last stop is the next row's first: leave it to that row.
-        let stops = if line.wrapped { &line.stops[..line.stops.len() - 1] } else { &line.stops[..] };
-        stops.iter().min_by(|a, b| (a.1 - x).abs().total_cmp(&(b.1 - x).abs())).map(|s| s.0)
+        line.stops.at(x, !line.wrapped)
     }
 
     /// Lines in one PageUp/PageDown.
@@ -1480,11 +1564,12 @@ impl Editor {
     }
 
     /// Where the first line's text ends, in window coordinates (top of
-    /// the line), e.g. to draw a completion after it.
+    /// the line), e.g. to draw a completion after it. On its left, if it
+    /// reads from right to left.
     pub(crate) fn text_end(&self) -> Point {
         let view = self.inner();
-        let width = self.lines.borrow().first().and_then(|l| l.stops.last()).map_or(0.0, |s| s.1);
-        Point::new(self.text_x(view) + width, view.y - self.scroll.get().y)
+        let end = self.lines.borrow().first().map_or(0.0, |l| if l.stops.rtl { l.left() } else { l.stops.width });
+        Point::new(self.text_x(view) + end, view.y - self.scroll.get().y)
     }
 
     /// The area the text is drawn in, in window coordinates.
@@ -1492,10 +1577,18 @@ impl Editor {
         self.inner()
     }
 
+    /// Whether the first line reads from right to left.
+    pub(crate) fn starts_rtl(&self) -> bool {
+        self.lines.borrow().first().is_some_and(|l| l.stops.rtl)
+    }
+
     /// x of the text's left end: the view, scrolled, and moved over for
-    /// a short single line that is centered or right-aligned.
+    /// a short single line that is centered or right-aligned. One that reads
+    /// from right to left starts on the right. (Those of a multi-line editor
+    /// are moved in `layout`.)
     fn text_x(&self, view: Rect) -> f32 {
-        let shift = if self.multiline { 0.0 } else { self.align.get().offset(view.w, self.content.get().w) };
+        let align = self.align.get().for_text(self.starts_rtl());
+        let shift = if self.multiline { 0.0 } else { align.offset(view.w, self.content.get().w) };
         view.x - self.scroll.get().x + shift
     }
 
@@ -1529,37 +1622,59 @@ impl Editor {
         let mut start = 0;
         let mut widest = 0.0f32;
         for (line_no, line) in content.split('\n').enumerate() {
-            let mut x = 0.0;
-            let mut stops = Vec::with_capacity(line.len() + 1);
-            for (i, cluster) in clusters(line) {
-                stops.push((start + i, x));
-                x += match (mask_w, cluster) {
-                    (Some(w), _) => w * cluster.chars().count() as f32,
-                    (None, "\t") if tab_w > 0.0 => tab_w - x % tab_w,
-                    _ => text.measure(cluster, font_size).w,
-                };
-            }
-            stops.push((start + line.len(), x));
-            let rows = match wrap_width {
-                Some(w) => wrap_stops(stops, line, start, w),
-                None => vec![stops],
+            let rows = if mask_w.is_none() && !clusters::is_plain(line) {
+                let rtl = self.is_rtl(line);
+                let whole = stops_of(text, line, start, font_size, tab_w, rtl);
+                match wrap_width.filter(|w| whole.width > *w) {
+                    Some(w) => wrap_stops(whole.flow(), line, start, w)
+                        .iter()
+                        .map(|row| {
+                            let (from, to) = (row[0].0, row[row.len() - 1].0);
+                            stops_of(text, &line[from - start..to - start], from, font_size, tab_w, rtl)
+                        })
+                        .collect(),
+                    None => vec![whole],
+                }
+            } else {
+                let mut x = 0.0;
+                let mut stops = Vec::with_capacity(line.len() + 1);
+                for (i, cluster) in clusters(line) {
+                    stops.push((start + i, x));
+                    x += match (mask_w, cluster) {
+                        (Some(w), _) => w * cluster.chars().count() as f32,
+                        (None, "\t") if tab_w > 0.0 => tab_w - x % tab_w,
+                        _ => text.measure_plain(cluster, font_size),
+                    };
+                }
+                stops.push((start + line.len(), x));
+                match wrap_width {
+                    Some(w) => wrap_stops(stops, line, start, w).into_iter().map(Stops::plain).collect(),
+                    None => vec![Stops::plain(stops)],
+                }
             };
             let count = rows.len();
             for (k, stops) in rows.into_iter().enumerate() {
-                widest = widest.max(stops.last().map_or(0.0, |s| s.1));
+                widest = widest.max(stops.width);
                 lines.push(LineLayout { stops, line: line_no, first: k == 0, wrapped: k + 1 < count });
             }
             start += line.len() + 1;
         }
-        // The last row holding the caret: at a wrap, the start of the next
-        // row rather than the end of the one before.
+        if self.multiline {
+            // Lines that read from right to left start on the right.
+            let right = widest.max(self.inner().w - CARET_WIDTH);
+            for line in lines.iter_mut().filter(|l| l.stops.rtl) {
+                line.stops.shift(right - line.stops.width);
+                widest = right;
+            }
+        }
         let caret = self.caret.get();
-        let caret_row = lines.iter().rposition(|l| l.start() <= caret && caret <= l.end()).unwrap_or(0);
-        let caret_x = lines.get(caret_row).map_or(0.0, |l| l.x_of(caret));
+        let caret_row = self.row_of(&lines, caret);
+        let caret_x = lines.get(caret_row).map_or(0.0, |l| l.stops.x_of(caret, self.side.get()));
         self.caret_row.set(caret_row);
         self.caret_at.set(Point::new(caret_x, caret_row as f32 * line_height));
         let rows = lines.len();
         *self.lines.borrow_mut() = lines;
+        self.stale.set(false);
         *self.spans.borrow_mut() = match &*self.syntax.borrow() {
             Some(syntax) => syntax.highlight(&content),
             None => Vec::new(),
@@ -1665,7 +1780,9 @@ impl Editor {
         canvas.with_clip(view, |canvas| {
             if content.is_empty() && !focused {
                 let placeholder = self.placeholder.borrow();
-                canvas.draw_text(&placeholder, view.origin(), t.font_size, t.text_dim);
+                let rtl = self.align.get() == Align::Start && self.is_rtl(&placeholder);
+                let room = if rtl { view.w - canvas.text().measure(&placeholder, t.font_size).w } else { 0.0 };
+                canvas.draw_text(&placeholder, Point::new(view.x + room, view.y), t.font_size, t.text_dim);
             }
             if !selection.is_empty() {
                 let alpha = if focused { SELECTION_ALPHA } else { SELECTION_ALPHA_UNFOCUSED };
@@ -1677,12 +1794,21 @@ impl Editor {
                     if selection.end < start || selection.start > end || !visible(row) {
                         continue;
                     }
-                    let from = layout.x_of(selection.start.max(start));
-                    let mut to = layout.x_of(selection.end.min(end));
+                    let mut bands = layout.stops.bands(selection.start.max(start)..selection.end.min(end));
                     if selection.end > end && !layout.wrapped {
-                        to += newline_w;
+                        let left = layout.left();
+                        let (line_break, joined) = if layout.stops.rtl {
+                            ((left - newline_w, left), bands.first_mut().filter(|b| b.0 <= left))
+                        } else {
+                            let right = left + layout.stops.width;
+                            ((right, right + newline_w), bands.last_mut().filter(|b| b.1 >= right))
+                        };
+                        match joined {
+                            Some(band) => *band = (band.0.min(line_break.0), band.1.max(line_break.1)),
+                            None => bands.push(line_break),
+                        }
                     }
-                    if to > from {
+                    for (from, to) in bands {
                         let r = Rect::new(Point::new(x0 + from, row_y(row)), Size::new(to - from, line_height));
                         canvas.fill_rect(r, color);
                     }
@@ -1701,7 +1827,9 @@ impl Editor {
                 }
                 self.paint_line(canvas, layout, line, at);
             }
-            if focused && !self.read_only.get() {
+            if !focused || self.read_only.get() {
+                self.blink.stop();
+            } else if self.blink.shows(self.caret.get(), content.len()) {
                 let c = self.caret_at.get();
                 let caret =
                     Rect::new(Point::new(x0 + c.x, view.y + c.y - scroll.y), Size::new(CARET_WIDTH, line_height));
@@ -1757,6 +1885,24 @@ impl Editor {
                 self.draw_run(canvas, layout, &line[from - start..to - start], from, at, color);
             }
         };
+        if self.mask.get().is_none() && (layout.stops.rtl || !clusters::is_plain(line)) {
+            // Letters may join and change places across the spans: draw the
+            // line whole, and color what comes out.
+            let first = spans.partition_point(|(r, _)| r.end <= start);
+            let own = spans[first..].iter().take_while(|(r, _)| r.start < end);
+            let own: Vec<_> = own.map(|(r, kind)| (r.clone(), theme.syntax.color(*kind))).collect();
+            let mut from = start;
+            for part in line.split('\t') {
+                let to = from + part.len();
+                let within = own.iter().filter(|(r, _)| r.start < to && r.end > from);
+                let colors: Vec<_> =
+                    within.map(|(r, c)| (r.start.max(from) - from..r.end.min(to) - from, *c)).collect();
+                let pos = Point::new(at.x + layout.stops.left(from..to), at.y);
+                canvas.draw_line(part, Some(layout.stops.rtl), pos, theme.font_size, theme.text, &colors);
+                from = to + 1;
+            }
+            return;
+        }
         if spans.is_empty() || self.mask.get().is_some() {
             draw(canvas, start, end, theme.text);
             return;
@@ -1782,13 +1928,13 @@ impl Editor {
         let size = theme::current().font_size;
         if let Some(mask) = self.mask.get() {
             let hidden: String = std::iter::repeat_n(mask, s.chars().count()).collect();
-            canvas.draw_text(&hidden, Point::new(at.x + layout.x_of(from), at.y), size, color);
+            canvas.draw_text(&hidden, Point::new(at.x + layout.stops.x_of(from, Beside::Next), at.y), size, color);
             return;
         }
         let mut offset = 0;
         for part in s.split('\t') {
             if !part.is_empty() {
-                let x = at.x + layout.x_of(from + offset);
+                let x = at.x + layout.stops.x_of(from + offset, Beside::Next);
                 canvas.draw_text(part, Point::new(x, at.y), size, color);
             }
             offset += part.len() + 1;
@@ -1800,9 +1946,8 @@ impl Editor {
         let t = theme::current();
         let h = self.line_height.get();
         let start = layout.start();
-        for pair in layout.stops.windows(2) {
-            let (i, x) = pair[0];
-            let w = pair[1].1 - x;
+        for (i, x, right) in layout.stops.cells() {
+            let w = right - x;
             match line[i - start..].chars().next() {
                 Some(' ') => {
                     let dot =
@@ -1843,7 +1988,7 @@ impl Editor {
     }
 
     /// The caret stop nearest to `p` (window coordinates).
-    fn stop_at(&self, p: Point) -> Option<usize> {
+    fn stop_at(&self, p: Point) -> Option<(usize, Beside)> {
         let view = self.inner();
         let scroll = self.scroll.get();
         let lines = self.lines.borrow();
@@ -1852,8 +1997,7 @@ impl Editor {
         let line = lines.get(row.min(lines.len().saturating_sub(1)))?;
         let x = p.x - self.text_x(view);
         // A wrapped row's last stop belongs to the next row.
-        let stops = if line.wrapped { &line.stops[..line.stops.len() - 1] } else { &line.stops[..] };
-        stops.iter().min_by(|a, b| (a.1 - x).abs().total_cmp(&(b.1 - x).abs())).map(|&(i, _)| i)
+        line.stops.at(x, !line.wrapped)
     }
 
     /// Put the caret at the stop nearest to `p` (window coordinates),
@@ -1864,9 +2008,10 @@ impl Editor {
         }
         self.follow_caret.set(true);
         self.history.borrow_mut().typing = false;
-        if let Some(i) = self.stop_at(p) {
+        if let Some((i, side)) = self.stop_at(p) {
             let before = (self.caret.get(), self.anchor.get());
             self.set_caret_and_anchor(i, i);
+            self.side.set(side);
             if before != (i, i) {
                 self.notify_select();
             }
@@ -1877,7 +2022,8 @@ impl Editor {
     /// to there (a mouse drag, or Shift+click).
     pub(crate) fn extend_to(&self, p: Point) {
         self.follow_caret.set(true);
-        if let Some(i) = self.stop_at(p) {
+        if let Some((i, side)) = self.stop_at(p) {
+            self.side.set(side);
             if i != self.caret.get() {
                 self.caret.set(i);
                 self.notify_select();
@@ -1923,6 +2069,35 @@ impl Editor {
         self.set_selection(range);
         self.notify_select();
     }
+}
+
+/// Where the caret can be in `row`, which starts at byte `start` of the text
+/// and has marks, emoji or other scripts in it.
+fn stops_of(text: &Text, row: &str, start: usize, size: f32, tab_w: f32, rtl: bool) -> Stops {
+    // Each part between tabs, placed from the side reading starts on. For
+    // now that is on the left; `from_right` turns it around.
+    let from_right = |x: f32, w: f32, total: f32| if rtl { total - x - w } else { x };
+    let mut spots = Vec::with_capacity(row.len());
+    let (mut x, mut at) = (0.0, start);
+    for (k, part) in row.split('\t').enumerate() {
+        if k > 0 {
+            let w = if tab_w > 0.0 { tab_w - x % tab_w } else { 0.0 };
+            spots.push(Spot { at, x, w, rtl });
+            x += w;
+            at += 1;
+        }
+        if !part.is_empty() {
+            let line = text.line(part, Some(rtl));
+            spots.extend(line.spots.iter().map(|s| {
+                let within = from_right(s.x, s.w, line.width);
+                Spot { at: at + s.at, x: x + within * size, w: s.w * size, rtl: s.rtl }
+            }));
+            x += line.width * size;
+            at += part.len();
+        }
+    }
+    spots.iter_mut().for_each(|s| s.x = from_right(s.x, s.w, x));
+    Stops::new(spots, at, x, rtl)
 }
 
 /// Split one line's caret stops into rows at most `width` wide, breaking
@@ -1972,6 +2147,112 @@ fn char_class(c: char) -> u8 {
     }
 }
 
+/// How many rows above and below the caret screen readers get of a long
+/// text, in steps of this many.
+const ACCESS_ROWS: usize = 500;
+
+/// For screen readers.
+impl Editor {
+    /// The node of a text field: the owner adds what else there is.
+    pub(crate) fn access_node(&self, role: AccessRole) -> AccessNode {
+        let mut node = AccessNode::new(role)
+            .placeholder(self.placeholder.borrow().clone())
+            .text(self.access_text())
+            .disabled(!self.is_enabled())
+            .read_only(self.is_read_only())
+            .invalid(self.error.get())
+            .editable();
+        if self.multiline {
+            let (at, max) = (self.scroll.get(), self.max_scroll());
+            node = node.scroll_y(at.y, max.y).scroll_x(at.x, max.x);
+        }
+        node
+    }
+
+    /// The bytes screen readers get, and the rows they are in: everything,
+    /// unless the text is very long.
+    fn access_part(&self) -> (Range<usize>, Range<usize>) {
+        let (rows, len) = (self.lines.borrow(), self.text.borrow().len());
+        if rows.len() <= 3 * ACCESS_ROWS {
+            return (0..len, 0..rows.len());
+        }
+        let block = self.caret_row.get() / ACCESS_ROWS;
+        let from = block.saturating_sub(1) * ACCESS_ROWS;
+        let to = ((block + 2) * ACCESS_ROWS).min(rows.len());
+        let end = rows.get(to).map_or(len, LineLayout::start);
+        (rows[from].start()..end, from..to)
+    }
+
+    fn access_text(&self) -> AccessText {
+        let text = self.text.borrow();
+        let (caret, anchor) = (self.caret.get(), self.anchor.get());
+        // A password never gets out, only how long it is.
+        if self.secret.get() || self.mask.get().is_some() {
+            let dot = self.mask.get().unwrap_or('•');
+            let to = |at: usize| text[..at].chars().count() * dot.len_utf8();
+            let dots = std::iter::repeat_n(dot, text.chars().count()).collect();
+            return AccessText { text: dots, caret: to(caret), anchor: to(anchor), rows: Vec::new() };
+        }
+        let (bytes, shown) = self.access_part();
+        // The text may have changed since the last layout.
+        let Some(part) = text.get(bytes.clone()) else {
+            return AccessText { text: text.clone(), caret, anchor, rows: Vec::new() };
+        };
+        let lines = self.lines.borrow();
+        let (view, h) = (self.inner(), self.line_height.get());
+        let (x, top) = (self.text_x(view), view.y - self.scroll.get().y);
+        let rows = shown.clone().map(|i| {
+            let end = if i + 1 < shown.end { lines[i + 1].start() } else { bytes.end };
+            // Lines read from right to left stand at the right.
+            let stops = &lines[i].stops;
+            let left = stops.left(stops.start()..stops.end());
+            let rect = Rect::new(Point::new(x + left, top + i as f32 * h), Size::new(stops.width, h));
+            (lines[i].start() - bytes.start..end.max(lines[i].start()) - bytes.start, rect)
+        });
+        let within = |at: usize| at.clamp(bytes.start, bytes.end) - bytes.start;
+        AccessText { text: part.to_string(), caret: within(caret), anchor: within(anchor), rows: rows.collect() }
+    }
+
+    /// Edits as if typed, and moves of the caret.
+    pub(crate) fn access_action(&self, action: &AccessAction) -> bool {
+        if !self.is_enabled() {
+            return false;
+        }
+        match action {
+            AccessAction::SetText(text) if !self.is_read_only() => {
+                self.select_all();
+                self.replace_selection(&self.insertable(text));
+            }
+            AccessAction::InsertText(text) if !self.is_read_only() => {
+                self.replace_selection(&self.insertable(text));
+            }
+            AccessAction::Select { anchor, caret } => {
+                let text = self.text.borrow();
+                let to = |at: usize| match self.mask.get().or(self.secret.get().then_some('•')) {
+                    Some(dot) => text.char_indices().nth(at / dot.len_utf8()).map_or(text.len(), |(i, _)| i),
+                    None => self.access_part().0.start + at,
+                };
+                let (anchor, caret) = (to(*anchor), to(*caret));
+                drop(text);
+                self.history.borrow_mut().typing = false;
+                self.set_caret_and_anchor(caret, anchor);
+                self.follow_caret.set(true);
+                self.notify_select();
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    pub(crate) fn prefix_text(&self) -> String {
+        self.prefix.borrow().clone()
+    }
+
+    pub(crate) fn suffix_text(&self) -> String {
+        self.suffix.borrow().clone()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
@@ -2013,7 +2294,7 @@ mod tests {
         assert_eq!(editor.scroll.get().y, 0.0);
     }
 
-    use super::Editor;
+    use super::{Beside, Editor};
     use crate::ui::modifiers::{self, Modifiers};
 
     #[test]
@@ -2349,7 +2630,7 @@ mod tests {
         let e = editor("alpha beta\ngamma");
         e.layout(&font, Point::ZERO, Constraints::loose(Size::new(400.0, 300.0)));
         // A point inside "beta": find its x from the layout.
-        let x = e.inner().x + e.lines.borrow()[0].x_of(7);
+        let x = e.inner().x + e.lines.borrow()[0].stops.x_of(7, Beside::Next);
         let at = Point::new(x, e.inner().y + 2.0);
         e.click(at);
         assert!(e.selection().is_empty());
@@ -2430,7 +2711,7 @@ mod tests {
         let e = editor("a👍🏽🇷🇸b");
         e.layout(&text, Point::ZERO, Constraints::tight(Size::new(300.0, 100.0)));
         let ends = ["", "a", "a👍🏽", "a👍🏽🇷🇸", "a👍🏽🇷🇸b"].map(str::len);
-        let stops: Vec<usize> = e.lines.borrow()[0].stops.iter().map(|s| s.0).collect();
+        let stops: Vec<usize> = e.lines.borrow()[0].stops.list.iter().map(|s| s.0).collect();
         assert_eq!(stops, ends);
         for end in &ends[1..] {
             e.key(&Key::Right);
@@ -2443,5 +2724,196 @@ mod tests {
         e.key(&Key::Right);
         e.key(&Key::Delete);
         assert_eq!(e.text(), "ab");
+    }
+
+    /// Text with other scripts, laid out 300 wide.
+    #[cfg(feature = "shaping")]
+    fn laid_out(s: &str, wrap: bool) -> (Text, Editor) {
+        let (font, e) = (Text::for_tests(), editor(s));
+        e.set_wrap(wrap);
+        relayout(&font, &e);
+        (font, e)
+    }
+
+    #[cfg(feature = "shaping")]
+    fn relayout(font: &Text, e: &Editor) {
+        e.layout(font, Point::ZERO, Constraints::tight(Size::new(300.0, 100.0)));
+    }
+
+    /// Press `key` until the caret stops, and return where on screen it was.
+    #[cfg(feature = "shaping")]
+    fn walk(font: &Text, e: &Editor, key: Key) -> Vec<Point> {
+        let mut seen = vec![e.caret_at.get()];
+        loop {
+            e.key(&key);
+            relayout(font, e);
+            if e.caret_at.get() == seen[seen.len() - 1] {
+                return seen;
+            }
+            seen.push(e.caret_at.get());
+            assert!(seen.len() < 200, "goes around in circles");
+        }
+    }
+
+    #[cfg(feature = "shaping")]
+    #[test]
+    fn arrows_follow_the_screen_in_mixed_text() {
+        let (font, e) = laid_out("abc سلام 12 שלום def", false);
+        let right = walk(&font, &e, Key::Right);
+        assert_eq!(e.caret(), e.text().len());
+        assert_eq!(right.len(), e.text().chars().count() + 1, "a stop for every letter");
+        assert!(right.windows(2).all(|p| p[0].x < p[1].x), "always to the right: {right:?}");
+        let left = walk(&font, &e, Key::Left);
+        assert_eq!(e.caret(), 0);
+        assert_eq!(left.iter().rev().copied().collect::<Vec<_>>(), right);
+    }
+
+    #[cfg(feature = "shaping")]
+    #[test]
+    fn arrows_go_through_wrapped_and_right_to_left_lines() {
+        // Down the page is to the left here.
+        let s = "السلام عليكم abc سلام سلام سلام سلام سلام سلام سلام (سلام) سلام سلام\nسلام";
+        let (font, e) = laid_out(s, true);
+        let rows = e.lines.borrow().len();
+        assert!(rows > 2, "{rows}");
+        let down = walk(&font, &e, Key::Left);
+        assert_eq!(e.caret(), s.len());
+        let order = |p: &[Point]| p[0].y < p[1].y || (p[0].y == p[1].y && p[0].x > p[1].x);
+        assert!(down.windows(2).all(order), "{down:?}");
+        assert_eq!(down[down.len() - 1].y, (rows - 1) as f32 * e.line_height.get());
+        walk(&font, &e, Key::Right);
+        assert_eq!(e.caret(), 0);
+    }
+
+    #[cfg(feature = "shaping")]
+    #[test]
+    fn right_to_left_lines_start_on_the_right() {
+        let (_font, e) = laid_out("abc\nسلام\n\nשלום abc", false);
+        let right = e.inner().w - super::CARET_WIDTH;
+        let x = |line: usize, at: usize| e.lines.borrow()[line].stops.x_of(at, Beside::Next);
+        assert_eq!((x(0, 0), x(1, 4), x(2, 13)), (0.0, right, 0.0));
+        assert!((x(3, 14) - right).abs() < 0.01);
+        e.set_selection(4..4);
+        assert!(e.reads_rtl());
+        // Up and down keep to the same place on screen.
+        e.key(&Key::Up);
+        assert_eq!(e.caret(), 3, "the end of abc is nearest");
+        // Code always goes from left to right.
+        e.set_syntax(Some(Syntax::rust()));
+        relayout(&_font, &e);
+        assert_eq!(e.lines.borrow()[1].left(), 0.0);
+    }
+
+    #[cfg(feature = "shaping")]
+    #[test]
+    fn one_line_boxes_follow_the_text() {
+        let font = Text::for_tests();
+        let e = Editor::new(false, 1);
+        let start = |s: &str, align| {
+            e.set_text(s.into());
+            e.set_align(align);
+            relayout(&font, &e);
+            e.text_x(e.inner()) + e.caret_at.get().x - e.inner().x
+        };
+        let room = e.inner().w;
+        assert_eq!(start("abc", Align::Start), 0.0);
+        let room = room.max(e.inner().w);
+        assert!((start("سلام", Align::Start) - (room - super::CARET_WIDTH)).abs() < 0.01);
+        assert!((start("سلام", Align::End) - (room - super::CARET_WIDTH)).abs() < 0.01);
+        assert!(start("سلام", Align::Center) < room / 2.0 + 60.0);
+    }
+
+    #[cfg(feature = "shaping")]
+    #[test]
+    fn a_selection_in_mixed_text_has_several_parts() {
+        let (_font, e) = laid_out("abc سلام def", false);
+        let lines = e.lines.borrow();
+        // "bc سل": to the end of c, and the right half of the Arabic word.
+        let bands = lines[0].stops.bands(1..8);
+        assert_eq!(bands.len(), 2, "{bands:?}");
+        assert_eq!(lines[0].stops.bands(0..e.text().len()).len(), 1);
+        drop(lines);
+        // Left and Right without Shift go to its ends as seen.
+        e.set_selection(4..12);
+        let edge = |right| {
+            let (at, side) = e.selection_edge(4..12, right);
+            e.lines.borrow()[0].stops.x_of(at, side)
+        };
+        assert!(edge(false) < edge(true));
+    }
+
+    #[cfg(feature = "shaping")]
+    #[test]
+    fn marks_and_conjuncts_go_as_one() {
+        let (font, e) = laid_out("नमस्ते", false);
+        assert_eq!(walk(&font, &e, Key::Right).len(), 4, "na, ma, ste");
+        e.key(&Key::Backspace);
+        assert_eq!(e.text(), "नम");
+        e.set_text("e\u{301}a".into());
+        e.key(&Key::Delete);
+        assert_eq!(e.text(), "a");
+        e.set_text("ที่นี้".into());
+        e.key(&Key::Right);
+        assert_eq!(e.caret(), "ที่".len());
+    }
+
+    #[cfg(feature = "shaping")]
+    #[test]
+    fn typing_right_to_left_keeps_the_caret_by_the_new_letter() {
+        let font = Text::for_tests();
+        let e = Editor::new(true, 3);
+        for c in ["س", "ل", "ا", "م", " ", "1", "2"] {
+            e.key(&text(c));
+            relayout(&font, &e);
+            let (caret, left) = (e.caret_at.get().x, e.lines.borrow()[0].left());
+            // Numbers go from left to right in it.
+            let number = e.text().trim_start_matches(|c: char| !c.is_ascii_digit()).to_string();
+            let at = font.measure(&number, theme::current().font_size).w;
+            assert!((caret - left - at).abs() < 0.01, "after {c:?}: {caret}, {left}");
+        }
+        e.key(&Key::Backspace);
+        e.key(&Key::Backspace);
+        e.key(&Key::Backspace);
+        // Before the next layout only the text tells where Left goes.
+        e.key(&text("ب"));
+        e.key(&Key::Right);
+        assert_eq!(e.caret(), "سلام".len());
+        e.key(&Key::Left);
+        assert_eq!(e.caret(), "سلامب".len());
+    }
+
+    #[cfg(feature = "shaping")]
+    #[test]
+    fn clicks_land_where_they_are_seen() {
+        let (_font, e) = laid_out("abc سلام 12 def\tسلام", false);
+        let (view, lines) = (e.inner(), e.lines.borrow());
+        for (at, left, right) in lines[0].stops.cells() {
+            // Either half of a letter leads to that side of it.
+            for (x, edge) in [(left + 1.0, left), (right - 1.0, right)] {
+                let (to, side) = e.stop_at(Point::new(view.x + x, view.y + 2.0)).unwrap();
+                assert!((lines[0].stops.x_of(to, side) - edge).abs() < 1.1, "letter at {at}");
+            }
+        }
+    }
+
+    #[cfg(feature = "shaping")]
+    #[test]
+    fn spans_do_not_break_joined_letters() {
+        let (font, e) = laid_out("f(); // سلام\nlet x = \"سلام\";", false);
+        let paint = || {
+            let mut pixels = vec![0; 300 * 100];
+            e.paint(&mut Canvas::new(&mut pixels, 300, 100, 1.0, &font), false);
+            pixels
+        };
+        let plain = paint();
+        e.set_syntax(Some(Syntax::rust()));
+        relayout(&font, &e);
+        let colored = paint();
+        assert_ne!(plain, colored);
+        // The same letters in the same places, if in other colors.
+        let surface = plain[50 * 300 + 150];
+        let inked = |p: &[u32]| p.iter().map(|p| *p != surface).collect::<Vec<_>>();
+        let different = inked(&plain).iter().zip(inked(&colored)).filter(|(a, b)| **a != *b).count();
+        assert!(different < 10, "{different} pixels");
     }
 }

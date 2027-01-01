@@ -1,6 +1,6 @@
 [package]
 name = "limitless-ui"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2021"
 rust-version = "1.90"
 description = "A GUI toolkit that draws every pixel itself."
@@ -9,21 +9,37 @@ repository = "https://github.com/LimitlessSoft/limitless-ui"
 
 # Themes, icon sets and the device preview ship as separate packages in packages/.
 [workspace]
-members = [".", "packages/*", "demos/android"]
+members = [".", "packages/*", "demos/android", "demos/ios"]
 
 [dependencies]
 winit = "0.30"      # window + input only, no drawing
 softbuffer = "0.4"  # raw &mut [u32] pixel buffer for that window
-ab_glyph = "0.2"    # glyph outlines read on demand, rasterized to coverage bitmaps
+ab_glyph = "0.2.32"    # glyph outlines read on demand, rasterized to coverage bitmaps
 zeroize = "1"       # wipes passwords from memory
 png = { version = "0.18", optional = true }  # PNG decoding for Image and emoji (feature `png`)
 # Emoji (feature `emoji`): reads the system's emoji fonts and fills their
 # shapes. `ab_glyph` is built on both.
 ttf-parser = { version = "0.25", optional = true }
 ab_glyph_rasterizer = { version = "0.1", optional = true }
+# Shaping (feature `shaping`): joins and places the letters of scripts that
+# need it, puts right-to-left text in order, and finds fonts for scripts the
+# main one lacks. System fonts are mapped, not read (`memmap2`, which winit
+# and softbuffer use too).
+rustybuzz = { version = "0.20", optional = true }
+unicode-bidi = { version = "0.3", optional = true }
+unicode-script = { version = "0.5", optional = true }
+unicode-segmentation = { version = "1.13", optional = true }
+memmap2 = { version = "0.9", optional = true }
 # GPU rendering (feature `gpu`): one API over Vulkan, Metal, DX12 and OpenGL.
 wgpu = { version = "31", optional = true, default-features = false, features = ["vulkan", "metal", "dx12", "gles", "wgsl", "std"] }
 pollster = { version = "0.4", optional = true }  # waits for wgpu's async setup calls
+
+# Accessibility (feature `accessibility`): one API over AT-SPI, UI Automation,
+# NSAccessibility and UIKit, and the glue to winit. Not on Android, where it
+# works only in activities other than the one we use.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+accesskit = { version = "0.25", optional = true }
+accesskit_winit = { version = "0.34", optional = true }
 
 # Android starts apps through an activity; `jni` asks it what winit doesn't
 # (which edges of the screen the system bars cover).
@@ -31,20 +47,45 @@ pollster = { version = "0.4", optional = true }  # waits for wgpu's async setup 
 winit = { version = "0.30", features = ["android-native-activity"] }
 jni = "0.22"
 
-# macOS: the clipboard, and the emoji font without reading all of it into
-# memory. The versions winit uses.
+# macOS: the clipboard. The versions winit uses.
 [target.'cfg(target_os = "macos")'.dependencies]
-memmap2 = { version = "0.9", optional = true }
 objc2 = "0.5"
 objc2-app-kit = { version = "0.2", default-features = false, features = ["std", "NSPasteboard", "NSResponder", "NSView", "NSWindow"] }
 objc2-foundation = { version = "0.2", default-features = false, features = ["std", "NSArray", "NSDictionary", "NSEnumerator", "NSObject", "NSString", "NSUserDefaults", "NSValue"] }
 
+# The clipboard, which winit leaves to others. On Wayland it has to go through
+# the window's own connection: `smithay-clipboard`, in the version that shares
+# winit's `smithay-client-toolkit`.
+[target.'cfg(all(unix, not(any(target_os = "android", target_os = "macos", target_os = "ios"))))'.dependencies]
+arboard = { version = "3", default-features = false }
+smithay-clipboard = "0.7.2, <0.7.3"
+
+[target.'cfg(windows)'.dependencies]
+arboard = { version = "3", default-features = false }
+
+# iOS: scenes, the keyboard and the clipboard, with the versions winit uses.
+# CoreText hands out the system's fonts; it comes with the ones wgpu and
+# softbuffer use.
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2 = "0.5"
+objc2-foundation = { version = "0.2", default-features = false, features = ["std", "NSArray", "NSDictionary", "NSEnumerator", "NSGeometry", "NSNotification", "NSObject", "NSRange", "NSSet", "NSString", "NSValue"] }
+objc2-ui-kit = { version = "0.2", default-features = false, features = ["std", "UIApplication", "UIBarButtonItem", "UIBarItem", "UIGeometry", "UIImage", "UIPasteboard", "UIResponder", "UIScene", "UIScreen", "UIScrollView", "UITextInputTraits", "UITextView", "UIToolbar", "UIView", "UIWindow", "UIWindowScene"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFAttributedString", "CFCGTypes", "CFData", "CFDictionary", "CFString"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGBitmapContext", "CGColorSpace", "CGContext", "CGImage"] }
+objc2-core-text = { version = "0.3", default-features = false, features = ["std", "CTFont", "CTFontDescriptor", "CTLine", "CTRun", "CTStringAttributes", "objc2-core-graphics"] }
+
 [features]
-default = ["gpu", "emoji"]
+default = ["gpu", "emoji", "shaping", "accessibility"]
+# Tell screen readers and other assistive tools what is in the windows
+# (AccessKit). Does nothing on Android.
+accessibility = ["dep:accesskit", "dep:accesskit_winit"]
 # The GPU renderer (wgpu). Without it every window uses the CPU renderer.
 gpu = ["dep:wgpu", "dep:pollster"]
 # Color emoji in all text, from the system's emoji font.
 emoji = ["png", "dep:ttf-parser", "dep:ab_glyph_rasterizer", "dep:memmap2"]
+# Arabic, Hebrew, Indic scripts, Thai and others drawn as they should be, and
+# system fonts for what the main font lacks.
+shaping = ["dep:rustybuzz", "dep:unicode-bidi", "dep:unicode-script", "dep:unicode-segmentation", "dep:memmap2"]
 # Load PNG files in `Image::load` / `Bitmap::decode`. BMP and PPM/PGM/PAM
 # need no extra dependencies and always work.
 png = ["dep:png"]
@@ -53,6 +94,8 @@ png = ["dep:png"]
 # Themes used by the demo.
 limitless-theme-light = { path = "packages/theme-light" }
 limitless-themes = { path = "packages/themes" }
+# Checks what we tell assistive tools, the way their platform adapters do.
+accesskit_consumer = "0.39"
 # Benchmarks in benches/ (cargo bench).
 criterion = { version = "0.5", default-features = false, features = ["cargo_bench_support"] }
 

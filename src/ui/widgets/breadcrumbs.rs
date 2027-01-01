@@ -4,6 +4,7 @@ use std::rc::Rc;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::{AccessNode, AccessRole};
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
 use crate::ui::widget::{Action, Constraints, Input, Widget, WidgetBase};
@@ -177,6 +178,24 @@ impl Breadcrumbs {
 impl Widget for Breadcrumbs {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        let mut node = AccessNode::new(AccessRole::Navigation).name("Breadcrumbs");
+        let count = self.0.items.borrow().len();
+        for &(part, rect) in self.0.parts.borrow().iter() {
+            let (key, item) = match part {
+                Part::More => (1 << 32, AccessNode::new(AccessRole::Button).name("Show all").clickable()),
+                // Not laid out again since the items changed.
+                Part::Item(i) if i >= count => continue,
+                Part::Item(i) => {
+                    let link = AccessNode::new(AccessRole::Link).name(self.label(part));
+                    (i as u64, if self.is_current(part) { link.selected(true) } else { link.clickable() })
+                }
+            };
+            node.push_part(key, item.rect(rect));
+        }
+        Some(node)
     }
 
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {

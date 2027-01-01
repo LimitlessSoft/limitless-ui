@@ -5,6 +5,7 @@ use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::{AccessAction, AccessNode, AccessRole};
 use crate::ui::theme;
 use crate::ui::widget::{Action, Constraints, Input, Sizing, Widget, WidgetBase};
 
@@ -248,6 +249,29 @@ impl FunnelChart {
 impl Widget for FunnelChart {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        let stages = self.0.stages.borrow();
+        let r = self.rect();
+        let mut node = AccessNode::new(AccessRole::List).name("Funnel chart");
+        let row_h = self.frame_cached().map_or(0.0, |f| f.row_h);
+        for (i, stage) in stages.iter().enumerate() {
+            let mut part = AccessNode::new(AccessRole::ListItem)
+                .name(&stage.name)
+                .value(self.value_text(i))
+                .rect(rect(r.x, r.y + PAD + i as f32 * row_h, r.w, (row_h - JOINT).max(1.0)))
+                .position(i, stages.len());
+            part.clickable = self.0.on_click.borrow().is_some();
+            node.push_part(i as u64, part);
+        }
+        Some(node)
+    }
+
+    fn access_action(&self, part: Option<u64>, action: &AccessAction) -> bool {
+        let (Some(i), AccessAction::Click) = (part, action) else { return false };
+        self.fire_click(i as usize);
+        true
     }
 
     fn layout(&self, _text: &Text, origin: Point, constraints: Constraints) -> Size {

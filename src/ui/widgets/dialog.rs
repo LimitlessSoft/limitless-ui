@@ -6,6 +6,7 @@ use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::{AccessNode, AccessRole};
 use crate::ui::animation::FrameClock;
 use crate::ui::animation::{ease_out, request_frame};
 use crate::ui::container::{Children, Container};
@@ -591,6 +592,22 @@ impl Widget for Dialog {
         &self.0.base
     }
 
+    fn access_node(&self) -> Option<AccessNode> {
+        let urgent = matches!(self.0.kind.get(), DialogKind::Warning | DialogKind::Error | DialogKind::Question);
+        let mut node = AccessNode::new(if urgent { AccessRole::AlertDialog } else { AccessRole::Dialog })
+            .name(self.title())
+            .rect(self.0.panel.get())
+            .modal(true);
+        // What it says is read out as it opens.
+        let content = self.0.content.borrow().as_ref().and_then(|c| c.access_node());
+        node.description = content.filter(|c| c.role == AccessRole::Label).and_then(|c| c.name);
+        self.0.children.for_each(|child| node.push_widget(child));
+        if let Some(rect) = self.close_rect() {
+            node.push_part(0, AccessNode::new(AccessRole::Button).name("Close").rect(rect).clickable());
+        }
+        Some(node)
+    }
+
     /// `origin` and `constraints.max` are the window's content area: the
     /// dialog covers all of it, with its box in the middle.
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {
@@ -620,11 +637,7 @@ impl Widget for Dialog {
         // Drop in slightly as it fades in.
         let shift = 8.0 * (1.0 - k);
         panel.y -= shift;
-        canvas.fill_rounded_rect(
-            Rect::new(Point::new(panel.x - 2.0, panel.y + 2.0), Size::new(panel.w + 4.0, panel.h + 4.0)),
-            t.radius + 2.0,
-            Color::rgba(0x000000, 70),
-        );
+        canvas.draw_shadow(panel, t.radius, t.popup_shadow);
         canvas.fill_rounded_rect(panel, t.radius, t.border);
         canvas.fill_rounded_rect(panel.inset(1.0), t.radius - 1.0, t.surface);
         let title = self.0.title.borrow();
@@ -715,6 +728,10 @@ impl Message {
 impl Widget for Message {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        Some(AccessNode::new(AccessRole::Label).name(&self.0.text))
     }
 
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {

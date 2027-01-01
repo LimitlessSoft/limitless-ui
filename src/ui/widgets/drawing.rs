@@ -3,6 +3,7 @@ use std::rc::Rc;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::{AccessNode, AccessRole};
 use crate::ui::widget::{Constraints, Input, Widget, WidgetBase};
 
 type DrawFn = dyn Fn(&mut Canvas, Rect);
@@ -47,6 +48,11 @@ impl Drawing {
 impl Widget for Drawing {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    /// Only you know what it shows: see `accessible_name`.
+    fn access_node(&self) -> Option<AccessNode> {
+        Some(AccessNode::new(AccessRole::Image))
     }
 
     fn layout(&self, _text: &Text, origin: Point, constraints: Constraints) -> Size {

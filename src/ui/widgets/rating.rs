@@ -5,6 +5,7 @@ use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::{AccessAction, AccessNode, AccessRole};
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
 use crate::ui::widget::{Action, Constraints, Input, Key, Widget, WidgetBase};
@@ -373,6 +374,28 @@ impl Rating {
 impl Widget for Rating {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        let (now, of) = (self.get(), self.star_count());
+        let role = if self.is_read_only() { AccessRole::Meter } else { AccessRole::Slider };
+        let mut node = AccessNode::new(role)
+            .value(self.text_for(now).unwrap_or_else(|| format!("{now} of {of}")))
+            .range(now, 0.0, of.into())
+            .step(self.step())
+            .disabled(!self.is_enabled());
+        node.adjustable = !self.is_read_only();
+        Some(node)
+    }
+
+    fn access_action(&self, _part: Option<u64>, action: &AccessAction) -> bool {
+        match action {
+            AccessAction::Increment => self.set_value(self.get() + self.step()),
+            AccessAction::Decrement => self.set_value(self.get() - self.step()),
+            AccessAction::SetNumber(value) => self.set_value(*value),
+            _ => return false,
+        }
+        true
     }
 
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {

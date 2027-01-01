@@ -10,6 +10,7 @@ use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::{AccessChild, AccessNode, AccessRole};
 use crate::ui::finger;
 use crate::ui::icons::{self, Icon};
 use crate::ui::modifiers;
@@ -1793,9 +1794,126 @@ impl Calendar {
     }
 }
 
+/// For screen readers.
+impl Calendar {
+    /// Everything in the calendar; `focused`: it gets the keys.
+    pub(super) fn access_parts(&self, focused: bool) -> Vec<AccessChild> {
+        const DAY: u64 = 1 << 40;
+        const MONTH: u64 = 2 << 40;
+        const YEAR: u64 = 3 << 40;
+        const GRID: u64 = 4 << 40;
+        const ROW: u64 = 5 << 40;
+        let locale = self.0.locale.borrow();
+        let button = |name: &str, rect: Rect| AccessNode::new(AccessRole::Button).name(name).rect(rect).clickable();
+        let mut all = AccessNode::default();
+        let (prev, next) = self.arrows();
+        let titles: Vec<String> = match self.view() {
+            CalendarView::Days => (0..self.month_count())
+                .map(|m| {
+                    let month = self.0.month.get().add_months(m as i32);
+                    format!("{} {}", capitalized(locale.month_name(month.month)), month.year)
+                })
+                .collect(),
+            CalendarView::Months => vec![self.0.month.get().year.to_string()],
+            CalendarView::Years => vec![format!("{} – {}", self.decade_start() + 1, self.decade_start() + 10)],
+        };
+        all.push_part(0, button("Previous", prev).disabled(!self.can_go(-1)));
+        for (m, title) in titles.iter().enumerate() {
+            all.push_part(4 + m as u64, button(title, self.title_area(m)));
+        }
+        all.push_part(1, button("Next", next).disabled(!self.can_go(1)));
+
+        let now = self.0.month.get();
+        match self.view() {
+            CalendarView::Days => {
+                let dates = self.0.dates.borrow();
+                let range = self.shown_range(None);
+                let on = match self.mode() {
+                    Mode::Range => self.0.range_end.get().or(self.0.selected.get()),
+                    Mode::Multiple => self.0.cursor.get(),
+                    Mode::Single => self.0.selected.get(),
+                };
+                let today = Date::today();
+                for (m, title) in titles.iter().enumerate() {
+                    let mut rows: Vec<AccessNode> = Vec::new();
+                    let first = self.cell(m, 0, 0);
+                    let area = Rect::new(first.origin(), Size::new(7.0 * CELL, 6.0 * CELL));
+                    for (row, column, date) in self.grid_days(m) {
+                        if rows.len() <= row {
+                            rows.resize_with(row + 1, || AccessNode::new(AccessRole::Row));
+                            let at = Point::new(area.x, area.y + row as f32 * CELL);
+                            rows[row].rect = Some(Rect::new(at, Size::new(area.w, CELL)));
+                            rows[row].cell = Some((row, 0));
+                        }
+                        let picked = match self.mode() {
+                            Mode::Single => self.0.selected.get() == Some(date),
+                            Mode::Range => range.is_some_and(|(from, to)| from <= date && date <= to),
+                            Mode::Multiple => dates.contains(&date),
+                        };
+                        let shown = date.month == now.add_months(m as i32).month;
+                        let day = AccessNode::new(AccessRole::Cell)
+                            .name(date.format_in("%A, %-d %B %Y", &locale))
+                            .description(if date == today { &*locale.today } else { "" })
+                            .rect(self.cell(m, row, column))
+                            .cell(row, column)
+                            .disabled(!self.allowed(date))
+                            .selected(picked)
+                            .active(focused && shown && on == Some(date))
+                            .clickable();
+                        // With several months, a day may show in two.
+                        let key = (date.days() + (1 << 32)) as u64 | (m as u64) << 48;
+                        rows[row].push_part(DAY + key, day);
+                    }
+                    let mut grid = AccessNode::new(AccessRole::Table)
+                        .name(title)
+                        .rect(area)
+                        .table_size(rows.len(), 7)
+                        .multiselect(self.mode() != Mode::Single);
+                    for (r, row) in rows.into_iter().enumerate() {
+                        grid.push_part(ROW + (m * 8 + r) as u64, row);
+                    }
+                    all.push_part(GRID + m as u64, grid);
+                }
+            }
+            CalendarView::Months => {
+                for i in 0..12 {
+                    let first = Date { year: now.year, month: i as u32 + 1, day: 1 };
+                    let part = button(&capitalized(locale.month_name(first.month)), self.zoom_cell(i))
+                        .disabled(!self.month_in_bounds(first))
+                        .active(focused && first.month == now.month);
+                    all.push_part(MONTH + i as u64, part);
+                }
+            }
+            CalendarView::Years => {
+                for i in 0..12 {
+                    let year = self.decade_start() + i as i32;
+                    let part = button(&year.to_string(), self.zoom_cell(i))
+                        .disabled(!self.year_in_bounds(year))
+                        .active(focused && year == now.year);
+                    all.push_part(YEAR + i as u64, part);
+                }
+            }
+        }
+        let (today, clear) = self.footer_buttons();
+        if let Some(rect) = today {
+            all.push_part(2, button(&locale.today, rect));
+        }
+        if let Some(rect) = clear {
+            all.push_part(3, button(&locale.clear, rect));
+        }
+        all.children
+    }
+}
+
 impl Widget for Calendar {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        let mut node = AccessNode::new(AccessRole::Group).name("Calendar");
+        node.children = self.access_parts(self.has_focus());
+        Some(node)
     }
 
     fn layout(&self, _text: &Text, origin: Point, constraints: Constraints) -> Size {

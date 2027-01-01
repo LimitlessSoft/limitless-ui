@@ -20,6 +20,7 @@
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
+use crate::ui::access::TitleButton;
 use crate::ui::theme::{self, WindowStyle};
 
 /// How far in from the window edge the resize handles reach.
@@ -254,6 +255,15 @@ impl Decorations {
         matches!(self, Decorations::System)
     }
 
+    /// These without a minimize button.
+    #[cfg(any(test, target_os = "macos"))]
+    pub(crate) fn without_minimize(self) -> Self {
+        match self {
+            Decorations::Custom(bar) => Decorations::Custom(bar.minimize(false)),
+            other => other,
+        }
+    }
+
     /// Where the window's widgets go, inside the title bar and border.
     pub(crate) fn content_rect(&self, size: Size, maximized: bool) -> Rect {
         match self {
@@ -288,6 +298,27 @@ impl Decorations {
             }
         }
         Hit::Content
+    }
+
+    /// The title bar's buttons as screen readers get them, from the left.
+    pub(crate) fn access_buttons(
+        &self,
+        size: Size,
+        maximized: bool,
+        resizable: bool,
+    ) -> Vec<(ChromeButton, TitleButton)> {
+        let Decorations::Custom(bar) = self else { return Vec::new() };
+        let buttons = bar.buttons(&bar.style(), size, maximized, resizable).into_iter().rev();
+        let named = buttons.map(|(button, rect)| {
+            let name = match button {
+                ChromeButton::Minimize => "Minimize",
+                ChromeButton::Maximize if maximized => "Restore",
+                ChromeButton::Maximize => "Maximize",
+                ChromeButton::Close => "Close",
+            };
+            (button, TitleButton { name, rect })
+        });
+        named.collect()
     }
 
     /// Draw the title bar and border. `mouse` is the pointer position (for

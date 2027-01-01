@@ -10,7 +10,7 @@ use winit::event::TouchPhase;
 use winit::window::CursorIcon;
 
 use crate::base::geometry::{Point, Rect, Size};
-use crate::platform::touch::{Fingers, Fling, Lift, Mode, Move, Touch};
+use crate::platform::touch::{Fingers, Fling, Lift, Mode, Move, Touch, BACK_EDGE};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
 use crate::ui::chrome::{ChromeButton, Decorations, Edge, Hit};
@@ -35,6 +35,10 @@ pub(crate) trait Host {
     // What the title bar and the window's edges do.
     fn is_maximized(&self) -> bool;
     fn toggle_maximized(&self);
+    /// The title bar's maximize button was clicked.
+    fn maximize_clicked(&self) {
+        self.toggle_maximized();
+    }
     fn minimize(&self);
     fn drag_window(&self);
     fn drag_edge(&self, edge: Edge);
@@ -80,6 +84,8 @@ pub(crate) struct View {
     pub(crate) fingers: Fingers,
     /// Scrolling that goes on after the finger let go.
     pub(crate) fling: Option<Fling>,
+    /// Swiping in from the left edge goes back: where phones have no Back.
+    edge_back: bool,
     /// A finger tapped since the last `take_tapped`.
     tapped: bool,
     /// The covered edges the last frame was drawn for.
@@ -108,6 +114,7 @@ impl View {
             touch: None,
             fingers: Fingers::default(),
             fling: None,
+            edge_back: cfg!(target_os = "ios"),
             tapped: false,
             insets: Insets::default(),
             area: Rect::default(),
@@ -259,7 +266,10 @@ impl View {
         };
         self.input.pressed_at = None;
         let mut mode = Mode::Done;
-        if axis == Axis::Vertical && self.starts_scrolling(start, axis, by) {
+        let from_edge = axis == Axis::Horizontal && by > 0.0 && start.x < self.area.x + BACK_EDGE;
+        if self.edge_back && from_edge && self.can_go_back() {
+            mode = Mode::Back;
+        } else if axis == Axis::Vertical && self.starts_scrolling(start, axis, by) {
             mode = Mode::Scroll(axis);
         } else {
             finger::along(axis, || self.press_at(host, start));
@@ -327,7 +337,7 @@ impl View {
             if over == Some(Hit::Button(button)) {
                 match button {
                     ChromeButton::Minimize => host.minimize(),
-                    ChromeButton::Maximize => host.toggle_maximized(),
+                    ChromeButton::Maximize => host.maximize_clicked(),
                     ChromeButton::Close => return After::Close,
                 }
             }
@@ -458,6 +468,10 @@ impl View {
                         self.tapped = true;
                     }
                     Lift::Drop => after = self.release(host),
+                    Lift::Back if !cancelled => {
+                        self.back();
+                        after = After::Handlers;
+                    }
                     Lift::Fling(axis, speed) if !cancelled => {
                         self.fling = Some(Fling::new(start, axis, speed, now));
                     }
@@ -522,6 +536,11 @@ impl View {
     /// Whether a finger tapped since the last call.
     pub(crate) fn take_tapped(&mut self) -> bool {
         std::mem::take(&mut self.tapped)
+    }
+
+    /// Whether there is something on top to close, or a page below.
+    fn can_go_back(&self) -> bool {
+        self.window.top_layer().is_some() || !self.under.is_empty()
     }
 
     /// Back, as on a phone: close what is on top, then this page. Returns
@@ -711,6 +730,19 @@ pub(crate) struct Insets {
 }
 
 impl Insets {
+    /// How much of `window` a keyboard at `keyboard` covers from the bottom
+    /// up. One that floats, as on tablets, is left to cover what it does.
+    #[cfg(any(test, target_os = "ios"))]
+    pub(crate) fn covered_by_keyboard(window: Rect, keyboard: Rect) -> f32 {
+        let bottom = window.y + window.h;
+        let docked = keyboard.y + keyboard.h >= bottom - 1.0 && keyboard.w >= window.w * 0.9;
+        if docked {
+            (bottom - keyboard.y).clamp(0.0, window.h)
+        } else {
+            0.0
+        }
+    }
+
     /// `area` (logical pixels, `scale` physical ones each) without the
     /// covered edges.
     fn inside(&self, area: Rect, scale: f32) -> Rect {
@@ -835,6 +867,137 @@ mod tests {
         let r = fields[15].rect();
         assert!(r.y >= 0.0 && r.y + r.h <= 400.5, "{r:?}");
         assert!(view.offset().y > 0.0);
+    }
+
+    /// A phone's screen, 400 x 800.
+    struct Phone;
+
+    impl Host for Phone {
+        fn scale(&self) -> f32 {
+            1.0
+        }
+        fn logical_size(&self) -> Size {
+            Size::new(400.0, 800.0)
+        }
+        fn request_redraw(&self) {}
+        fn set_cursor(&self, _: CursorIcon) {}
+        fn decorations(&self, _: &Window) -> Decorations {
+            Decorations::System
+        }
+        fn is_maximized(&self) -> bool {
+            true
+        }
+        fn toggle_maximized(&self) {}
+        fn minimize(&self) {}
+        fn drag_window(&self) {}
+        fn drag_edge(&self, _: Edge) {}
+    }
+
+    /// A desktop that notes what the title bar asks for.
+    #[derive(Default)]
+    struct Desktop(std::cell::RefCell<Vec<&'static str>>);
+
+    impl Host for Desktop {
+        fn scale(&self) -> f32 {
+            1.0
+        }
+        fn logical_size(&self) -> Size {
+            Size::new(400.0, 300.0)
+        }
+        fn request_redraw(&self) {}
+        fn set_cursor(&self, _: CursorIcon) {}
+        fn decorations(&self, window: &Window) -> Decorations {
+            window.decorations_now()
+        }
+        fn is_maximized(&self) -> bool {
+            false
+        }
+        fn toggle_maximized(&self) {
+            self.0.borrow_mut().push("fill");
+        }
+        fn maximize_clicked(&self) {
+            self.0.borrow_mut().push("button");
+        }
+        fn minimize(&self) {
+            self.0.borrow_mut().push("minimize");
+        }
+        fn drag_window(&self) {}
+        fn drag_edge(&self, _: Edge) {}
+    }
+
+    /// On macOS the button enters full screen and a double-click doesn't.
+    #[test]
+    fn the_maximize_button_is_not_a_double_click() {
+        use crate::ui::chrome::TitleBar;
+        let bar = Decorations::Custom(TitleBar::new());
+        let center = |bar: &Decorations, which: ChromeButton| {
+            let buttons = bar.access_buttons(Size::new(400.0, 300.0), false, true);
+            buttons
+                .into_iter()
+                .find(|(button, _)| *button == which)
+                .map(|(_, b)| Point::new(b.rect.x + b.rect.w / 2.0, b.rect.y + b.rect.h / 2.0))
+        };
+        let at = center(&bar, ChromeButton::Maximize).unwrap();
+        let mut view = View::new(Window::new("main").decorations(bar.clone()));
+        let host = Desktop::default();
+        let mut click = |x: f32, y: f32| {
+            view.pointer_moved(&host, (x, y));
+            view.press(&host);
+            let _ = view.release(&host);
+        };
+        click(at.x, at.y);
+        assert_eq!(*host.0.borrow(), ["button"]);
+        click(100.0, 15.0);
+        click(100.0, 15.0);
+        assert_eq!(*host.0.borrow(), ["button", "fill"]);
+
+        let full_screen = bar.without_minimize();
+        assert!(center(&full_screen, ChromeButton::Minimize).is_none());
+        assert!(center(&full_screen, ChromeButton::Maximize).is_some());
+    }
+
+    #[test]
+    fn swiping_in_from_the_edge_goes_back() {
+        let main = Window::new("main");
+        let mut view = View::new(main.clone());
+        view.edge_back = true;
+        // From `x` by `by`; whether that closed a page.
+        let swipe = |view: &mut View, x: f32, by: f32, end: TouchPhase| {
+            let _ = view.touch(&Phone, 1, TouchPhase::Started, (x, 300.0));
+            let _ = view.touch(&Phone, 1, TouchPhase::Moved, (x + by / 2.0, 305.0));
+            let _ = view.touch(&Phone, 1, TouchPhase::Moved, (x + by, 305.0));
+            let after = view.touch(&Phone, 1, end, (x + by, 305.0));
+            assert!(!view.close_pages(&Phone), "the main page stays");
+            after == After::Handlers
+        };
+        let ended = TouchPhase::Ended;
+        assert!(!swipe(&mut view, 5.0, 200.0, ended), "nowhere to go back to");
+
+        view.push_page(&Phone, Window::new("2"));
+        assert!(!swipe(&mut view, 100.0, 200.0, ended), "not from the edge");
+        assert!(!swipe(&mut view, 5.0, 30.0, ended), "not far enough");
+        assert!(!swipe(&mut view, 5.0, 200.0, TouchPhase::Cancelled));
+        assert!(!view.window.same(&main));
+        assert!(swipe(&mut view, 5.0, 200.0, ended));
+        assert!(view.window.same(&main) && view.under.is_empty());
+
+        // Where there is a Back button, swipes are left alone.
+        view.edge_back = false;
+        view.push_page(&Phone, Window::new("2"));
+        assert!(!swipe(&mut view, 5.0, 200.0, ended));
+    }
+
+    #[test]
+    fn a_keyboard_covers_the_bottom_when_docked() {
+        let rect = |x, y, w, h| Rect::new(Point::new(x, y), Size::new(w, h));
+        let covered = |keyboard| Insets::covered_by_keyboard(rect(0.0, 0.0, 400.0, 800.0), keyboard);
+        assert_eq!(covered(rect(0.0, 500.0, 400.0, 300.0)), 300.0);
+        assert_eq!(covered(rect(0.0, 800.0, 400.0, 300.0)), 0.0, "slid out");
+        assert_eq!(covered(rect(200.0, 400.0, 180.0, 250.0)), 0.0, "floating");
+        assert_eq!(covered(rect(0.0, 300.0, 400.0, 300.0)), 0.0, "undocked");
+        assert_eq!(covered(Rect::default()), 0.0);
+        // A window that covers part of the screen, in its own coordinates.
+        assert_eq!(covered(rect(-300.0, 700.0, 1000.0, 400.0)), 100.0);
     }
 
     #[test]

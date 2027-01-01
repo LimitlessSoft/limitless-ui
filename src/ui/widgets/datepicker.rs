@@ -7,6 +7,8 @@ use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::{AccessAction, AccessNode, AccessRole};
+use crate::ui::caret::Blink;
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
 use crate::ui::widget::{Action, Constraints, Input, Key, Widget, WidgetBase};
@@ -172,6 +174,7 @@ struct Inner {
     editable: Cell<bool>,
     /// The text being typed, while editing.
     edit: RefCell<Option<String>>,
+    blink: Blink,
     /// The typed text could not be read.
     invalid: Cell<bool>,
     on_change: RefCell<Option<ChangeFn>>,
@@ -201,6 +204,7 @@ impl DatePicker {
             clearable: Cell::new(false),
             editable: Cell::new(false),
             edit: RefCell::new(None),
+            blink: Blink::default(),
             invalid: Cell::new(false),
             on_change: RefCell::new(None),
             on_range_change: RefCell::new(None),
@@ -688,6 +692,34 @@ impl Widget for DatePicker {
         &self.0.base
     }
 
+    fn access_node(&self) -> Option<AccessNode> {
+        let typed = self.0.edit.borrow().clone();
+        let mut node = AccessNode::new(AccessRole::DateField)
+            .value(typed.or_else(|| self.text()).unwrap_or_default())
+            .placeholder(self.placeholder_text())
+            .invalid(self.is_invalid())
+            .expanded(self.is_open())
+            .read_only(!self.0.editable.get())
+            .clickable()
+            .editable();
+        if self.shows_clear() {
+            node.push_part(0, AccessNode::new(AccessRole::Button).name("Clear").rect(self.clear_rect()).clickable());
+        }
+        Some(node)
+    }
+
+    fn access_action(&self, part: Option<u64>, action: &AccessAction) -> bool {
+        match (part, action) {
+            // Typed and entered.
+            (None, AccessAction::SetText(text)) => {
+                *self.0.edit.borrow_mut() = Some(text.clone());
+                self.typed();
+                self.commit()
+            }
+            _ => false,
+        }
+    }
+
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {
         let t = theme::current();
         let line = text.line_height(t.font_size);
@@ -736,7 +768,9 @@ impl Widget for DatePicker {
         let at = Point::new(x, rect.y + (rect.h - h) / 2.0);
         canvas.with_clip(text_area, |canvas| {
             canvas.draw_text(&label, at, t.font_size, color);
-            if edit.is_some() && self.has_focus() {
+            if edit.is_none() || !self.has_focus() {
+                self.0.blink.stop();
+            } else if self.0.blink.shows(label.len(), label.len()) {
                 let caret = Rect::new(Point::new(at.x + w + 1.0, at.y), Size::new(1.5, h));
                 canvas.fill_rect(caret, t.text);
             }
@@ -883,6 +917,23 @@ impl Widget for Popup {
         &self.0.base
     }
 
+    /// The calendar's node, with the presets in front. Clicks on days come
+    /// through here, which closes the popup.
+    fn access_node(&self) -> Option<AccessNode> {
+        let mut node = AccessNode::new(AccessRole::Group).name("Calendar");
+        let picker = self.picker()?;
+        for (i, preset) in self.0.presets.borrow().iter().enumerate() {
+            let part = AccessNode::new(AccessRole::Button)
+                .name(preset.label())
+                .rect(self.preset_rect(i))
+                .checked(picker.is_active(preset))
+                .clickable();
+            node.push_part(1 << 60 | i as u64, part);
+        }
+        node.children.extend(self.0.calendar.access_parts(picker.has_focus()));
+        Some(node)
+    }
+
     /// `origin` and `constraints.max` are the window's content area; the
     /// popup places itself under (or over) its picker within it.
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {
@@ -922,6 +973,7 @@ impl Widget for Popup {
         if rect.h <= 0.0 {
             return;
         }
+        canvas.draw_shadow(rect, t.radius, t.popup_shadow);
         canvas.fill_rounded_rect(rect, t.radius, t.border);
         canvas.fill_rounded_rect(rect.inset(1.0), (t.radius - 1.0).max(0.0), t.surface);
         let picker = self.picker();

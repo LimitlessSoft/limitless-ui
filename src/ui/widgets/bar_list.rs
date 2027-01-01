@@ -5,6 +5,7 @@ use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::{AccessNode, AccessRole};
 use crate::ui::theme;
 use crate::ui::widget::{Action, Constraints, Input, Sizing, Widget, WidgetBase};
 
@@ -219,6 +220,26 @@ impl BarList {
 impl Widget for BarList {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        let items = self.0.items.borrow();
+        let mut order: Vec<usize> = (0..items.len()).collect();
+        if self.0.sort.get() {
+            order.sort_by(|&a, &b| items[b].value.total_cmp(&items[a].value));
+        }
+        let (r, h, total) = (self.rect(), self.0.row_h_cache.get(), self.total());
+        let mut node = AccessNode::new(AccessRole::List);
+        for (n, &i) in order.iter().take(self.0.max_rows.get().unwrap_or(usize::MAX)).enumerate() {
+            let mut part = AccessNode::new(AccessRole::ListItem)
+                .name(&items[i].name)
+                .value(self.value_text(&items[i], total))
+                .rect(rect(r.x, r.y + n as f32 * (h + ROW_GAP), r.w, h))
+                .position(n, items.len());
+            part.clickable = self.0.on_click.borrow().is_some();
+            node.push_part(i as u64, part);
+        }
+        Some(node)
     }
 
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {

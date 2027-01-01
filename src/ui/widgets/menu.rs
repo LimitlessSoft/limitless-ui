@@ -6,11 +6,13 @@ use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::{AccessAction, AccessNode, AccessRole};
 use crate::ui::animation::request_frame;
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
 use crate::ui::timer::{self, Timer};
 use crate::ui::widget::{Action, Constraints, Input, Key, Widget, WidgetBase};
+use crate::ui::widgets::Axis;
 use crate::ui::window::{Layer, Window, WindowRef};
 
 /// Space around the items, inside the menu's edge.
@@ -89,10 +91,11 @@ fn draw_mnemonic(canvas: &mut Canvas, text: &str, index: usize, at: Point, font:
     canvas.draw_text(text, at, font, color);
     let Some(ch) = text[index..].chars().next() else { return };
     let measure = canvas.text();
-    let x = at.x + measure.measure(&text[..index], font).w;
-    let w = measure.measure(&text[index..index + ch.len_utf8()], font).w;
+    let under = measure.stops(text, None, font).bands(index..index + ch.len_utf8());
     let y = at.y + measure.ascent(font) + 1.5;
-    canvas.fill_rect(Rect::new(Point::new(x, y), Size::new(w, 1.0)), color);
+    for (left, right) in under {
+        canvas.fill_rect(Rect::new(Point::new(at.x + left, y), Size::new(right - left, 1.0)), color);
+    }
 }
 
 /// One entry of a `Menu`.
@@ -826,6 +829,66 @@ impl Widget for Menu {
         &self.0.base
     }
 
+    fn access_node(&self) -> Option<AccessNode> {
+        let mut node = AccessNode::new(AccessRole::Menu).scroll_y(self.0.scroll.get(), self.0.max_scroll.get());
+        let (entries, rows) = (self.0.entries.borrow(), self.0.rows.borrow());
+        let count = entries.iter().filter_map(Entry::item).count();
+        let open = self.open_child();
+        let mut at = 0;
+        for (i, (entry, rect)) in entries.iter().zip(rows.iter()).enumerate() {
+            let item = match entry {
+                Entry::Separator => continue,
+                Entry::Header(title) => {
+                    node.push_part(i as u64, AccessNode::new(AccessRole::Heading).name(title).rect(*rect));
+                    continue;
+                }
+                Entry::Item(item) => item,
+            };
+            let role = match item.check {
+                Check::None => AccessRole::MenuItem,
+                Check::Box(_) => AccessRole::MenuItemCheckBox,
+                Check::Radio(..) => AccessRole::MenuItemRadio,
+            };
+            let mut part = AccessNode::new(role)
+                .name(&item.text)
+                .description(item.description.clone().unwrap_or_default())
+                .shortcut(item.shortcut.clone().unwrap_or_default())
+                .rect(*rect)
+                .disabled(!item.enabled)
+                .position(at, count)
+                .active(self.0.highlighted.get() == Some(i))
+                .focusable()
+                .clickable();
+            if let Check::Box(on) | Check::Radio(_, on) = item.check {
+                part = part.checked(on);
+            }
+            if let Some(sub) = &item.submenu {
+                part = part.expanded(open.as_ref().is_some_and(|open| Rc::ptr_eq(&open.0, &sub.0)));
+            }
+            node.push_part(i as u64, part);
+            at += 1;
+        }
+        Some(node)
+    }
+
+    fn access_action(&self, part: Option<u64>, action: &AccessAction) -> bool {
+        let Some(i) = part.map(|p| p as usize) else { return false };
+        self.cancel_hover();
+        match action {
+            AccessAction::Focus | AccessAction::ScrollIntoView => {
+                self.0.highlighted.set(Some(i));
+                self.reveal(i);
+            }
+            AccessAction::Click | AccessAction::Expand => {
+                self.0.highlighted.set(Some(i));
+                self.activate(i);
+            }
+            AccessAction::Collapse => self.close_submenu(),
+            _ => return false,
+        }
+        true
+    }
+
     /// `origin` and `constraints.max` are the window's content area; the
     /// menu places itself in it.
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {
@@ -885,11 +948,7 @@ impl Widget for Menu {
         }
         self.pointer_at(input.mouse);
 
-        canvas.fill_rounded_rect(
-            Rect::new(Point::new(rect.x, rect.y + 2.0), Size::new(rect.w, rect.h)),
-            t.radius,
-            Color::rgba(0x000000, 60),
-        );
+        canvas.draw_shadow(rect, t.radius, t.popup_shadow);
         canvas.fill_rounded_rect(rect, t.radius, t.border);
         canvas.fill_rounded_rect(rect.inset(1.0), t.radius - 1.0, t.surface);
 
@@ -1194,6 +1253,37 @@ impl MenuBar {
 impl Widget for MenuBar {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        let mut node = AccessNode::new(AccessRole::MenuBar).axis(Axis::Horizontal);
+        let open = self.open_index();
+        let count = self.count();
+        for (i, ((title, _, _), rect)) in self.0.menus.borrow().iter().zip(self.0.titles.borrow().iter()).enumerate() {
+            let part = AccessNode::new(AccessRole::MenuItem)
+                .name(title)
+                .rect(*rect)
+                .position(i, count)
+                .expanded(open == Some(i))
+                .active(self.0.current.get() == Some(i))
+                .focusable()
+                .clickable();
+            node.push_part(i as u64, part);
+        }
+        Some(node)
+    }
+
+    fn access_action(&self, part: Option<u64>, action: &AccessAction) -> bool {
+        let Some(i) = part.map(|p| p as usize) else { return false };
+        match action {
+            AccessAction::Click | AccessAction::Expand => self.open(i, true),
+            AccessAction::Focus => {
+                self.0.current.set(Some(i));
+                self.focus();
+            }
+            _ => return false,
+        }
+        true
     }
 
     /// As wide as its titles, or the width it is given if more.

@@ -16,8 +16,13 @@ completion.
 
 - `README.md` is the reference for the model (containers, widgets, themes), CI and branches.
   Read the relevant `src/` module before changing a system.
-- Workspace: the library at the root, themes, icon sets and the device preview (the app on simulated
-  phones, `cargo run -p limitless-device-preview --example demo`) in `packages/`. The demo
+- Workspace: the library at the root, themes, icon sets, the DSL (`packages/dsl`: interfaces in `.lui`
+  files) and the device preview (the app on simulated phones,
+  `cargo run -p limitless-device-preview --example demo`) in `packages/`. A new widget, builder method,
+  event or icon also goes into the DSL's table (`packages/dsl/src/widgets/`); its tests fail until it
+  does. `packages/mcp` is the MCP server and AI-facing docs, generated from the source: after a change to
+  the public API, its documentation or a demo, run
+  `UPDATE_AI_DOCS=1 cargo test -p limitless-ui-mcp --test generated`. The demo
   (`cargo run --example general`, `demos/general/`) shows every widget; each demo example is a
   `fn(&Panel) -> &'static str` that adds widgets and returns its own code. Keep that shape: the
   website (`../limitless-ui-web`) renders these files unchanged into its gallery.
@@ -61,6 +66,7 @@ added, renamed or removed.
 | `tools/bench/` | `compare.py` (PR comparison), `update_readme.py` (charts on `bench-data`). |
 | `tools/worktree.sh` | New worktree off `origin/develop`. |
 | `tools/android.sh` | Build the demo for Android, install it on the phone or emulator and open it (starts an emulator if none is connected). |
+| `tools/ios.sh` | On a Mac: build the demo for iOS, install it in the simulator (or with `--device` and `IOS_TEAM_ID` on an iPhone) and open it. Never run yet. |
 | `tools/android-java.sh` | Compile `src/platform/android/TextInput.java` (what the on-screen keyboard types into) into the `text_input.dex` the library contains; run after changing it, commit both. `--check` in CI. |
 
 ## Rules

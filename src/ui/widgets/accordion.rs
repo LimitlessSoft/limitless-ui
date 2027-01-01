@@ -4,6 +4,7 @@ use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
 use crate::base::color::Color;
+use crate::ui::access::{AccessAction, AccessNode, AccessRole};
 use crate::ui::animation::FrameClock;
 
 use crate::base::geometry::{Point, Rect, Size};
@@ -48,8 +49,6 @@ const MENU_ICON_SIZE: f32 = 14.0;
 const POPUP_GAP: f32 = 6.0;
 /// Narrowest a section's popup gets.
 const POPUP_MIN_WIDTH: f32 = 200.0;
-/// How far a popup's shadow reaches past its edge.
-const SHADOW: f32 = 8.0;
 /// Size of a header action button.
 const ACTION: f32 = 22.0;
 /// Gap between header action buttons, badge and subtitle.
@@ -869,6 +868,82 @@ impl Widget for Accordion {
         &self.0.base
     }
 
+    /// Each section: its header, then what is in it.
+    fn access_node(&self) -> Option<AccessNode> {
+        const HEADER: u64 = 1 << 32;
+        const ACTION: u64 = 1 << 33;
+        const MENU: u64 = 1 << 34;
+        let mut node = AccessNode::new(AccessRole::Group);
+        if self.0.collapsible.get() {
+            let menu = AccessNode::new(AccessRole::Button)
+                .name("Menu")
+                .rect(self.0.menu_button.get())
+                .expanded(!self.is_collapsed())
+                .clickable();
+            node.push_part(MENU, menu);
+        }
+        let collapsed = self.is_collapsed();
+        let on = self.has_focus().then(|| self.0.focus_item.get());
+        for (i, content) in self.items().into_iter().enumerate() {
+            let section = self.section(content.as_ref());
+            if section.button.is_some() && !collapsed {
+                node.push_widget(content.as_ref());
+                continue;
+            }
+            let mut header = AccessNode::new(AccessRole::Button)
+                .name(section.title())
+                .description(section.subtitle.clone())
+                .value(section.badge.as_ref().map(Badge::text).unwrap_or_default())
+                .rect(section.header)
+                .disabled(section.disabled)
+                .active(on == Some(i))
+                .clickable();
+            if section.button.is_none() {
+                let popup = self.0.popup.borrow();
+                let popup = popup.as_ref().filter(|p| std::ptr::eq(p.0.content.base(), content.base()));
+                let shown = popup.is_some_and(|p| self.find_window().is_some_and(|w| w.is_popup(p.base())));
+                header = header.expanded(if collapsed { shown } else { section.open });
+            }
+            let id = content.base().access_id();
+            node.push_part(HEADER | id, header);
+            if collapsed {
+                continue;
+            }
+            for (n, action) in section.actions.iter().enumerate() {
+                let name = format!("{:?}, {}", action.icon, section.title());
+                let action = AccessNode::new(AccessRole::Button).name(name).rect(action.rect).clickable();
+                node.push_part((ACTION + n as u64 * (ACTION << 2)) | id, action);
+            }
+            if section.open {
+                node.push_widget(content.as_ref());
+            }
+        }
+        Some(node)
+    }
+
+    fn access_action(&self, part: Option<u64>, action: &AccessAction) -> bool {
+        // A long section's header may be scrolled out of the accordion, out
+        // of a click's reach.
+        let Some(id) = part.filter(|p| p >> 32 == 1).map(|p| p & 0xffff_ffff) else { return false };
+        let Some((i, item)) = self.items().into_iter().enumerate().find(|(_, c)| c.base().access_id() == id) else {
+            return false;
+        };
+        let section = self.section(item.as_ref());
+        match action {
+            AccessAction::Focus if self.focusable() => {
+                self.focus_index(i);
+                self.focus();
+            }
+            AccessAction::Click | AccessAction::Expand | AccessAction::Collapse
+                if !self.is_collapsed() && section.button.is_none() =>
+            {
+                self.toggle(item.as_ref());
+            }
+            _ => return false,
+        }
+        true
+    }
+
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {
         self.0.sections.forget_removed(&self.0.children);
         let titles_fit = self.titles_fit(text);
@@ -1598,8 +1673,7 @@ impl Accordion {
     fn paint_ghost(&self, canvas: &mut Canvas, item: &dyn Widget, r: Rect) {
         let t = theme::current();
         let section = self.section(item);
-        let shadow = Rect::new(Point::new(r.x + 2.0, r.y + 3.0), Size::new(r.w, r.h));
-        canvas.fill_rounded_rect(shadow, t.radius, Color { a: 70, ..Color::rgb(0x000000) });
+        canvas.draw_shadow(r, t.radius, t.popup_shadow);
         let (bg, fg) = match &section.button {
             Some(button) => button.colors(true, false),
             None => (t.hover, t.text),
@@ -1718,6 +1792,10 @@ impl Widget for SectionPopup {
         &self.0.base
     }
 
+    fn access_node(&self) -> Option<AccessNode> {
+        Some(AccessNode::new(AccessRole::Group).name(self.title()).widget(self.0.content.as_ref()))
+    }
+
     /// `origin` and `constraints.max` are the window's content area; the
     /// popup places itself beside its section's square within it, with its
     /// title row level with the square, like the section folded out.
@@ -1800,16 +1878,7 @@ impl Widget for SectionPopup {
         }
         let t = theme::current();
         let bg = self.accordion().and_then(|a| a.0.background.get()).unwrap_or(t.surface);
-        // A soft shadow: rings of faint black, widest first.
-        let steps = 4;
-        for i in (1..=steps).rev() {
-            let grow = SHADOW * i as f32 / steps as f32;
-            let r = Rect::new(
-                Point::new(rect.x - grow, rect.y - grow + 2.0),
-                Size::new(rect.w + 2.0 * grow, rect.h + 2.0 * grow),
-            );
-            canvas.fill_rounded_rect(r, t.radius + grow, Color::rgba(0x000000, 18));
-        }
+        canvas.draw_shadow(rect, t.radius, t.popup_shadow);
         canvas.fill_rounded_rect(rect, t.radius, t.border);
         canvas.fill_rounded_rect(rect.inset(1.0), (t.radius - 1.0).max(0.0), bg);
 

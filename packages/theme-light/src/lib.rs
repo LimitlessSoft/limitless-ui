@@ -4,7 +4,7 @@
 //! limitless_ui::set_theme(limitless_theme_light::theme());
 //! ```
 
-use limitless_ui::prelude::{Color, SyntaxColors, Theme, WindowStyle};
+use limitless_ui::prelude::{Color, Shadow, SyntaxColors, Theme, WindowStyle};
 
 /// The light theme. Same sizes as the default, light colors.
 pub fn theme() -> Theme {
@@ -33,6 +33,8 @@ pub fn theme() -> Theme {
             Color::rgb(0xC9CDD5),
             Color::rgb(0xDADDE3),
         ),
+        shadow: Shadow::new(2.0, 8.0, Color::rgba(0x000000, 36)),
+        popup_shadow: Shadow::new(6.0, 20.0, Color::rgba(0x000000, 60)),
         ..Theme::dark()
     }
 }

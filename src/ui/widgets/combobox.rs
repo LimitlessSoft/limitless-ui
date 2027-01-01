@@ -5,7 +5,11 @@ use std::rc::{Rc, Weak};
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
+use crate::render::clusters;
+use crate::render::line::Beside;
 use crate::render::text::Text;
+use crate::ui::access::{AccessAction, AccessNode, AccessRole, AccessText};
+use crate::ui::caret::Blink;
 use crate::ui::finger;
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
@@ -94,6 +98,7 @@ struct Inner {
     searchable: Cell<bool>,
     /// What has been typed to filter the open list.
     query: RefCell<String>,
+    blink: Blink,
     /// Several items can be checked.
     multi: Cell<bool>,
     /// The checked items, in item order (`multi`).
@@ -132,6 +137,7 @@ impl ComboBox {
             groups: RefCell::new(Vec::new()),
             searchable: Cell::new(false),
             query: RefCell::new(String::new()),
+            blink: Blink::default(),
             multi: Cell::new(false),
             checked: RefCell::new(Vec::new()),
             clearable: Cell::new(false),
@@ -614,6 +620,9 @@ impl ComboBox {
         let text_area = self.text_area();
         let query = self.0.query.borrow().clone();
         self.0.chip_hits.borrow_mut().clear();
+        if !open {
+            self.0.blink.stop();
+        }
         if open && self.0.searchable.get() {
             // The search text, with a caret after it.
             let font = t.font_size;
@@ -623,9 +632,11 @@ impl ComboBox {
                 let (shown, color) =
                     if query.is_empty() { ("Search...".to_string(), t.text_dim) } else { (query.clone(), t.text) };
                 canvas.draw_text(&shown, Point::new(text_area.x, y), font, color);
-                let caret_x = if query.is_empty() { 0.0 } else { canvas.text().measure(&query, font).w };
+                let caret_x = canvas.text().stops(&query, None, font).x_of(query.len(), Beside::Previous);
                 let caret = Rect::new(Point::new(text_area.x + caret_x, y), Size::new(1.5, line));
-                canvas.fill_rect(caret, t.text);
+                if self.0.blink.shows(query.len(), query.len()) {
+                    canvas.fill_rect(caret, t.text);
+                }
             });
         } else if self.0.multi.get() && !self.0.checked.borrow().is_empty() {
             canvas.with_clip(text_area, |canvas| self.paint_chips(canvas, text_area));
@@ -684,7 +695,7 @@ impl ComboBox {
                 list.filter_changed();
             }
             Key::Backspace if searchable => {
-                self.0.query.borrow_mut().pop();
+                clusters::pop(&mut self.0.query.borrow_mut());
                 list.filter_changed();
             }
             Key::Edit(edit) if searchable => {
@@ -711,6 +722,54 @@ impl ComboBox {
 impl Widget for ComboBox {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        let multi = self.0.multi.get();
+        let value = if multi { self.selected_texts().join(", ") } else { self.selected_text().unwrap_or_default() };
+        let open = self.is_open();
+        let typing = open && self.0.searchable.get();
+        let mut node = AccessNode::new(if typing { AccessRole::EditableComboBox } else { AccessRole::ComboBox })
+            .value(value)
+            .placeholder(self.0.placeholder.borrow().clone())
+            .disabled(!self.is_enabled())
+            .expanded(open)
+            .clickable()
+            .editable();
+        if typing {
+            let text = self.0.query.borrow().clone();
+            let end = text.len();
+            node = node.text(AccessText { text, caret: end, anchor: end, rows: Vec::new() });
+        }
+        if self.clear_shown() {
+            let clear = AccessNode::new(AccessRole::Button).name("Clear").rect(self.clear_rect()).clickable();
+            node.push_part(0, clear);
+        }
+        Some(node)
+    }
+
+    fn access_action(&self, part: Option<u64>, action: &AccessAction) -> bool {
+        match action {
+            _ if part.is_some() => return false,
+            AccessAction::Click | AccessAction::Expand | AccessAction::Collapse => {
+                self.focus();
+                if self.is_open() {
+                    self.close();
+                } else if *action != AccessAction::Collapse {
+                    self.open();
+                }
+            }
+            // The item with that text.
+            AccessAction::SetText(text) => {
+                let Some(i) = self.0.items.borrow().iter().position(|item| item == text) else { return false };
+                if self.0.multi.get() || !self.is_item_enabled(i) {
+                    return false;
+                }
+                self.pick(i);
+            }
+            _ => return false,
+        }
+        true
     }
 
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {
@@ -926,6 +985,44 @@ impl Widget for List {
         &self.0.base
     }
 
+    fn access_node(&self) -> Option<AccessNode> {
+        let combo = self.combo()?;
+        let rows = self.0.rows.borrow();
+        let (view, item_h, scroll) = (self.view(), self.0.item_height.get(), self.0.scroll.get());
+        let multi = combo.0.multi.get();
+        let mut node = AccessNode::new(AccessRole::List)
+            .name(combo.0.placeholder.borrow().clone())
+            .multiselect(multi)
+            .scroll_y(scroll, self.max_scroll(rows.len()));
+        if rows.is_empty() {
+            node.description = Some("No matches".into());
+        }
+        for (r, row) in rows.iter().enumerate() {
+            let y = view.y + r as f32 * item_h - scroll;
+            if y + item_h <= view.y || y >= view.y + view.h {
+                continue;
+            }
+            let rect = Rect::new(Point::new(view.x, y), Size::new(view.w, item_h));
+            let (key, part) = match row {
+                Row::Header(title) => (r as u64 | 1 << 32, AccessNode::new(AccessRole::Heading).name(title)),
+                Row::Item(i) => {
+                    let on =
+                        if multi { combo.0.checked.borrow().contains(i) } else { combo.0.selected.get() == Some(*i) };
+                    let item = AccessNode::new(AccessRole::ListItem)
+                        .name(combo.0.items.borrow().get(*i).cloned().unwrap_or_default())
+                        .position(r, rows.len())
+                        .disabled(!combo.is_item_enabled(*i))
+                        .selected(on)
+                        .active(r == self.0.highlighted.get())
+                        .clickable();
+                    (*i as u64, item)
+                }
+            };
+            node.push_part(key, part.rect(rect));
+        }
+        Some(node)
+    }
+
     /// `origin` and `constraints.max` are the window's content area; the
     /// list places itself under (or over) its combo box within it.
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {
@@ -981,6 +1078,7 @@ impl Widget for List {
         if let Some(r) = input.mouse.and_then(|p| self.row_at(p)).filter(|&r| self.pickable(r)) {
             self.0.highlighted.set(r);
         }
+        canvas.draw_shadow(rect, t.radius, t.popup_shadow);
         canvas.fill_rounded_rect(rect, t.radius, t.border);
         canvas.fill_rounded_rect(rect.inset(1.0), t.radius - 1.0, t.surface);
 

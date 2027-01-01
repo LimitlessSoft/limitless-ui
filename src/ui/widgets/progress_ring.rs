@@ -7,6 +7,7 @@ use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::{Arc, Canvas};
 use crate::render::text::Text;
+use crate::ui::access::{AccessNode, AccessRole};
 use crate::ui::animation::request_frame;
 use crate::ui::animation::FrameClock;
 use crate::ui::theme;
@@ -189,6 +190,14 @@ fn arc(value: f32, spin: Option<Duration>) -> (f32, f32) {
 impl Widget for ProgressRing {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        let node = AccessNode::new(AccessRole::ProgressBar);
+        if self.is_indeterminate() {
+            return Some(node.busy(true));
+        }
+        Some(node.value(self.format_value(self.get())).range(f64::from(self.get()) * 100.0, 0.0, 100.0))
     }
 
     fn layout(&self, _text: &Text, origin: Point, constraints: Constraints) -> Size {

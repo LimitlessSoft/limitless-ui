@@ -7,6 +7,8 @@ use std::time::{Duration, Instant};
 
 thread_local! {
     static FRAME_REQUESTED: Cell<bool> = const { Cell::new(false) };
+    /// The soonest frame wanted later.
+    static FRAME_AT: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
 /// Ask for another frame after this one (call every frame while animating).
@@ -17,6 +19,17 @@ pub fn request_frame() {
 /// Whether a frame was requested since the last call; clears the request.
 pub(crate) fn take_frame_request() -> bool {
     FRAME_REQUESTED.with(|f| f.replace(false))
+}
+
+/// Ask for another frame at `at`, for what changes once in a while. Call it
+/// every frame, as `request_frame`.
+pub(crate) fn request_frame_at(at: Instant) {
+    FRAME_AT.with(|f| f.set(Some(f.get().map_or(at, |old| old.min(at)))));
+}
+
+/// The soonest frame asked for with `request_frame_at` since the last call.
+pub(crate) fn take_frame_at() -> Option<Instant> {
+    FRAME_AT.with(Cell::take)
 }
 
 /// Ease-out cubic: fast start, gentle stop. `t` and the result are 0..=1.

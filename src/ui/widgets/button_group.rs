@@ -5,6 +5,7 @@ use super::button::{paint_look, stroke_rounded_rect, ButtonVariant, ControlSize,
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::{AccessNode, AccessRole};
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
 use crate::ui::widget::{Action, Constraints, Input, Key, Widget, WidgetBase};
@@ -390,6 +391,27 @@ impl ButtonGroup {
 impl Widget for ButtonGroup {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        let mode = self.get_mode();
+        let single = mode == GroupMode::Single;
+        let mut node = AccessNode::new(if single { AccessRole::RadioGroup } else { AccessRole::Group })
+            .disabled(!self.is_enabled());
+        let segments = self.0.segments.borrow();
+        for (i, (segment, rect)) in segments.iter().zip(self.0.rects.borrow().iter()).enumerate() {
+            let icon = segment.icon.map(|icon| format!("{icon:?}")).unwrap_or_default();
+            let part = AccessNode::new(if single { AccessRole::RadioButton } else { AccessRole::Button })
+                .name(if segment.text.is_empty() { &icon } else { &segment.text })
+                .rect(*rect)
+                .position(i, segments.len())
+                .disabled(!self.is_item_enabled(i))
+                .active(self.0.cursor.get() == i)
+                .focusable()
+                .clickable();
+            node.push_part(i as u64, if mode == GroupMode::Actions { part } else { part.checked(segment.on) });
+        }
+        Some(node)
     }
 
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {

@@ -5,6 +5,7 @@ use std::rc::{Rc, Weak};
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::{AccessAction, AccessNode, AccessRole};
 use crate::ui::finger;
 use crate::ui::icons::Icon;
 use crate::ui::theme;
@@ -511,6 +512,25 @@ impl Widget for AutoComplete {
         &self.0.editor.base
     }
 
+    fn access_node(&self) -> Option<AccessNode> {
+        let node = self.0.editor.access_node(AccessRole::EditableComboBox);
+        Some(node.expanded(self.is_open()))
+    }
+
+    fn access_action(&self, _part: Option<u64>, action: &AccessAction) -> bool {
+        match action {
+            AccessAction::Click => self.focus(),
+            AccessAction::Expand => {
+                self.focus();
+                self.refilter();
+                self.open();
+            }
+            AccessAction::Collapse => self.close(),
+            _ => return self.0.editor.access_action(action),
+        }
+        true
+    }
+
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {
         self.0.editor.layout(text, origin, constraints)
     }
@@ -521,7 +541,12 @@ impl Widget for AutoComplete {
             let t = theme::current();
             let view = self.0.editor.text_view();
             let at = self.0.editor.text_end();
-            canvas.with_clip(view, |canvas| canvas.draw_text(&rest, at, t.font_size, t.text_dim));
+            // It goes on where the text ends: on the left, if that reads
+            // from right to left.
+            let rtl = self.0.editor.starts_rtl();
+            let left = if rtl { canvas.text().measure(&rest, t.font_size).w } else { 0.0 };
+            let at = Point::new(at.x - left, at.y);
+            canvas.with_clip(view, |canvas| canvas.draw_line(&rest, Some(rtl), at, t.font_size, t.text_dim, &[]));
         }
     }
 
@@ -624,6 +649,33 @@ impl Widget for List {
         &self.0.base
     }
 
+    fn access_node(&self) -> Option<AccessNode> {
+        let owner = self.owner()?;
+        let (matches, all) = (owner.0.matches.borrow(), owner.0.suggestions.borrow());
+        let (view, item_h, scroll) = (self.view(), self.0.item_height.get(), self.0.scroll.get());
+        let mut node =
+            AccessNode::new(AccessRole::List).name("Suggestions").scroll_y(scroll, self.max_scroll(matches.len()));
+        for (row, (i, _)) in matches.iter().enumerate() {
+            let y = view.y + row as f32 * item_h - scroll;
+            if y + item_h <= view.y || y >= view.y + view.h {
+                continue;
+            }
+            let on = row == self.0.highlighted.get();
+            let item = AccessNode::new(AccessRole::ListItem)
+                .name(&all[*i])
+                .rect(Rect::new(Point::new(view.x, y), Size::new(view.w, item_h)))
+                .position(row, matches.len())
+                .selected(on)
+                .active(on)
+                .clickable();
+            node.push_part(*i as u64, item);
+        }
+        if matches.is_empty() {
+            node.description = owner.0.empty_text.borrow().clone();
+        }
+        Some(node)
+    }
+
     /// `origin` and `constraints.max` are the window's content area; the
     /// list places itself under (or over) its box within it.
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {
@@ -678,6 +730,7 @@ impl Widget for List {
         if let Some(i) = input.mouse.and_then(|p| self.item_at(p)) {
             self.0.highlighted.set(i);
         }
+        canvas.draw_shadow(rect, t.radius, t.popup_shadow);
         canvas.fill_rounded_rect(rect, t.radius, t.border);
         canvas.fill_rounded_rect(rect.inset(1.0), t.radius - 1.0, t.surface);
 
@@ -706,25 +759,11 @@ impl Widget for List {
                 if row == self.0.highlighted.get() {
                     canvas.fill_rounded_rect(bounds, (t.radius - LIST_PAD).max(2.0), t.hover);
                 }
-                // The suggestion in pieces, the matched ones in the accent color.
-                let s = &all[*i];
-                let mut x = view.x + PAD_X - LIST_PAD;
-                let ty = y + (item_h - text_h) / 2.0;
-                let mut pieces = Vec::new();
-                let mut pos = 0;
-                for r in ranges.iter().filter(|_| highlight) {
-                    pieces.push((&s[pos..r.start], t.text));
-                    pieces.push((&s[r.clone()], t.accent));
-                    pos = r.end;
-                }
-                pieces.push((&s[pos..], t.text));
-                for (part, color) in pieces {
-                    if part.is_empty() {
-                        continue;
-                    }
-                    canvas.draw_text(part, Point::new(x, ty), font, color);
-                    x += canvas.text().measure(part, font).w;
-                }
+                // The suggestion, the matched parts in the accent color.
+                let at = Point::new(view.x + PAD_X - LIST_PAD, y + (item_h - text_h) / 2.0);
+                let matched = ranges.iter().filter(|_| highlight);
+                let colors: Vec<_> = matched.map(|r| (r.clone(), t.accent)).collect();
+                canvas.draw_line(&all[*i], None, at, font, t.text, &colors);
             }
         });
     }

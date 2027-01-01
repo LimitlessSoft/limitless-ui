@@ -6,6 +6,7 @@ use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
 use crate::ui::container::{ChildData, Children, Container};
+use crate::ui::style::{Border, BoxShadow};
 use crate::ui::theme;
 use crate::ui::widget::{Action, Align, Constraints, Input, Sizing, Widget, WidgetBase};
 
@@ -130,6 +131,8 @@ struct Inner {
     spacing: Cell<Option<f32>>,
     padding: Cell<f32>,
     background: Cell<Option<Color>>,
+    border: Cell<Border>,
+    shadow: Cell<BoxShadow>,
     /// `None`: the theme's radius.
     radius: Cell<Option<f32>>,
     width: Cell<Sizing>,
@@ -170,6 +173,8 @@ impl Stack {
             spacing: Cell::new(None),
             padding: Cell::new(0.0),
             background: Cell::new(None),
+            border: Cell::new(Border::NONE),
+            shadow: Cell::new(BoxShadow::None),
             radius: Cell::new(None),
             width: Cell::new(Sizing::Fit),
             max_width: Cell::new(f32::INFINITY),
@@ -280,7 +285,22 @@ impl Stack {
         self
     }
 
-    /// Corner radius of the background (default: the theme's).
+    /// Draw a border around the stack: `true` for a thin line, or a
+    /// `Border` with its own widths, color and dashes (default false). It is
+    /// drawn over the edge, so give the stack some `padding` as well.
+    pub fn border(self, border: impl Into<Border>) -> Self {
+        self.0.border.set(border.into());
+        self
+    }
+
+    /// Draw a soft shadow around the stack (default false): `true` for the
+    /// theme's, or a `Shadow` of your own. Looks best with a background.
+    pub fn shadow(self, shadow: impl Into<BoxShadow>) -> Self {
+        self.0.shadow.set(shadow.into());
+        self
+    }
+
+    /// Corner radius of the background and border (default: the theme's).
     pub fn radius(self, radius: f32) -> Self {
         self.0.radius.set(Some(radius.max(0.0)));
         self
@@ -437,14 +457,17 @@ impl Widget for Stack {
     }
 
     fn paint(&self, canvas: &mut Canvas, input: &Input) {
+        let t = theme::current();
+        let (r, radius) = (self.rect(), self.0.radius.get().unwrap_or(t.radius));
+        canvas.draw_shadow(r, radius, self.0.shadow.get().resolve());
         if let Some(bg) = self.0.background.get() {
-            let radius = self.0.radius.get().unwrap_or_else(|| theme::current().radius);
-            canvas.fill_rounded_rect(self.rect(), radius, bg);
+            canvas.fill_rounded_rect(r, radius, bg);
         }
         if self.0.dividers.get() {
             self.paint_dividers(canvas);
         }
         self.0.children.paint(canvas, input);
+        self.0.border.get().paint(canvas, r, radius, t.border);
     }
 
     fn click(&self, press: Point, release: Point, out: &mut Vec<Action>) {

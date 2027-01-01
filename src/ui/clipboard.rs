@@ -1,17 +1,21 @@
 //! Copy and paste text.
 //!
-//! On macOS and Android this is the system clipboard. Elsewhere the toolkit
-//! has none of its own (winit offers none), so by default text is copied and pasted
-//! within the app. Hook up the system's (e.g. with the `arboard` crate) with
-//! `set_provider`:
+//! This is the system clipboard while the app runs (`run`). Without a running
+//! app, as in tests, text is copied and pasted within the process. Use
+//! something else with `set_provider`:
 //!
-//! ```ignore
-//! let board = std::rc::Rc::new(std::cell::RefCell::new(arboard::Clipboard::new()?));
-//! let b = board.clone();
+//! ```
+//! use limitless_ui::prelude::*;
+//! use std::{cell::RefCell, rc::Rc};
+//!
+//! let copied = Rc::new(RefCell::new(None));
+//! let c = copied.clone();
 //! clipboard::set_provider(
-//!     move || b.borrow_mut().get_text().ok(),
-//!     move |text| { let _ = board.borrow_mut().set_text(text); },
+//!     move || c.borrow().clone(),
+//!     move |text| *copied.borrow_mut() = Some(text.to_string()),
 //! );
+//! clipboard::set("hello");
+//! assert_eq!(clipboard::get().as_deref(), Some("hello"));
 //! ```
 
 use std::cell::RefCell;
@@ -21,8 +25,8 @@ type GetFn = Rc<dyn Fn() -> Option<String>>;
 type SetFn = Rc<dyn Fn(&str)>;
 
 thread_local! {
-    /// What was copied last, when no provider is set.
-    #[cfg(not(any(target_os = "android", all(target_os = "macos", not(test)))))]
+    /// What was copied last, when there is no provider or system clipboard.
+    #[cfg(not(any(target_os = "android", target_os = "ios", all(target_os = "macos", not(test)))))]
     static TEXT: RefCell<Option<String>> = const { RefCell::new(None) };
     static PROVIDER: RefCell<Option<(GetFn, SetFn)>> = const { RefCell::new(None) };
 }
@@ -53,6 +57,15 @@ mod built_in {
     }
 }
 
+#[cfg(target_os = "ios")]
+mod built_in {
+    pub(super) use crate::platform::ios::clipboard::get;
+
+    pub(super) fn set(text: String) {
+        crate::platform::ios::clipboard::set(&text);
+    }
+}
+
 // Tests leave the user's clipboard alone.
 #[cfg(all(target_os = "macos", not(test)))]
 mod built_in {
@@ -63,15 +76,23 @@ mod built_in {
     }
 }
 
-#[cfg(not(any(target_os = "android", all(target_os = "macos", not(test)))))]
+#[cfg(not(any(target_os = "android", target_os = "ios", all(target_os = "macos", not(test)))))]
 mod built_in {
     use super::TEXT;
 
     pub(super) fn get() -> Option<String> {
+        #[cfg(any(windows, all(unix, not(any(target_os = "android", target_os = "macos", target_os = "ios")))))]
+        if let Some(text) = crate::platform::clipboard::get() {
+            return text;
+        }
         TEXT.with(|t| t.borrow().clone())
     }
 
     pub(super) fn set(text: String) {
+        #[cfg(any(windows, all(unix, not(any(target_os = "android", target_os = "macos", target_os = "ios")))))]
+        if crate::platform::clipboard::set(&text) {
+            return;
+        }
         TEXT.with(|t| *t.borrow_mut() = Some(text));
     }
 }

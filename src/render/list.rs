@@ -3,10 +3,10 @@
 //! draws it; nothing here depends on the GPU library.
 //!
 //! Shapes the GPU draws itself (rectangles, rounded rectangles and their
-//! outlines, arcs, lines, triangles, polygons, chart areas, glyphs and
-//! images) become one or a few `Inst`s each, in physical pixels. Paints
-//! other than a solid color (gradients, checkers, stripes) and polygon
-//! corners don't fit an instance: they go into `data`, a per-frame table
+//! outlines and shadows, arcs, lines, polylines and dashes, triangles,
+//! polygons, chart areas, glyphs and images) become one or a few `Inst`s each, in physical pixels. Paints
+//! other than a solid color (gradients, checkers, stripes), polygon
+//! corners and the pieces of polylines don't fit an instance: they go into `data`, a per-frame table
 //! of four-float rows the shader reads as a texture (`DATA_TEX`), and the
 //! instance holds where. What
 //! the shader can't draw (closure-drawn icons) is rasterized once on the
@@ -14,6 +14,8 @@
 //! changes whenever the drawing would.
 
 use std::collections::HashMap;
+
+use crate::render::text::GlyphRef;
 
 /// Size of the glyph atlas texture (square, one byte per pixel).
 pub(crate) const ATLAS: u32 = 2048;
@@ -30,6 +32,9 @@ pub(crate) mod kind {
     pub const GLYPH: u32 = 7;
     pub const AREA: u32 = 8;
     pub const POLYGON: u32 = 9;
+    pub const SHADOW: u32 = 10;
+    pub const SIDES: u32 = 11;
+    pub const PIECES: u32 = 12;
 }
 
 /// The texture key of the data table. Masks and images have odd keys,
@@ -84,8 +89,8 @@ pub(crate) struct Upload {
 #[derive(Default)]
 pub struct DisplayList {
     pub(crate) cmds: Vec<Cmd>,
-    /// Glyphs in the atlas, by character and pixel size (`None`: empty glyph).
-    pub(crate) glyphs: HashMap<(char, u32), Option<Slot>>,
+    /// Glyphs in the atlas, by pixel size (`None`: empty glyph).
+    pub(crate) glyphs: HashMap<(GlyphRef, u32), Option<Slot>>,
     /// Atlas shelf packing: where the current shelf is and how tall.
     shelf: (u32, u32, u32),
     /// Glyph coverage to copy into the atlas before drawing: slot, bytes.

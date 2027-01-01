@@ -13,12 +13,12 @@ use std::ops::RangeInclusive;
 use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect};
 use crate::render::canvas::Canvas;
-use crate::render::clusters::clusters;
 use crate::ui::clipboard;
 use crate::ui::icons::{self, Icon};
 use crate::ui::modifiers;
 use crate::ui::theme;
 use crate::ui::widget::{Align, Key};
+use crate::ui::widgets::display_kit;
 use crate::ui::widgets::rows::{self, rect, PAD_X};
 use crate::ui::widgets::table_format::merge;
 use crate::ui::widgets::table_rows::draw_cell_text;
@@ -1011,13 +1011,14 @@ fn highlight(canvas: &mut Canvas, text: &str, find: &str, at: Point, line_h: f32
         return;
     }
     let size = theme::current().font_size;
-    let measure = |s: &str| canvas.text().measure(s, size).w;
+    let stops = canvas.text().stops(text, None, size);
     let mut marks = Vec::new();
     let mut from = 0;
     while let Some(i) = lower[from..].find(find).map(|i| i + from) {
         let end = i + find.len();
         if text.is_char_boundary(i) && text.is_char_boundary(end) {
-            marks.push(rect(at.x + measure(&text[..i]), at.y, measure(&text[i..end]), line_h));
+            let bands = stops.bands(i..end);
+            marks.extend(bands.into_iter().map(|(a, b)| rect(at.x + a, at.y, b - a, line_h)));
         }
         from = end;
     }
@@ -1033,15 +1034,8 @@ fn draw_text_sized(canvas: &mut Canvas, s: &str, at: Point, w: f32, size: f32, c
         canvas.draw_text(s, at, size, color);
         return false;
     }
-    let room = w - text.measure("\u{2026}", size).w;
-    let mut end = 0;
-    for (i, c) in clusters(s) {
-        if text.measure(&s[..i + c.len()], size).w > room {
-            break;
-        }
-        end = i + c.len();
-    }
-    canvas.draw_text(&format!("{}\u{2026}", s[..end].trim_end()), at, size, color);
+    let cut = display_kit::ellipsize(text, s, size, w);
+    canvas.draw_text(&cut, at, size, color);
     true
 }
 

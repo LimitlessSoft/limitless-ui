@@ -7,6 +7,7 @@ use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::{Arc, Canvas};
 use crate::render::text::Text;
+use crate::ui::access::{AccessNode, AccessRole};
 use crate::ui::animation::request_frame;
 use crate::ui::animation::FrameClock;
 use crate::ui::theme;
@@ -288,6 +289,12 @@ fn fade(color: Color, k: f32) -> Color {
 impl Widget for Loader {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        let label = self.get_label();
+        let name = if label.is_empty() { "Loading".to_string() } else { label };
+        self.is_showing().then(|| AccessNode::new(AccessRole::ProgressBar).name(name).busy(true))
     }
 
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {

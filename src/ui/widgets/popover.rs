@@ -1,10 +1,10 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::{AccessNode, AccessRole};
 use crate::ui::container::{Children, Container};
 use crate::ui::theme;
 use crate::ui::widget::{Action, Constraints, Input, Widget, WidgetBase};
@@ -145,6 +145,10 @@ impl Widget for Popover {
         &self.0.base
     }
 
+    fn access_node(&self) -> Option<AccessNode> {
+        Some(AccessNode::new(AccessRole::Dialog).name(self.0.title.borrow().clone().unwrap_or_default()))
+    }
+
     /// `origin` and `constraints.max` are the window's content area; the
     /// popover places itself beside its widget, inside it.
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {
@@ -174,11 +178,7 @@ impl Widget for Popover {
         if rect.w <= 0.0 {
             return;
         }
-        canvas.fill_rounded_rect(
-            Rect::new(Point::new(rect.x, rect.y + 2.0), Size::new(rect.w, rect.h)),
-            t.radius,
-            Color::rgba(0x000000, 60),
-        );
+        canvas.draw_shadow(rect, t.radius, t.popup_shadow);
         canvas.fill_rounded_rect(rect, t.radius, t.border);
         canvas.fill_rounded_rect(rect.inset(1.0), t.radius - 1.0, t.surface);
         if let Some((side, along)) = self.0.side.get() {

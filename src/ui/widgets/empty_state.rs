@@ -5,6 +5,7 @@ use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::{AccessNode, AccessRole};
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
 use crate::ui::widget::{Action, Constraints, Input, Key, Widget, WidgetBase};
@@ -144,6 +145,22 @@ impl Widget for EmptyState {
         &self.0.base
     }
 
+    fn access_node(&self) -> Option<AccessNode> {
+        let mut node = AccessNode::new(AccessRole::Group)
+            .name(self.0.title.borrow().clone())
+            .description(self.0.description.borrow().clone());
+        for (i, button) in self.0.buttons.borrow().iter().enumerate() {
+            let part = AccessNode::new(AccessRole::Button)
+                .name(&button.label)
+                .rect(button.rect.get())
+                .active(i == 0)
+                .focusable()
+                .clickable();
+            node.push_part(i as u64, part);
+        }
+        Some(node)
+    }
+
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {
         let (title_font, body_font) = Self::fonts();
         let room = if constraints.max.w.is_finite() { constraints.max.w } else { MAX_W + 2.0 * PAD };
@@ -156,7 +173,7 @@ impl Widget for EmptyState {
         } else {
             display_kit::wrap_ranges(text, &description, body_font, text_max)
                 .into_iter()
-                .map(|(a, b)| description[a..b].to_string())
+                .map(|line| display_kit::wrapped_line(&description, line).into_owned())
                 .collect()
         };
         let body_w = lines.iter().map(|l| text.measure(l, body_font).w).fold(0.0, f32::max);

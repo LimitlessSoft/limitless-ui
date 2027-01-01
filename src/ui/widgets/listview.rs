@@ -4,6 +4,7 @@ use std::rc::{Rc, Weak};
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::{AccessAction, AccessNode, AccessRole};
 use crate::ui::icons::{self, Icon};
 use crate::ui::modifiers;
 use crate::ui::theme;
@@ -833,6 +834,69 @@ fn moved(i: usize, from: usize, to: usize) -> usize {
 impl Widget for ListView {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        let rows = &self.0.rows;
+        let (items, shown) = (self.0.items.borrow(), self.0.shown.borrow());
+        let mut node = rows.access_rows(AccessNode::new(AccessRole::List));
+        if shown.is_empty() {
+            node.description = Some(self.0.empty_text.borrow().clone()).filter(|t| !t.is_empty());
+        }
+        for pos in rows.access_range() {
+            let Some((i, item)) = shown.get(pos).and_then(|&i| Some((i, items.get(i)?))) else { continue };
+            let rect = rows.row_rect(pos);
+            if item.is_header() {
+                node.push_part(i as u64, AccessNode::new(AccessRole::Heading).name(&item.text).rect(rect));
+                continue;
+            }
+            let editing = self.0.editing.get() == Some(i);
+            let more: Vec<String> = [&item.detail, &item.trailing].into_iter().flatten().cloned().collect();
+            let mut part = AccessNode::new(AccessRole::ListItem)
+                .name(if editing { self.0.edit.text() } else { item.text.clone() })
+                .description(more.join(", "))
+                .rect(rect)
+                .position(pos, shown.len())
+                .disabled(!item.is_enabled())
+                .selected(rows.sel().contains(pos))
+                .active(rows.sel().cursor() == Some(pos))
+                .focusable()
+                .clickable();
+            if self.0.checkboxes.get() {
+                part = part.checked(item.checked);
+            }
+            node.push_part(i as u64, part);
+        }
+        Some(node)
+    }
+
+    /// Focus selects a row; a click does too, or flips its check box.
+    fn access_action(&self, part: Option<u64>, action: &AccessAction) -> bool {
+        if part.is_none() {
+            return self.0.rows.access_scroll(action);
+        }
+        let Some((i, pos)) = part.and_then(|i| Some((i as usize, self.position(i as usize)?))) else { return false };
+        match action {
+            AccessAction::ScrollIntoView => self.0.rows.reveal(pos),
+            AccessAction::Click if self.0.checkboxes.get() => {
+                self.focus();
+                self.check(i, !self.is_checked(i));
+            }
+            AccessAction::Click => {
+                self.focus();
+                self.0.rows.reveal(pos);
+                self.press_row(pos, self.0.rows.row_rect(pos).origin());
+            }
+            AccessAction::Focus => {
+                self.focus();
+                self.commit_edit();
+                if self.selectable_at(pos) && self.0.rows.go_to(pos) == Some(true) {
+                    self.fire_select();
+                }
+            }
+            _ => return false,
+        }
+        true
     }
 
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {

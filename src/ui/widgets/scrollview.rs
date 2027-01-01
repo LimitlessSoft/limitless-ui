@@ -6,6 +6,7 @@ use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::{AccessAction, AccessNode, AccessRole};
 use crate::ui::animation::request_frame;
 use crate::ui::animation::FrameClock;
 use crate::ui::container::{Children, Container};
@@ -626,6 +627,20 @@ fn own_size(sizing: Sizing, content: f32, available: f32) -> f32 {
 impl Widget for ScrollView {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        let (at, max) = (self.offset(), self.max_offset());
+        Some(AccessNode::new(AccessRole::ScrollArea).scroll_y(at.y, max.y).scroll_x(at.x, max.x))
+    }
+
+    fn access_action(&self, _part: Option<u64>, action: &AccessAction) -> bool {
+        match action {
+            AccessAction::Scroll(Axis::Horizontal, by) => self.scroll_by(*by, 0.0),
+            AccessAction::Scroll(Axis::Vertical, by) => self.scroll_by(0.0, *by),
+            _ => return false,
+        }
+        true
     }
 
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {

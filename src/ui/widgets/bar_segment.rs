@@ -5,6 +5,7 @@ use crate::base::color::Color;
 use crate::base::geometry::{Point, Rect, Size};
 use crate::render::canvas::Canvas;
 use crate::render::text::Text;
+use crate::ui::access::{AccessAction, AccessNode, AccessRole};
 use crate::ui::theme;
 use crate::ui::widget::{Action, Constraints, Input, Sizing, Widget, WidgetBase};
 
@@ -256,6 +257,30 @@ impl BarSegment {
 impl Widget for BarSegment {
     fn base(&self) -> &WidgetBase {
         &self.0.base
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        let segments = self.0.segments.borrow();
+        let frame = self.frame();
+        let mut node = AccessNode::new(AccessRole::List);
+        for (i, segment) in segments.iter().enumerate() {
+            let place = frame.parts.iter().find(|p| p.0 == i);
+            let at = place.map_or(frame.bar, |&(_, x, w)| rect(x, frame.bar.y, w, frame.bar.h));
+            let mut part = AccessNode::new(AccessRole::ListItem)
+                .name(&segment.name)
+                .value(self.amount(segment, frame.total))
+                .rect(at)
+                .position(i, segments.len());
+            part.clickable = self.0.on_click.borrow().is_some();
+            node.push_part(i as u64, part);
+        }
+        Some(node)
+    }
+
+    fn access_action(&self, part: Option<u64>, action: &AccessAction) -> bool {
+        let (Some(i), AccessAction::Click) = (part, action) else { return false };
+        self.fire_click(i as usize);
+        true
     }
 
     fn layout(&self, text: &Text, origin: Point, constraints: Constraints) -> Size {
