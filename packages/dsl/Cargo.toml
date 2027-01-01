@@ -1,11 +1,11 @@
 [package]
 name = "limitless-dsl"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2021"
 description = "Describe a limitless-ui interface in a small text format, loaded at runtime, with hot reload."
 license-file = "../../LICENSE.md"
 repository = "https://github.com/LimitlessSoft/limitless-ui"
 
 [dependencies]
-limitless-ui = { path = "../..", version = "0.6.0" }
+limitless-ui = { path = "../..", version = "0.7.0" }
 png = "0.18"  # writes the pictures of `render_png`

@@ -23,7 +23,7 @@ closures. There is no markup to compile, no state framework and no message loop 
 
 ```toml
 [dependencies]
-limitless-ui = "0.6"
+limitless-ui = "0.7"
 
 # Without this, debug builds draw slowly.
 [profile.dev]
