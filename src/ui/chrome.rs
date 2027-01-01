@@ -255,6 +255,15 @@ impl Decorations {
         matches!(self, Decorations::System)
     }
 
+    /// These without a minimize button.
+    #[cfg(any(test, target_os = "macos"))]
+    pub(crate) fn without_minimize(self) -> Self {
+        match self {
+            Decorations::Custom(bar) => Decorations::Custom(bar.minimize(false)),
+            other => other,
+        }
+    }
+
     /// Where the window's widgets go, inside the title bar and border.
     pub(crate) fn content_rect(&self, size: Size, maximized: bool) -> Rect {
         match self {

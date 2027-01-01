@@ -35,6 +35,10 @@ pub(crate) trait Host {
     // What the title bar and the window's edges do.
     fn is_maximized(&self) -> bool;
     fn toggle_maximized(&self);
+    /// The title bar's maximize button was clicked.
+    fn maximize_clicked(&self) {
+        self.toggle_maximized();
+    }
     fn minimize(&self);
     fn drag_window(&self);
     fn drag_edge(&self, edge: Edge);
@@ -333,7 +337,7 @@ impl View {
             if over == Some(Hit::Button(button)) {
                 match button {
                     ChromeButton::Minimize => host.minimize(),
-                    ChromeButton::Maximize => host.toggle_maximized(),
+                    ChromeButton::Maximize => host.maximize_clicked(),
                     ChromeButton::Close => return After::Close,
                 }
             }
@@ -887,6 +891,69 @@ mod tests {
         fn minimize(&self) {}
         fn drag_window(&self) {}
         fn drag_edge(&self, _: Edge) {}
+    }
+
+    /// A desktop that notes what the title bar asks for.
+    #[derive(Default)]
+    struct Desktop(std::cell::RefCell<Vec<&'static str>>);
+
+    impl Host for Desktop {
+        fn scale(&self) -> f32 {
+            1.0
+        }
+        fn logical_size(&self) -> Size {
+            Size::new(400.0, 300.0)
+        }
+        fn request_redraw(&self) {}
+        fn set_cursor(&self, _: CursorIcon) {}
+        fn decorations(&self, window: &Window) -> Decorations {
+            window.decorations_now()
+        }
+        fn is_maximized(&self) -> bool {
+            false
+        }
+        fn toggle_maximized(&self) {
+            self.0.borrow_mut().push("fill");
+        }
+        fn maximize_clicked(&self) {
+            self.0.borrow_mut().push("button");
+        }
+        fn minimize(&self) {
+            self.0.borrow_mut().push("minimize");
+        }
+        fn drag_window(&self) {}
+        fn drag_edge(&self, _: Edge) {}
+    }
+
+    /// On macOS the button enters full screen and a double-click doesn't.
+    #[test]
+    fn the_maximize_button_is_not_a_double_click() {
+        use crate::ui::chrome::TitleBar;
+        let bar = Decorations::Custom(TitleBar::new());
+        let center = |bar: &Decorations, which: ChromeButton| {
+            let buttons = bar.access_buttons(Size::new(400.0, 300.0), false, true);
+            buttons
+                .into_iter()
+                .find(|(button, _)| *button == which)
+                .map(|(_, b)| Point::new(b.rect.x + b.rect.w / 2.0, b.rect.y + b.rect.h / 2.0))
+        };
+        let at = center(&bar, ChromeButton::Maximize).unwrap();
+        let mut view = View::new(Window::new("main").decorations(bar.clone()));
+        let host = Desktop::default();
+        let mut click = |x: f32, y: f32| {
+            view.pointer_moved(&host, (x, y));
+            view.press(&host);
+            let _ = view.release(&host);
+        };
+        click(at.x, at.y);
+        assert_eq!(*host.0.borrow(), ["button"]);
+        click(100.0, 15.0);
+        click(100.0, 15.0);
+        assert_eq!(*host.0.borrow(), ["button", "fill"]);
+
+        let full_screen = bar.without_minimize();
+        assert!(center(&full_screen, ChromeButton::Minimize).is_none());
+        assert!(center(&full_screen, ChromeButton::Maximize).is_some());
     }
 
     #[test]

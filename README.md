@@ -96,6 +96,8 @@ Apps run on Apple Silicon and Intel Macs, drawn with Metal or the CPU. What diff
 - Keys do what they do in other Mac apps: Command for shortcuts (`Cmd+C/X/V/A/Z`, `Shift+Cmd+Z`) and zoom (`Cmd+Plus/Minus/0`); Option with the
   arrows, Backspace and Delete for words; Command with them for the line, or with up and down for the whole text. `Cmd+W` closes the window,
   `Cmd+M` minimizes it, `Cmd+Q` quits. `Modifiers::command()` is true for Command and for Ctrl.
+- The maximize button of a custom title bar enters full screen, like the green button, and so does `Ctrl+Cmd+F`. With Option held, or with a
+  double-click on the title bar, the window only grows to fill the screen. In full screen there is no minimize button.
 - Option types characters (`Option+S` for ß), also in two steps (`Option+E`, `E` for é; not in passwords). Input methods for other scripts work,
   but what is being composed only shows once it is done. A held key repeats instead of offering accents.
 - Ctrl+click is a right-click. On a trackpad, two fingers scroll both ways and pinching changes the UI scale.
